@@ -175,7 +175,7 @@ export default function CategoryConfig() {
       {/* 3 Columns Grid */}
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
         gap: 20
       }}>
         {/* Column 1: Loại tài sản */}

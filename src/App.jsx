@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AssetProvider } from './context/AssetContext';
-import { LayoutDashboard, Boxes, PlusCircle, Menu } from 'lucide-react';
+import { LayoutDashboard, Boxes, Tags, MapPin, Menu } from 'lucide-react';
 
 // Layout
 import Navbar from './components/layout/Navbar';
@@ -121,7 +121,7 @@ function MainApplication() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         >
-          <LayoutDashboard size={20} />
+          <LayoutDashboard size={19} />
           <span>Tổng quan</span>
         </button>
 
@@ -133,28 +133,42 @@ function MainApplication() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         >
-          <Boxes size={20} />
+          <Boxes size={19} />
           <span>Tài sản</span>
         </button>
 
         <button
           type="button"
-          className={`mobile-nav-item ${activeTab === 'inbound' ? 'active' : ''}`}
+          className={`mobile-nav-item ${activeTab === 'inventory-slips' ? 'active' : ''}`}
           onClick={() => {
-            setActiveTab('inbound');
+            setActiveTab('inventory-slips');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         >
-          <PlusCircle size={20} />
-          <span>Nhập mới</span>
+          <Tags size={19} />
+          <span>Phiếu KK</span>
         </button>
 
         <button
           type="button"
-          className="mobile-nav-item"
+          className={`mobile-nav-item ${activeTab === 'locations' ? 'active' : ''}`}
+          onClick={() => {
+            setActiveTab('locations');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        >
+          <MapPin size={19} />
+          <span>Vị trí</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-nav-item ${
+            !['dashboard', 'assets', 'inventory-slips', 'locations'].includes(activeTab) ? 'active' : ''
+          }`}
           onClick={() => setMobileOpen(true)}
         >
-          <Menu size={20} />
+          <Menu size={19} />
           <span>Menu</span>
         </button>
       </nav>

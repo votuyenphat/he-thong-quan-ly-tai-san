@@ -240,9 +240,9 @@ export default function DepartmentTree() {
 
       <div className="tree-layout-grid">
         {/* Left: List of departments */}
-        <div className="card" style={{ padding: '16px' }}>
+        <div className="card" style={{ padding: '16px', minWidth: 0 }}>
           <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, padding: '10px 12px',
             background: '#eff6ff', borderRadius: '8px', color: '#1e3a8a',
             fontWeight: 800, fontSize: '0.9rem', marginBottom: '14px'
           }}>
@@ -318,7 +318,7 @@ export default function DepartmentTree() {
         </div>
 
         {/* Right: Department Details & Asset List */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
           {activeDept ? (
             <>
               <div className="card">
@@ -557,7 +557,7 @@ export default function DepartmentTree() {
 
                     {/* Right: Pagination buttons */}
                     {totalPages > 1 && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                         {/* First page */}
                         <button
                           type="button"
@@ -673,7 +673,7 @@ export default function DepartmentTree() {
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+            <div className="form-grid-2">
               <div>
                 <label className="form-label">Mã đơn vị *</label>
                 <input className="form-input" value={formData.code} onChange={e => setFormData(p => ({ ...p, code: e.target.value }))} placeholder="VD: P-HC, K-CNTT" required />
@@ -698,7 +698,7 @@ export default function DepartmentTree() {
                 <label className="form-label">Điện thoại</label>
                 <input className="form-input" value={formData.phone} onChange={e => setFormData(p => ({ ...p, phone: e.target.value }))} />
               </div>
-              <div style={{ gridColumn: 'span 2' }}>
+              <div className="col-span-2">
                 <label className="form-label">Mô tả chức năng</label>
                 <textarea className="form-input" rows={2} value={formData.description} onChange={e => setFormData(p => ({ ...p, description: e.target.value }))} style={{ resize: 'vertical' }} />
               </div>

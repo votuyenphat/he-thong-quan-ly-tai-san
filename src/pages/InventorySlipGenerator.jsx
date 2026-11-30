@@ -384,18 +384,10 @@ export default function InventorySlipGenerator() {
         }}
       >
         <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns:
-              scopeLocations.length > 1
-                ? 'minmax(min(100%, 340px), 2.2fr) minmax(min(100%, 190px), 1fr) minmax(min(100%, 220px), 1.2fr)'
-                : 'minmax(min(100%, 340px), 2.2fr) minmax(min(100%, 200px), 1fr)',
-            gap: 18,
-            alignItems: 'end'
-          }}
+          className={scopeLocations.length > 1 ? 'slip-filter-grid-3' : 'slip-filter-grid-2'}
         >
           {/* Chọn 1: Vị trí cơ sở - Phòng / Khoa */}
-          <div>
+          <div style={{ minWidth: 0 }}>
             <label
               className="form-label"
               style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a', fontSize: '0.9rem' }}
@@ -439,7 +431,7 @@ export default function InventorySlipGenerator() {
           </div>
 
           {/* Chọn 2: Năm kiểm kê */}
-          <div>
+          <div style={{ minWidth: 0 }}>
             <label
               className="form-label"
               style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a', fontSize: '0.9rem' }}
@@ -470,7 +462,7 @@ export default function InventorySlipGenerator() {
 
           {/* Chọn 3 (Tự động xuất hiện khi đơn vị có từ 2 phòng trở lên): Chọn phòng cụ thể nếu muốn */}
           {scopeLocations.length > 1 && (
-            <div>
+            <div style={{ minWidth: 0 }}>
               <label
                 className="form-label"
                 style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#334155', fontSize: '0.88rem' }}
@@ -779,7 +771,24 @@ export default function InventorySlipGenerator() {
             </div>
           </div>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
+          <>
+            {activePreviewCols > 1 && (
+              <div
+                className="mobile-only-hint no-print"
+                style={{
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  fontSize: '0.76rem',
+                  color: '#475569',
+                  marginBottom: 8,
+                  fontWeight: 500
+                }}
+              >
+                ↔ Vuốt ngang để xem đầy đủ {activePreviewCols} cột phiếu trên khổ A4
+              </div>
+            )}
+            <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
             <div
               id="inventory-slips-preview-sheet"
               style={{
@@ -968,9 +977,10 @@ export default function InventorySlipGenerator() {
                     );
                   })}
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
-          </div>
+          </>
         )}
       </div>
 
@@ -984,7 +994,7 @@ export default function InventorySlipGenerator() {
           style={{
             position: 'fixed',
             inset: 0,
-            zIndex: 1300,
+            zIndex: 1500,
             backgroundColor: 'rgba(15, 23, 42, 0.85)',
             display: 'flex',
             flexDirection: 'column',

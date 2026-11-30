@@ -498,8 +498,8 @@ export default function LocationTree() {
               </button>
             </div>
           ) : (
-            <span style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>{node.name}</span>
+            <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span style={{ wordBreak: 'break-word' }}>{node.name}</span>
               {node.code && (
                 <span style={{
                   fontSize: '0.7rem',
@@ -520,7 +520,7 @@ export default function LocationTree() {
                   padding: '2px 6px',
                   borderRadius: 4,
                   fontWeight: 700,
-                  marginLeft: 4
+                  marginLeft: 2
                 }}>
                   <Check size={11} /> Đang chọn
                 </span>
@@ -556,7 +556,7 @@ export default function LocationTree() {
                     background: 'none',
                     border: 'none',
                     cursor: 'pointer',
-                    padding: '2px 4px',
+                    padding: '4px 5px',
                     borderRadius: 4,
                     color: isSelected ? '#ffffff' : '#2563eb'
                   }}
@@ -566,7 +566,7 @@ export default function LocationTree() {
                     setExpanded(prev => ({ ...prev, [normPath]: true }));
                   }}
                 >
-                  <Plus size={12} />
+                  <Plus size={13} />
                 </button>
               )}
               <button
@@ -576,7 +576,7 @@ export default function LocationTree() {
                   background: 'none',
                   border: 'none',
                   cursor: 'pointer',
-                  padding: '2px 4px',
+                  padding: '4px 5px',
                   borderRadius: 4,
                   color: isSelected ? '#ffffff' : '#d97706'
                 }}
@@ -592,7 +592,7 @@ export default function LocationTree() {
                   })
                 }
               >
-                <Edit2 size={12} />
+                <Edit2 size={13} />
               </button>
               <button
                 type="button"
@@ -601,7 +601,7 @@ export default function LocationTree() {
                   background: 'none',
                   border: 'none',
                   cursor: 'pointer',
-                  padding: '2px 4px',
+                  padding: '4px 5px',
                   borderRadius: 4,
                   color: isSelected ? '#fca5a5' : '#dc2626'
                 }}
@@ -734,12 +734,14 @@ export default function LocationTree() {
       {/* Main Grid: Tree Left | Details Right */}
       <div className="location-layout-grid">
         {/* Left: Tree */}
-        <div className="card" style={{ padding: '16px', maxHeight: '82vh', overflowY: 'auto' }}>
+        <div className="card" style={{ padding: '16px', maxHeight: '82vh', overflowY: 'auto', minWidth: 0 }}>
           {/* Header of Tree */}
           <div style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 8,
             marginBottom: 12,
             paddingBottom: 8,
             borderBottom: '1px solid #f1f5f9'
@@ -905,7 +907,7 @@ export default function LocationTree() {
         </div>
 
         {/* Right: Location Details & Assets Table */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           {selectedLocation ? (
             <>
               {/* Location Summary Card */}
@@ -936,7 +938,7 @@ export default function LocationTree() {
                   </div>
 
                   {/* Summary Stats */}
-                  <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
                     <div style={{
                       textAlign: 'right',
                       background: '#f8fafc',
@@ -1158,7 +1160,7 @@ export default function LocationTree() {
 
                     {/* Right: Pagination buttons */}
                     {totalPages > 1 && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                         {/* First page */}
                         <button
                           type="button"

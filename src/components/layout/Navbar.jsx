@@ -74,7 +74,7 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
         <SyncStatusBadge onOpenModal={() => setShowSyncModal(true)} />
 
         {/* Role & Department Indicator */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="navbar-role-badge" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           {currentUser?.isSuperAdmin ? (
             <span style={{
               background: '#dcfce7',
@@ -140,18 +140,24 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
           </div>
 
           {showUserMenu && (
-            <div style={{
-              position: 'absolute',
-              right: 0,
-              top: '115%',
-              background: '#ffffff',
-              borderRadius: '12px',
-              boxShadow: 'var(--shadow-xl)',
-              border: '1px solid var(--border-light)',
-              width: '280px',
-              padding: '14px',
-              zIndex: 200
-            }}>
+            <>
+              <div
+                onClick={() => setShowUserMenu(false)}
+                style={{ position: 'fixed', inset: 0, zIndex: 190 }}
+              />
+              <div style={{
+                position: 'absolute',
+                right: 0,
+                top: '115%',
+                background: '#ffffff',
+                borderRadius: '12px',
+                boxShadow: 'var(--shadow-xl)',
+                border: '1px solid var(--border-light)',
+                width: '280px',
+                maxWidth: 'calc(100vw - 24px)',
+                padding: '14px',
+                zIndex: 200
+              }}>
               <div style={{ paddingBottom: '12px', borderBottom: '1px solid #e2e8f0', marginBottom: '10px' }}>
                 <div style={{ fontSize: '0.9rem', fontWeight: '700', color: '#0f172a' }}>
                   {currentUser?.name}
@@ -239,7 +245,8 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
                 <LogOut size={14} />
                 Đăng xuất tài khoản
               </button>
-            </div>
+              </div>
+            </>
           )}
         </div>
       </div>

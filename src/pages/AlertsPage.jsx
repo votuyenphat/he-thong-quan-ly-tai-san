@@ -160,7 +160,7 @@ export default function AlertsPage({ setActiveTab }) {
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {currentTabInfo.id === 'obsoleteTraining' && (
               <>
                 <button className="btn btn-outline btn-sm" onClick={() => setActiveTab('reports')}>

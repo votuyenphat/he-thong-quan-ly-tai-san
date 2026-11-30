@@ -441,7 +441,23 @@ export default function QRModal({ isOpen, onClose, asset }) {
             )}
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
+          {activeCols > 1 && (
+            <div
+              className="mobile-only-hint"
+              style={{
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                fontSize: '0.75rem',
+                color: '#475569',
+                marginBottom: 8,
+                fontWeight: 500
+              }}
+            >
+              ↔ Vuốt ngang để xem toàn bộ {activeCols} cột phiếu
+            </div>
+          )}
+          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
             <div
               style={{
                 background: '#ffffff',

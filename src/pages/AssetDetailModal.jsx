@@ -73,11 +73,13 @@ export default function AssetDetailModal({ isOpen, onClose, asset, onOpenQR }) {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: 10,
         borderBottom: '1px solid #e2e8f0',
         paddingBottom: '12px',
         marginBottom: '20px'
       }}>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button
             className={`btn btn-sm ${activeTab === 'info' ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setActiveTab('info')}
@@ -154,10 +156,10 @@ export default function AssetDetailModal({ isOpen, onClose, asset, onOpenQR }) {
           {/* Grid Information */}
           <div style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-            gap: 16,
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
+            gap: 14,
             background: '#f8fafc',
-            padding: '18px',
+            padding: '16px',
             borderRadius: '12px',
             border: '1px solid #e2e8f0'
           }}>
@@ -406,7 +408,7 @@ export default function AssetDetailModal({ isOpen, onClose, asset, onOpenQR }) {
             <h5 style={{ fontSize: '0.85rem', fontWeight: 700, marginBottom: '10px', color: '#334155' }}>
               + Đính kèm thêm tài liệu/chứng từ vào hồ sơ
             </h5>
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr auto', gap: 10, alignItems: 'center' }}>
+            <div className="doc-upload-grid">
               <input
                 type="text"
                 className="form-input"

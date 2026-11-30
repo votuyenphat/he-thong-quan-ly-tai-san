@@ -154,7 +154,7 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
     >
       <form onSubmit={handleSubmit}>
         {/* Row 1 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
+        <div className="form-grid-2" style={{ marginBottom: 14 }}>
           <div>
             <label className="form-label">Tên tài sản *</label>
             <input
@@ -200,7 +200,7 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
         </div>
 
         {/* Row 3: Số lượng & Đơn vị & Giá trị */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.2fr 1.4fr', gap: 14, marginBottom: 14 }}>
+        <div className="form-grid-4" style={{ marginBottom: 14 }}>
           <div>
             <label className="form-label">Số lượng *</label>
             <input
@@ -249,7 +249,7 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
         </div>
 
         {/* Row 3b: Năm nhập, Năm xuất & Thời hạn sử dụng */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14, marginBottom: 14 }}>
+        <div className="form-grid-3" style={{ marginBottom: 14 }}>
           <div>
             <label className="form-label">Năm nhập kho</label>
             <input
@@ -291,7 +291,7 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
         </div>
 
         {/* Row 4 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
+        <div className="form-grid-2" style={{ marginBottom: 14 }}>
           <div>
             <label className="form-label">Phòng/Ban quản lý</label>
             <select
@@ -323,7 +323,7 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
         </div>
 
         {/* Row 5 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
+        <div className="form-grid-2" style={{ marginBottom: 14 }}>
           <div>
             <label className="form-label">Người chịu trách nhiệm</label>
             <input
@@ -343,7 +343,7 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
         </div>
 
         {/* Row 6 */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14 }}>
+        <div className="form-grid-2" style={{ marginBottom: 14 }}>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <label className="form-label">Tình trạng hiện tại</label>
@@ -401,7 +401,7 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
         </div>
 
         {/* Row 7: Đánh giá Đào tạo & Bảo trì */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 14, background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}>
+        <div className="form-grid-2" style={{ marginBottom: 14, background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}>
           <div>
             <label className="form-label" style={{ color: '#1e3a8a', fontWeight: 700 }}>
               Mức độ phù hợp đào tạo

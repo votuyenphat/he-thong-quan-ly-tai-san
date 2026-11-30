@@ -106,7 +106,9 @@ export default function ManageOptionsModal({ isOpen, onClose, initialTab = 'type
           display: 'flex',
           borderBottom: '1px solid #e2e8f0',
           gap: 6,
-          marginBottom: 16
+          marginBottom: 16,
+          overflowX: 'auto',
+          WebkitOverflowScrolling: 'touch'
         }}>
           {tabs.map(t => (
             <button
@@ -121,6 +123,8 @@ export default function ManageOptionsModal({ isOpen, onClose, initialTab = 'type
                 color: activeTab === t.id ? '#1e40af' : '#64748b',
                 fontWeight: activeTab === t.id ? 700 : 500,
                 fontSize: '0.9rem',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
                 cursor: 'pointer',
                 transition: 'all 0.2s'
               }}

@@ -714,7 +714,7 @@ export default function AssetInbound({ setActiveTab }) {
 
       {/* Main Entry Form */}
       <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 20 }}>
           <h3 className="card-title" style={{ margin: 0 }}>
             Phiếu Nhập Kho Tài Sản Mới
           </h3>
@@ -724,7 +724,7 @@ export default function AssetInbound({ setActiveTab }) {
             fontWeight: 700,
             padding: '6px 14px',
             borderRadius: '20px',
-            fontSize: '0.85rem'
+            fontSize: '0.82rem'
           }}>
             Mã dự kiến sinh tự động: {previewCode}
           </span>
@@ -736,8 +736,8 @@ export default function AssetInbound({ setActiveTab }) {
             <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#1e3a8a', marginBottom: 12 }}>
               1. THÔNG TIN ĐỊNH DANH & PHÂN LOẠI
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 16 }}>
-              <div className="form-group" style={{ gridColumn: 'span 2' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 16 }}>
+              <div className="form-group col-span-2">
                 <label className="form-label">Tên tài sản (*)</label>
                 <input
                   type="text"

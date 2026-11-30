@@ -459,7 +459,7 @@ export default function ReportsPage() {
 
       {/* Selector & Filter Bar */}
       <div className="card" style={{ marginBottom: 20, padding: '18px 22px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16, alignItems: 'flex-end' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 16, alignItems: 'flex-end' }}>
           <div>
             <label className="form-label">Chọn 1 trong 12 mẫu báo cáo nghiệp vụ (*):</label>
             <select

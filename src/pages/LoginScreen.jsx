@@ -145,7 +145,7 @@ export default function LoginScreen() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
-                  autoFocus
+                  autoFocus={typeof window !== 'undefined' && window.innerWidth > 768}
                   autoComplete="username"
                 />
               </div>

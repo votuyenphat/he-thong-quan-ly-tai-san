@@ -426,7 +426,7 @@ export default function AssetList({ setActiveTab }) {
           alignItems: 'center'
         }}>
           {/* Smart Search Box */}
-          <div style={{ position: 'relative', gridColumn: 'span 2' }}>
+          <div className="col-span-2" style={{ position: 'relative' }}>
             <Search size={16} color="#64748b" style={{ position: 'absolute', left: 12, top: 12 }} />
             <input
               type="text"
@@ -551,6 +551,8 @@ export default function AssetList({ setActiveTab }) {
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 8,
           fontSize: '0.825rem',
           color: '#64748b'
         }}>
@@ -785,7 +787,7 @@ export default function AssetList({ setActiveTab }) {
 
           {/* Right: Pagination buttons */}
           {totalPages > 1 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
               {/* First page */}
               <button
                 type="button"

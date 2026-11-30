@@ -528,6 +528,8 @@ export default function AssetTransfer() {
                               display: 'flex',
                               justifyContent: 'space-between',
                               alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: 8,
                               background: isAlreadySelected ? '#f0fdf4' : '#ffffff',
                               transition: 'background 0.15s ease'
                             }}
@@ -538,7 +540,7 @@ export default function AssetTransfer() {
                               <span style={{ fontWeight: 600, color: '#1e293b', fontSize: '0.875rem' }}>
                                 <span style={{ color: '#2563eb' }}>[{a.code}]</span> {a.name}
                               </span>
-                              <div style={{ display: 'flex', gap: 12, fontSize: '0.75rem', color: '#64748b' }}>
+                              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: '0.75rem', color: '#64748b' }}>
                                 <span>🏢 {a.departmentName || 'Chưa gán đơn vị'}</span>
                                 <span>📍 {a.locationPath || 'Chưa xếp'}</span>
                                 <span>👤 {a.currentUser || a.responsiblePerson || 'N/A'}</span>
@@ -618,9 +620,10 @@ export default function AssetTransfer() {
                 <div style={{
                   border: '1px solid #e2e8f0',
                   borderRadius: 8,
-                  overflow: 'hidden',
-                  maxHeight: 280,
-                  overflowY: 'auto'
+                  overflowX: 'auto',
+                  overflowY: 'auto',
+                  WebkitOverflowScrolling: 'touch',
+                  maxHeight: 280
                 }}>
                   <table className="table" style={{ margin: 0, fontSize: '0.825rem' }}>
                     <thead style={{ background: '#f8fafc', position: 'sticky', top: 0, zIndex: 10 }}>
@@ -723,7 +726,7 @@ export default function AssetTransfer() {
             </div>
 
             {/* Đến đơn vị mới */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+            <div className="form-grid-2">
               <div className="form-group">
                 <label className="form-label">Đến Phòng/Ban mới (*)</label>
                 <select

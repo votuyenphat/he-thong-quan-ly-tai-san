@@ -446,6 +446,8 @@ export default function AssetRecall() {
                               display: 'flex',
                               justifyContent: 'space-between',
                               alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: 8,
                               background: isAlready ? '#f0fdf4' : '#ffffff',
                               transition: 'background 0.15s ease'
                             }}
@@ -456,7 +458,7 @@ export default function AssetRecall() {
                               <div style={{ fontWeight: 600, color: '#1e293b', fontSize: '0.875rem' }}>
                                 <span style={{ color: '#2563eb', marginRight: 4 }}>[{a.code}]</span> {a.name}
                               </div>
-                              <div style={{ display: 'flex', gap: 12, fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
+                              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: '0.75rem', color: '#64748b', marginTop: 2 }}>
                                 <span>🏢 {a.departmentName || 'Chưa gán'}</span>
                                 <span>📍 {a.locationPath || 'Chưa xếp'}</span>
                                 <span>👤 {a.currentUser || a.responsiblePerson || 'N/A'}</span>
@@ -551,7 +553,7 @@ export default function AssetRecall() {
                   Chưa có tài sản nào trong danh sách. Vui lòng tìm kiếm ở trên và bấm <strong>"+ Chọn"</strong> để thêm một hoặc nhiều tài sản.
                 </div>
               ) : (
-                <div style={{ maxHeight: '220px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: 8, background: '#fff' }}>
+                <div style={{ maxHeight: '220px', overflowX: 'auto', overflowY: 'auto', WebkitOverflowScrolling: 'touch', border: '1px solid #e2e8f0', borderRadius: 8, background: '#fff' }}>
                   <table className="table" style={{ margin: 0, fontSize: '0.825rem' }}>
                     <thead>
                       <tr style={{ background: '#f1f5f9' }}>
@@ -649,7 +651,7 @@ export default function AssetRecall() {
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+            <div className="form-grid-2">
               <div className="form-group">
                 <label className="form-label">Tình trạng thực tế chung khi thu hồi</label>
                 <select

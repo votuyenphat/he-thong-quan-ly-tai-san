@@ -434,7 +434,7 @@ export default function UserManagement() {
         <div style={{
           position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
           background: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1400, padding: 12
         }}>
           <div style={{
             background: '#ffffff', borderRadius: 20, maxWidth: 560, width: '100%',
@@ -528,7 +528,7 @@ export default function UserManagement() {
                   Ma Trận Phân Quyền Chi Tiết Cho Phòng Ban:
                 </label>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, background: '#f8fafc', padding: 12, borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                <div className="form-grid-2" style={{ gap: 8, background: '#f8fafc', padding: 12, borderRadius: 10, border: '1px solid #e2e8f0' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
                     <input type="checkbox" checked={formData.permissions.asset_create} onChange={() => togglePermission('asset_create')} />
                     <span>Thêm tài sản mới / Nhập Excel</span>
@@ -582,11 +582,11 @@ export default function UserManagement() {
         <div style={{
           position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
           background: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1400, padding: 12
         }}>
           <div style={{
             background: '#ffffff', borderRadius: 20, maxWidth: 520, width: '100%',
-            padding: '28px 24px', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.35)'
+            padding: '24px 20px', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.35)'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -656,7 +656,7 @@ export default function UserManagement() {
         <div style={{
           position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
           background: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1400, padding: 12
         }}>
           <div style={{
             background: '#ffffff', borderRadius: 20, maxWidth: 440, width: '100%',

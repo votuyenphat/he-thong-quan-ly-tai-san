@@ -294,9 +294,11 @@ export default function SyncModal({ isOpen, onClose }) {
         <div
           style={{
             display: 'flex',
+            overflowX: 'auto',
+            WebkitOverflowScrolling: 'touch',
             borderBottom: '1px solid #e2e8f0',
             backgroundColor: '#f8fafc',
-            padding: '0 16px'
+            padding: '0 12px'
           }}
         >
           <button
@@ -380,7 +382,9 @@ export default function SyncModal({ isOpen, onClose }) {
                   border: `1px solid ${syncStatus === 'synced' ? '#bbf7d0' : syncStatus === 'syncing' ? '#bfdbfe' : '#fde68a'}`,
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between'
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '10px'
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -433,7 +437,7 @@ export default function SyncModal({ isOpen, onClose }) {
               </div>
 
               {/* Data Summary Cards */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '10px' }}>
+              <div className="sync-stats-grid">
                 <div style={{ padding: '10px', borderRadius: '10px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', textAlign: 'center' }}>
                   <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#0f172a' }}>{assets.length}</div>
                   <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Tài sản</div>
@@ -458,7 +462,7 @@ export default function SyncModal({ isOpen, onClose }) {
                   Thao tác dữ liệu & Sao lưu:
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div className="form-grid-2" style={{ gap: '10px' }}>
                   <button
                     onClick={handleForcePush}
                     disabled={isProcessing}
@@ -707,7 +711,7 @@ export default function SyncModal({ isOpen, onClose }) {
               )}
 
               {/* Actions Button */}
-              <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <button
                   onClick={handleTestSupabase}
                   disabled={isTesting}
