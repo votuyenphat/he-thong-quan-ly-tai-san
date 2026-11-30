@@ -11,7 +11,16 @@ import { cleanText } from '../utils/normalize';
 const AuthContext = createContext();
 
 export const SUPER_ADMIN_EMAIL = 'vphat772@gmail.com';
+export const INACTIVITY_TIMEOUT_MINUTES = 30;
+export const INACTIVITY_TIMEOUT_MS = INACTIVITY_TIMEOUT_MINUTES * 60 * 1000; // 30 phút
+
 const AUTH_SESSION_STORAGE_KEY = 'qlts_auth_session_v2';
+const LAST_ACTIVITY_STORAGE_KEY = 'qlts_last_activity_at';
+const INACTIVITY_LOGOUT_AT_KEY = 'qlts_inactivity_logout_at';
+const LOGOUT_REASON_SESSION_KEY = 'qlts_logout_reason';
+const ACTIVITY_WRITE_THROTTLE_MS = 5000;
+const INACTIVITY_CHECK_INTERVAL_MS = 15000;
+const USER_ACTIVITY_EVENTS = ['mousedown', 'mousemove', 'keydown', 'scroll', 'touchstart', 'click', 'wheel'];
 
 function loadInitialAuthSession() {
   try {
@@ -19,9 +28,10 @@ function loadInitialAuthSession() {
     localStorage.removeItem('qlts_is_logged_in');
     localStorage.removeItem('qlts_auth_user');
 
+    const savedReason = sessionStorage.getItem(LOGOUT_REASON_SESSION_KEY) || null;
     const raw = localStorage.getItem(AUTH_SESSION_STORAGE_KEY);
     if (!raw) {
-      return { isLoggedIn: false, user: null };
+      return { isLoggedIn: false, user: null, logoutReason: savedReason };
     }
 
     const parsed = JSON.parse(raw);
@@ -31,12 +41,28 @@ function loadInitialAuthSession() {
       typeof parsed.user.email === 'string' &&
       parsed.user.email.trim().length > 0
     ) {
-      return { isLoggedIn: true, user: parsed.user };
+      const now = Date.now();
+      const lastActRaw = localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
+      const lastAct = lastActRaw ? Number(lastActRaw) : NaN;
+
+      // Nếu đã quá 30 phút không thao tác (kể cả khi tắt trình duyệt hoặc máy ngủ rồi mở lại) -> hủy phiên
+      if (Number.isFinite(lastAct) && lastAct > 0 && now - lastAct >= INACTIVITY_TIMEOUT_MS) {
+        localStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
+        localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+        sessionStorage.setItem(LOGOUT_REASON_SESSION_KEY, 'inactivity');
+        return { isLoggedIn: false, user: null, logoutReason: 'inactivity' };
+      }
+
+      if (!Number.isFinite(lastAct) || lastAct <= 0) {
+        localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
+      }
+      sessionStorage.removeItem(LOGOUT_REASON_SESSION_KEY);
+      return { isLoggedIn: true, user: parsed.user, logoutReason: null };
     }
   } catch (e) {
     console.error('Lỗi đọc phiên đăng nhập:', e);
   }
-  return { isLoggedIn: false, user: null };
+  return { isLoggedIn: false, user: null, logoutReason: null };
 }
 
 export const DEFAULT_PERMISSIONS = {
@@ -111,7 +137,26 @@ export function AuthProvider({ children }) {
   const [initialSession] = useState(() => loadInitialAuthSession());
   const [currentUser, setCurrentUser] = useState(initialSession.user);
   const [isLoggedIn, setIsLoggedIn] = useState(initialSession.isLoggedIn);
+  const [logoutReason, setLogoutReason] = useState(initialSession.logoutReason || null);
   const isCreatingAccountRef = useRef(false);
+  const isLoggingInRef = useRef(false);
+  const lastActivityRef = useRef(0);
+  const lastStorageWriteRef = useRef(0);
+
+  const markUserActive = useCallback(() => {
+    const now = Date.now();
+    lastActivityRef.current = now;
+    lastStorageWriteRef.current = now;
+    localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
+    localStorage.removeItem(INACTIVITY_LOGOUT_AT_KEY);
+    sessionStorage.removeItem(LOGOUT_REASON_SESSION_KEY);
+    setLogoutReason(null);
+  }, []);
+
+  const clearLogoutReason = useCallback(() => {
+    sessionStorage.removeItem(LOGOUT_REASON_SESSION_KEY);
+    setLogoutReason(null);
+  }, []);
 
   // Đồng bộ lưu localStorage khi state thay đổi
   useEffect(() => {
@@ -258,10 +303,18 @@ export function AuthProvider({ children }) {
     const supabase = getSupabaseClient();
     let authListener = null;
     if (supabase) {
+      if (initialSession.logoutReason === 'inactivity') {
+        supabase.auth.signOut().catch(() => {});
+      }
+
       const { data } = supabase.auth.onAuthStateChange(async (event, session) => {
         if (isCreatingAccountRef.current) return;
-        // Không tự động đăng nhập từ INITIAL_SESSION nếu người dùng chưa đăng nhập qua màn hình Login
-        if (event === 'INITIAL_SESSION' && !localStorage.getItem(AUTH_SESSION_STORAGE_KEY)) {
+        // Không tự động đăng nhập từ INITIAL_SESSION / SIGNED_IN cũ nếu chưa có phiên hợp lệ hoặc đã hết hạn 30 phút
+        if (
+          (event === 'INITIAL_SESSION' || event === 'SIGNED_IN') &&
+          !isLoggingInRef.current &&
+          !localStorage.getItem(AUTH_SESSION_STORAGE_KEY)
+        ) {
           return;
         }
         if (event === 'SIGNED_IN' && session?.user) {
@@ -280,6 +333,7 @@ export function AuthProvider({ children }) {
               lastLogin: new Date().toISOString()
             };
 
+            markUserActive();
             setCurrentUser(profile);
             setIsLoggedIn(true);
             return currentList;
@@ -293,7 +347,7 @@ export function AuthProvider({ children }) {
       unsubscribeRealtime();
       authListener?.subscription?.unsubscribe();
     };
-  }, [syncUserAccountsWithCloud]);
+  }, [syncUserAccountsWithCloud, initialSession.logoutReason, markUserActive]);
 
 
   // ================= ĐĂNG NHẬP BẰNG EMAIL & MẬT KHẨU =================
@@ -305,118 +359,125 @@ export function AuthProvider({ children }) {
       throw new Error('Vui lòng nhập đầy đủ Email và Mật khẩu.');
     }
 
-    const supabase = getSupabaseClient();
-    let supabaseLoggedIn = false;
+    isLoggingInRef.current = true;
+    try {
+      const supabase = getSupabaseClient();
+      let supabaseLoggedIn = false;
 
-    // 1. Thử đăng nhập qua Supabase Auth nếu có client
-    if (supabase) {
-      try {
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email: cleanEmail,
-          password: cleanPass
-        });
+      // 1. Thử đăng nhập qua Supabase Auth nếu có client
+      if (supabase) {
+        try {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password: cleanPass
+          });
 
-        if (!error && data?.user) {
-          supabaseLoggedIn = true;
+          if (!error && data?.user) {
+            supabaseLoggedIn = true;
+          }
+        } catch (e) {
+          console.warn('[Supabase Auth] Đăng nhập online không thành công, thử cơ chế nội bộ:', e);
         }
-      } catch (e) {
-        console.warn('[Supabase Auth] Đăng nhập online không thành công, thử cơ chế nội bộ:', e);
       }
-    }
 
-    // 2. Tìm tài khoản trong danh mục người dùng hệ thống (Hoạt động cả khi offline)
-    const isSA = cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase();
-    let currentAccounts = userAccounts;
-    let matchedAccount = currentAccounts.find(u => u.email?.toLowerCase() === cleanEmail);
+      // 2. Tìm tài khoản trong danh mục người dùng hệ thống (Hoạt động cả khi offline)
+      const isSA = cleanEmail === SUPER_ADMIN_EMAIL.toLowerCase();
+      let currentAccounts = userAccounts;
+      let matchedAccount = currentAccounts.find(u => u.email?.toLowerCase() === cleanEmail);
 
-    // Nếu không tìm thấy cục bộ và không phải Super Admin, thử kéo dữ liệu mới nhất từ Supabase Cloud
-    if (!matchedAccount && !isSA) {
-      try {
-        const remote = await fetchUserAccountsFromSupabase();
-        if (remote?.accounts && Array.isArray(remote.accounts) && remote.accounts.length > 0) {
-          currentAccounts = remote.accounts;
-          setUserAccounts(currentAccounts);
-          localStorage.setItem('qlts_user_accounts', JSON.stringify(currentAccounts));
-          matchedAccount = currentAccounts.find(u => u.email?.toLowerCase() === cleanEmail);
-        }
-      } catch (err) {
-        console.warn('[Auth] Lỗi fetch tài khoản từ cloud khi login:', err);
-      }
-    }
-
-    // Xác thực tài khoản Super Admin mặc định
-    if (isSA) {
-      const storedPass = localStorage.getItem('qlts_admin_password');
-      let cloudAdminPass = matchedAccount?.password;
-
-      if (!supabaseLoggedIn && cleanPass !== 'Admin@123456' && cleanPass !== storedPass && cleanPass !== cloudAdminPass) {
+      // Nếu không tìm thấy cục bộ và không phải Super Admin, thử kéo dữ liệu mới nhất từ Supabase Cloud
+      if (!matchedAccount && !isSA) {
         try {
           const remote = await fetchUserAccountsFromSupabase();
           if (remote?.accounts && Array.isArray(remote.accounts) && remote.accounts.length > 0) {
-            setUserAccounts(remote.accounts);
-            localStorage.setItem('qlts_user_accounts', JSON.stringify(remote.accounts));
-            const remoteSA = remote.accounts.find(u => u.email?.toLowerCase() === cleanEmail);
-            cloudAdminPass = remoteSA?.password;
-            if (remoteSA) matchedAccount = remoteSA;
+            currentAccounts = remote.accounts;
+            setUserAccounts(currentAccounts);
+            localStorage.setItem('qlts_user_accounts', JSON.stringify(currentAccounts));
+            matchedAccount = currentAccounts.find(u => u.email?.toLowerCase() === cleanEmail);
           }
         } catch (err) {
-          console.warn('[Auth] Lỗi tải mật khẩu Super Admin từ cloud:', err);
+          console.warn('[Auth] Lỗi fetch tài khoản từ cloud khi login:', err);
         }
       }
 
-      const isValidAdminPass =
-        supabaseLoggedIn ||
-        cleanPass === 'Admin@123456' ||
-        (Boolean(storedPass) && cleanPass === storedPass) ||
-        (Boolean(cloudAdminPass) && cleanPass === cloudAdminPass);
+      // Xác thực tài khoản Super Admin mặc định
+      if (isSA) {
+        const storedPass = localStorage.getItem('qlts_admin_password');
+        let cloudAdminPass = matchedAccount?.password;
 
-      if (!isValidAdminPass) {
-        throw new Error('Mật khẩu không chính xác. Vui lòng kiểm tra lại!');
+        if (!supabaseLoggedIn && cleanPass !== 'Admin@123456' && cleanPass !== storedPass && cleanPass !== cloudAdminPass) {
+          try {
+            const remote = await fetchUserAccountsFromSupabase();
+            if (remote?.accounts && Array.isArray(remote.accounts) && remote.accounts.length > 0) {
+              setUserAccounts(remote.accounts);
+              localStorage.setItem('qlts_user_accounts', JSON.stringify(remote.accounts));
+              const remoteSA = remote.accounts.find(u => u.email?.toLowerCase() === cleanEmail);
+              cloudAdminPass = remoteSA?.password;
+              if (remoteSA) matchedAccount = remoteSA;
+            }
+          } catch (err) {
+            console.warn('[Auth] Lỗi tải mật khẩu Super Admin từ cloud:', err);
+          }
+        }
+
+        const isValidAdminPass =
+          supabaseLoggedIn ||
+          cleanPass === 'Admin@123456' ||
+          (Boolean(storedPass) && cleanPass === storedPass) ||
+          (Boolean(cloudAdminPass) && cleanPass === cloudAdminPass);
+
+        if (!isValidAdminPass) {
+          throw new Error('Mật khẩu không chính xác. Vui lòng kiểm tra lại!');
+        }
+
+        const adminUser = {
+          ...(matchedAccount || DEFAULT_SUPER_ADMIN),
+          isSuperAdmin: true,
+          role: 'SUPER_ADMIN',
+          departmentId: 'ALL',
+          departmentName: 'Toàn trường',
+          permissions: { ...SUPER_ADMIN_PERMISSIONS },
+          lastLogin: new Date().toISOString()
+        };
+
+        markUserActive();
+        setCurrentUser(adminUser);
+        setIsLoggedIn(true);
+        return adminUser;
       }
 
-      const adminUser = {
-        ...(matchedAccount || DEFAULT_SUPER_ADMIN),
-        isSuperAdmin: true,
-        role: 'SUPER_ADMIN',
-        departmentId: 'ALL',
-        departmentName: 'Toàn trường',
-        permissions: { ...SUPER_ADMIN_PERMISSIONS },
+      // Xác thực tài khoản Quản lý phòng ban
+      if (!matchedAccount) {
+        if (!supabaseLoggedIn) {
+          throw new Error('Tài khoản chưa được Super Admin cấp phép vào hệ thống.');
+        }
+      }
+
+      // Kiểm tra trạng thái khóa tài khoản
+      if (matchedAccount && matchedAccount.status === 'locked') {
+        throw new Error('Tài khoản này đã bị Super Admin tạm khóa. Vui lòng liên hệ quản trị viên!');
+      }
+
+      // Kiểm tra mật khẩu tài khoản Quản lý phòng nếu chưa qua Supabase
+      if (!supabaseLoggedIn && matchedAccount) {
+        const validPass = matchedAccount.password || matchedAccount.initialPassword || '123456';
+        if (cleanPass !== validPass) {
+          throw new Error('Mật khẩu không chính xác. Vui lòng kiểm tra lại!');
+        }
+      }
+
+      const loggedUser = {
+        ...matchedAccount,
         lastLogin: new Date().toISOString()
       };
 
-      setCurrentUser(adminUser);
+      markUserActive();
+      setCurrentUser(loggedUser);
       setIsLoggedIn(true);
-      return adminUser;
+      return loggedUser;
+    } finally {
+      isLoggingInRef.current = false;
     }
-
-    // Xác thực tài khoản Quản lý phòng ban
-    if (!matchedAccount) {
-      if (!supabaseLoggedIn) {
-        throw new Error('Tài khoản chưa được Super Admin cấp phép vào hệ thống.');
-      }
-    }
-
-    // Kiểm tra trạng thái khóa tài khoản
-    if (matchedAccount && matchedAccount.status === 'locked') {
-      throw new Error('Tài khoản này đã bị Super Admin tạm khóa. Vui lòng liên hệ quản trị viên!');
-    }
-
-    // Kiểm tra mật khẩu tài khoản Quản lý phòng nếu chưa qua Supabase
-    if (!supabaseLoggedIn && matchedAccount) {
-      const validPass = matchedAccount.password || matchedAccount.initialPassword || '123456';
-      if (cleanPass !== validPass) {
-        throw new Error('Mật khẩu không chính xác. Vui lòng kiểm tra lại!');
-      }
-    }
-
-    const loggedUser = {
-      ...matchedAccount,
-      lastLogin: new Date().toISOString()
-    };
-
-    setCurrentUser(loggedUser);
-    setIsLoggedIn(true);
-    return loggedUser;
   };
 
   // ================= ĐỔI MẬT KHẨU (BẮT BUỘC HOẶC TÙY CHỌN) =================
@@ -480,10 +541,29 @@ export function AuthProvider({ children }) {
   };
 
   // ================= ĐĂNG XUẤT =================
-  const logout = async () => {
+  const logout = useCallback(async (options) => {
+    const reason =
+      options && typeof options === 'object' && typeof options.reason === 'string'
+        ? options.reason
+        : null;
+
+    lastActivityRef.current = 0;
+    lastStorageWriteRef.current = 0;
     localStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
+    localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
     localStorage.removeItem('qlts_is_logged_in');
     localStorage.removeItem('qlts_auth_user');
+
+    if (reason === 'inactivity') {
+      localStorage.setItem(INACTIVITY_LOGOUT_AT_KEY, String(Date.now()));
+      sessionStorage.setItem(LOGOUT_REASON_SESSION_KEY, 'inactivity');
+      setLogoutReason('inactivity');
+    } else {
+      localStorage.removeItem(INACTIVITY_LOGOUT_AT_KEY);
+      sessionStorage.removeItem(LOGOUT_REASON_SESSION_KEY);
+      setLogoutReason(null);
+    }
+
     setIsLoggedIn(false);
     setCurrentUser(null);
 
@@ -495,7 +575,125 @@ export function AuthProvider({ children }) {
         console.warn('Lỗi đăng xuất Supabase:', e);
       }
     }
-  };
+  }, []);
+
+  // ================= TỰ ĐỘNG ĐĂNG XUẤT SAU 30 PHÚT KHÔNG THAO TÁC =================
+  const hasActiveSession = Boolean(isLoggedIn && currentUser?.email);
+
+  useEffect(() => {
+    if (!hasActiveSession) return undefined;
+
+    let timeoutId = null;
+
+    const getLatestActivity = () => {
+      const stored = Number(localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY));
+      if (Number.isFinite(stored) && stored > 0) {
+        return Math.max(lastActivityRef.current, stored);
+      }
+      return lastActivityRef.current;
+    };
+
+    const initialStored = Number(localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY));
+    const nowInit = Date.now();
+    if (Number.isFinite(initialStored) && initialStored > 0) {
+      lastActivityRef.current = initialStored;
+    } else {
+      lastActivityRef.current = nowInit;
+      lastStorageWriteRef.current = nowInit;
+      localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(nowInit));
+    }
+
+    const scheduleExactTimeout = () => {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      const elapsed = Date.now() - getLatestActivity();
+      const delayMs = elapsed >= INACTIVITY_TIMEOUT_MS ? 0 : (INACTIVITY_TIMEOUT_MS - elapsed + 50);
+      timeoutId = setTimeout(() => {
+        if (!localStorage.getItem(AUTH_SESSION_STORAGE_KEY)) return;
+        if (Date.now() - getLatestActivity() >= INACTIVITY_TIMEOUT_MS) {
+          logout({ reason: 'inactivity' });
+        } else {
+          scheduleExactTimeout();
+        }
+      }, delayMs);
+    };
+
+    const checkInactivityNow = () => {
+      if (!localStorage.getItem(AUTH_SESSION_STORAGE_KEY)) return;
+      if (Date.now() - getLatestActivity() >= INACTIVITY_TIMEOUT_MS) {
+        logout({ reason: 'inactivity' });
+      } else {
+        scheduleExactTimeout();
+      }
+    };
+
+    const handleUserActivity = () => {
+      const now = Date.now();
+      const latest = getLatestActivity();
+      // Nếu máy ngủ (sleep) hoặc treo quá 30 phút rồi mới thao tác lại -> đăng xuất ngay
+      if (now - latest >= INACTIVITY_TIMEOUT_MS) {
+        logout({ reason: 'inactivity' });
+        return;
+      }
+
+      lastActivityRef.current = now;
+      if (now - lastStorageWriteRef.current >= ACTIVITY_WRITE_THROTTLE_MS) {
+        lastStorageWriteRef.current = now;
+        localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(now));
+        scheduleExactTimeout();
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        checkInactivityNow();
+      }
+    };
+
+    const handleStorageChange = (e) => {
+      if (e.key === AUTH_SESSION_STORAGE_KEY && !e.newValue) {
+        lastActivityRef.current = 0;
+        lastStorageWriteRef.current = 0;
+        const inactivityLogoutAt = Number(localStorage.getItem(INACTIVITY_LOGOUT_AT_KEY) || 0);
+        if (inactivityLogoutAt > 0 && Date.now() - inactivityLogoutAt < 15000) {
+          sessionStorage.setItem(LOGOUT_REASON_SESSION_KEY, 'inactivity');
+          setLogoutReason('inactivity');
+        }
+        setIsLoggedIn(false);
+        setCurrentUser(null);
+      } else if (e.key === LAST_ACTIVITY_STORAGE_KEY && e.newValue) {
+        const updated = Number(e.newValue);
+        if (Number.isFinite(updated) && updated > lastActivityRef.current) {
+          lastActivityRef.current = updated;
+          scheduleExactTimeout();
+        }
+      }
+    };
+
+    scheduleExactTimeout();
+    const intervalId = setInterval(checkInactivityNow, INACTIVITY_CHECK_INTERVAL_MS);
+
+    const listenerOptions = { capture: true, passive: true };
+    USER_ACTIVITY_EVENTS.forEach((evt) => {
+      window.addEventListener(evt, handleUserActivity, listenerOptions);
+    });
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('storage', handleStorageChange);
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      clearInterval(intervalId);
+      USER_ACTIVITY_EVENTS.forEach((evt) => {
+        window.removeEventListener(evt, handleUserActivity, listenerOptions);
+      });
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('storage', handleStorageChange);
+    };
+  }, [hasActiveSession, logout]);
 
   // ================= DÀNH CHO SUPER ADMIN: QUẢN LÝ TÀI KHOẢN PHÒNG BAN =================
   
@@ -823,6 +1021,8 @@ export function AuthProvider({ children }) {
       userAccounts,
       isSyncingUsers,
       lastUserSyncTime,
+      logoutReason,
+      clearLogoutReason,
       // Synchronization Actions
       syncUserAccountsNow: syncUserAccountsWithCloud,
       // Authentication Actions

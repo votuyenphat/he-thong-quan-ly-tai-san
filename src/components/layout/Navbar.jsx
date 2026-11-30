@@ -1,6 +1,6 @@
 // src/components/layout/Navbar.jsx
 import React, { useState } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth, INACTIVITY_TIMEOUT_MINUTES } from '../../context/AuthContext';
 import { formatDateTime } from '../../utils/formatters';
 import { 
   ChevronDown, 
@@ -186,6 +186,7 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
                   <Clock size={13} />
                   <span>Đăng nhập: {formatDateTime(currentUser?.lastLogin)}</span>
                 </div>
+                <div>Tự động đăng xuất: <strong>Sau {INACTIVITY_TIMEOUT_MINUTES} phút không thao tác</strong></div>
                 <div>Đơn vị: <strong>{currentUser?.departmentName || currentUser?.department || 'Toàn trường'}</strong></div>
                 <div>Vai trò: <strong>{currentUser?.isSuperAdmin ? 'Super Admin (Toàn quyền)' : 'Quản lý phòng ban'}</strong></div>
               </div>

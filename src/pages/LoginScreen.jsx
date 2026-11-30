@@ -1,13 +1,13 @@
 // src/pages/LoginScreen.jsx
 import React, { useState, useEffect } from 'react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, INACTIVITY_TIMEOUT_MINUTES } from '../context/AuthContext';
 import { testSupabaseConnection } from '../services/supabaseClient';
-import { ShieldCheck, Lock, Mail, Eye, EyeOff, ArrowRight, AlertCircle } from 'lucide-react';
+import { ShieldCheck, Lock, Mail, Eye, EyeOff, ArrowRight, AlertCircle, Clock } from 'lucide-react';
 import schoolLogo from '../assets/logo.png';
 import loginIllustration from '../assets/login-illustration.jpg';
 
 export default function LoginScreen() {
-  const { loginWithPassword, isSyncingUsers } = useAuth();
+  const { loginWithPassword, isSyncingUsers, logoutReason, clearLogoutReason } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -58,6 +58,7 @@ export default function LoginScreen() {
   const handlePasswordLogin = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    clearLogoutReason();
     setLoading(true);
 
     try {
@@ -106,6 +107,30 @@ export default function LoginScreen() {
 
           <h1 className="login-heading">HỆ THỐNG QUẢN LÝ TÀI SẢN</h1>
           <p className="login-subheading">Trường Cao Đẳng Bách Khoa Nam Sài Gòn</p>
+
+          {/* Thông báo tự động đăng xuất do không thao tác */}
+          {!errorMsg && logoutReason === 'inactivity' && (
+            <div
+              style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                color: '#92400e',
+                padding: '10px 14px',
+                borderRadius: '10px',
+                fontSize: '0.825rem',
+                marginBottom: '18px',
+                textAlign: 'left',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 8
+              }}
+            >
+              <Clock size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div>
+                Phiên làm việc đã tự động đăng xuất sau <strong>{INACTIVITY_TIMEOUT_MINUTES} phút</strong> không thao tác để bảo mật tài khoản. Vui lòng đăng nhập lại.
+              </div>
+            </div>
+          )}
 
           {/* Thông báo lỗi nếu nhập sai */}
           {errorMsg && (
