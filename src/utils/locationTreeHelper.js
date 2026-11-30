@@ -1,4 +1,4 @@
-import { cleanText, deduplicateAndMergeLocationTree } from './normalize.js';
+import { cleanText, removeVietnameseDiacritics, deduplicateAndMergeLocationTree } from './normalize.js';
 import { Building, Layers, MapPin, DoorOpen } from 'lucide-react';
 
 // Level hierarchy definitions
@@ -41,6 +41,39 @@ export function isAssetAtLocation(assetLoc, nodeFullPath, nodeName) {
 }
 
 /**
+ * Thay thế tiền tố đường dẫn vị trí phân cấp (ví dụ khi đổi tên Cơ sở / Khu / Tầng / Phòng)
+ * Ví dụ: replaceLocationPathPrefix("Cơ sở chính > KHU A > TẦNG 1 > A1.3", "Cơ sở chính", "Cơ sở 1")
+ *   -> "Cơ sở 1 > KHU A > TẦNG 1 > A1.3"
+ */
+export function replaceLocationPathPrefix(rawPath, oldFullPath, newFullPath) {
+  if (!rawPath || typeof rawPath !== 'string') return rawPath;
+  if (!oldFullPath || !newFullPath) return rawPath;
+
+  const parseParts = (str) =>
+    cleanText(str)
+      .replace(/\s*;\s*/g, ' > ')
+      .split(/\s*>\s*/)
+      .map(p => cleanText(p))
+      .filter(Boolean);
+
+  const pathParts = parseParts(rawPath);
+  const oldParts = parseParts(oldFullPath);
+  const newParts = parseParts(newFullPath);
+
+  if (oldParts.length === 0 || newParts.length === 0 || pathParts.length < oldParts.length) {
+    return rawPath;
+  }
+
+  for (let i = 0; i < oldParts.length; i++) {
+    if (pathParts[i].toLowerCase() !== oldParts[i].toLowerCase()) {
+      return rawPath;
+    }
+  }
+
+  return [...newParts, ...pathParts.slice(oldParts.length)].join(' > ');
+}
+
+/**
  * Build dynamic tree merging formal locations with paths extracted from assets
  * Đồng bộ 100% giữa Cây Vị Trí Địa Lý và các màn hình chọn vị trí
  */
@@ -71,7 +104,7 @@ export function buildEffectiveLocationTree(locations, assets) {
       if (!existingNode) {
         const depth = Math.min(idx, 3);
         existingNode = {
-          id: `loc-${cleanText(currentPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
+          id: `loc-${removeVietnameseDiacritics(currentPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
           name: cleanPart,
           code: cleanPart.slice(0, 10).toUpperCase(),
           type: (LEVEL_TYPES[depth] || LEVEL_TYPES[3]).type,

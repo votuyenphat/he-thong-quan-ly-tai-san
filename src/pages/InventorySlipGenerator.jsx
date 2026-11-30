@@ -541,11 +541,21 @@ export default function InventorySlipGenerator() {
             </span>
             <span style={{ color: '#cbd5e1' }}>•</span>
             <span>
+              Cơ sở trên phiếu:{' '}
+              <strong style={{ color: '#1e3a8a' }}>
+                {activeScopeOption
+                  ? activeScopeOption.campus
+                  : parsedScope.mode === 'CAMPUS'
+                  ? parsedScope.campus
+                  : 'Tự động theo từng tài sản'}
+              </strong>
+            </span>
+            <span style={{ color: '#cbd5e1' }}>•</span>
+            <span>
               Bộ phận trên phiếu:{' '}
               <strong style={{ color: '#1e3a8a' }}>
                 {activeScopeOption ? activeScopeOption.deptShort : 'Tự động theo từng đơn vị'}
-              </strong>{' '}
-              <span style={{ color: '#64748b', fontSize: '0.78rem' }}>(ẩn tên cơ sở)</span>
+              </strong>
             </span>
             <span style={{ color: '#cbd5e1' }}>•</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0f766e', fontWeight: 600 }}>
@@ -847,7 +857,7 @@ export default function InventorySlipGenerator() {
                                         gap: 6
                                       }}
                                     >
-                                      {/* Bên trái: Nội dung 5 dòng chuẩn mẫu (không hiện cơ sở) */}
+                                      {/* Bên trái: Nội dung chuẩn mẫu phiếu kiểm kê (có Cơ sở dưới TEM KIỂM KÊ TÀI SẢN) */}
                                       <div style={{ flex: 1, minWidth: 0 }}>
                                         <div
                                           style={{
@@ -866,11 +876,21 @@ export default function InventorySlipGenerator() {
                                             fontWeight: 400,
                                             fontSize: '12.5px',
                                             lineHeight: 1.22,
-                                            textTransform: 'uppercase',
-                                            marginBottom: '4px'
+                                            textTransform: 'uppercase'
                                           }}
                                         >
                                           {SLIP_SUBTITLE}
+                                        </div>
+                                        <div
+                                          style={{
+                                            textAlign: 'center',
+                                            fontWeight: 400,
+                                            fontSize: '12.5px',
+                                            lineHeight: 1.25,
+                                            marginBottom: '4px'
+                                          }}
+                                        >
+                                          {slip.campusLabel}
                                         </div>
                                         <div style={{ textAlign: 'left', fontWeight: 400, lineHeight: 1.4 }}>
                                           Thời gian: {slip.timeText}

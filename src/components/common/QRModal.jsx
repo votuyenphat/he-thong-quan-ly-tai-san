@@ -71,7 +71,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
     return assetQty;
   }, [copyMode, assetQty]);
 
-  const { slips, timeText, deptLabel, locLabel, totalQuantity } = useMemo(() => {
+  const { slips, timeText, campusLabel, deptLabel, locLabel, totalQuantity } = useMemo(() => {
     return buildSingleAssetSlips({
       asset,
       departments,
@@ -331,7 +331,8 @@ export default function QRModal({ isOpen, onClose, asset }) {
             </span>
             <span style={{ color: '#cbd5e1' }}>•</span>
             <span>
-              Bộ phận: <strong style={{ color: '#1e3a8a' }}>{deptLabel}</strong> ; Vị trí:{' '}
+              Cơ sở: <strong style={{ color: '#1e3a8a' }}>{campusLabel}</strong> ; Bộ phận:{' '}
+              <strong style={{ color: '#1e3a8a' }}>{deptLabel}</strong> ; Vị trí:{' '}
               <strong style={{ color: '#1e3a8a' }}>{locLabel}</strong>
             </span>
             <span style={{ color: '#cbd5e1' }}>•</span>
@@ -518,7 +519,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                         gap: 6
                                       }}
                                     >
-                                      {/* Bên trái: Nội dung 5 dòng chuẩn mẫu phiếu kiểm kê */}
+                                      {/* Bên trái: Nội dung chuẩn mẫu phiếu kiểm kê (có Cơ sở dưới TEM KIỂM KÊ TÀI SẢN) */}
                                       <div style={{ flex: 1, minWidth: 0 }}>
                                         <div
                                           style={{
@@ -537,11 +538,21 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                             fontWeight: 400,
                                             fontSize: '12px',
                                             lineHeight: 1.22,
-                                            textTransform: 'uppercase',
-                                            marginBottom: '4px'
+                                            textTransform: 'uppercase'
                                           }}
                                         >
                                           {SLIP_SUBTITLE}
+                                        </div>
+                                        <div
+                                          style={{
+                                            textAlign: 'center',
+                                            fontWeight: 400,
+                                            fontSize: '12px',
+                                            lineHeight: 1.25,
+                                            marginBottom: '4px'
+                                          }}
+                                        >
+                                          {slip.campusLabel}
                                         </div>
                                         <div style={{ textAlign: 'left', fontWeight: 400, lineHeight: 1.4 }}>
                                           Thời gian: {slip.timeText}

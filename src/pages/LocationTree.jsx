@@ -40,7 +40,8 @@ function getPageNumbers(current, total) {
 import {
   LEVEL_TYPES,
   isAssetAtLocation,
-  buildEffectiveLocationTree
+  buildEffectiveLocationTree,
+  replaceLocationPathPrefix
 } from '../utils/locationTreeHelper';
 
 export default function LocationTree() {
@@ -237,35 +238,106 @@ export default function LocationTree() {
   // Node CRUD handlers
   const handleSaveEdit = () => {
     if (!editingNode || !editingNode.name.trim()) return;
-    updateLocation(editingNode.id, { name: editingNode.name, code: editingNode.code });
+    const newName = cleanText(editingNode.name);
+    const newCode = cleanText(editingNode.code);
+    const oldFullPath = editingNode.oldFullPath || editingNode.oldName || '';
+    const newFullPath = editingNode.ancestorPath
+      ? `${editingNode.ancestorPath} > ${newName}`
+      : newName;
+
+    const result = updateLocation(
+      editingNode.id,
+      { name: newName, code: newCode },
+      oldFullPath
+    );
+
+    const oldNorm = cleanText(oldFullPath).toLowerCase();
+    const newNorm = cleanText(newFullPath).toLowerCase();
+
+    // Giữ nguyên trạng thái đóng/mở của nhánh vừa đổi tên
+    if (oldNorm && newNorm && oldNorm !== newNorm) {
+      setExpanded(prev => {
+        const next = {};
+        Object.keys(prev).forEach(k => {
+          if (!prev[k]) return;
+          if (k === oldNorm) {
+            next[newNorm] = true;
+          } else if (k.startsWith(`${oldNorm} > `)) {
+            next[`${newNorm}${k.slice(oldNorm.length)}`] = true;
+          } else {
+            next[k] = true;
+          }
+        });
+        return next;
+      });
+    }
+
+    // Cập nhật ngay thông tin vị trí đang được chọn ở khung bên phải
+    if (selectedLocation?.type === 'NODE' && selectedLocation.fullPath && oldNorm) {
+      const selNorm = cleanText(selectedLocation.fullPath).toLowerCase();
+      if (selNorm === oldNorm) {
+        setSelectedLocation(prev => ({
+          ...prev,
+          name: newName,
+          fullPath: newFullPath
+        }));
+      } else if (selNorm.startsWith(`${oldNorm} > `)) {
+        setSelectedLocation(prev => ({
+          ...prev,
+          fullPath: replaceLocationPathPrefix(prev.fullPath, oldFullPath, newFullPath)
+        }));
+      }
+    }
+
     setEditingNode(null);
+    const updatedCount = result?.updatedAssetCount || 0;
+    setNotification(
+      updatedCount > 0
+        ? `Đã đổi tên thành "${newName}" và đồng bộ tự động cho ${updatedCount} tài sản!`
+        : `Đã lưu tên vị trí "${newName}" thành công!`
+    );
+    setTimeout(() => setNotification(null), 4000);
   };
 
   const handleAddSubmit = () => {
     if (!addForm.name.trim()) return;
     const depth = addingTo.depth + 1;
     const levelInfo = LEVEL_TYPES[depth] || LEVEL_TYPES[3];
-    addLocation(addingTo.parentId, {
-      name: addForm.name,
-      code: addForm.code,
-      type: levelInfo.type,
-      children: depth < 3 ? [] : undefined
-    });
+    addLocation(
+      addingTo.parentId,
+      {
+        name: cleanText(addForm.name),
+        code: cleanText(addForm.code),
+        type: levelInfo.type,
+        children: depth < 3 ? [] : undefined
+      },
+      addingTo.parentFullPath || ''
+    );
     setAddingTo(null);
     setAddForm({ name: '', code: '' });
   };
 
   const handleDeleteConfirm = () => {
     if (deleteConfirm) {
-      deleteLocation(deleteConfirm);
+      const targetId = typeof deleteConfirm === 'object' ? deleteConfirm.id : deleteConfirm;
+      const targetFullPath = typeof deleteConfirm === 'object' ? deleteConfirm.fullPath : '';
+      deleteLocation(targetId, targetFullPath);
       setDeleteConfirm(null);
-      if (selectedLocation?.id === deleteConfirm) {
-        setSelectedLocation({
-          type: 'ALL',
-          name: 'Toàn bộ địa bàn đơn vị',
-          fullPath: 'Tất cả vị trí',
-          label: 'Toàn đơn vị'
-        });
+
+      if (selectedLocation?.type === 'NODE') {
+        const selNorm = cleanText(selectedLocation.fullPath).toLowerCase();
+        const delNorm = cleanText(targetFullPath).toLowerCase();
+        if (
+          selectedLocation.id === targetId ||
+          (delNorm && (selNorm === delNorm || selNorm.startsWith(`${delNorm} > `)))
+        ) {
+          setSelectedLocation({
+            type: 'ALL',
+            name: 'Toàn bộ địa bàn đơn vị',
+            fullPath: 'Tất cả vị trí',
+            label: 'Toàn đơn vị'
+          });
+        }
       }
     }
   };
@@ -302,7 +374,9 @@ export default function LocationTree() {
 
     const levelInfo = LEVEL_TYPES[depth] || LEVEL_TYPES[3];
     const LevelIcon = levelInfo.icon;
-    const isEditing = editingNode?.id === node.id;
+    const isEditing = editingNode
+      ? cleanText(editingNode.oldFullPath || '').toLowerCase() === normPath
+      : false;
     const hasChildren = node.children && node.children.length > 0;
 
     // Count assets present in this node or any child nodes
@@ -374,25 +448,49 @@ export default function LocationTree() {
             <div style={{ display: 'flex', gap: 6, flex: 1, alignItems: 'center' }} onClick={e => e.stopPropagation()}>
               <input
                 className="form-input"
-                style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', flex: 1 }}
+                style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', flex: 1, color: '#0f172a', background: '#ffffff' }}
                 value={editingNode.name}
                 onChange={e => setEditingNode(n => ({ ...n, name: e.target.value }))}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSaveEdit();
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingNode(null);
+                  }
+                }}
                 autoFocus
               />
               <input
                 className="form-input"
-                style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', width: 70 }}
+                style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', width: 70, color: '#0f172a', background: '#ffffff' }}
                 value={editingNode.code}
                 onChange={e => setEditingNode(n => ({ ...n, code: e.target.value }))}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSaveEdit();
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingNode(null);
+                  }
+                }}
                 placeholder="Mã"
               />
               <button
+                type="button"
+                title="Lưu tên mới (Enter)"
                 style={{ background: '#059669', color: '#fff', border: 'none', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}
                 onClick={handleSaveEdit}
               >
                 <Save size={13} />
               </button>
               <button
+                type="button"
+                title="Hủy (Esc)"
                 style={{ background: '#94a3b8', color: '#fff', border: 'none', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}
                 onClick={() => setEditingNode(null)}
               >
@@ -463,7 +561,7 @@ export default function LocationTree() {
                     color: isSelected ? '#ffffff' : '#2563eb'
                   }}
                   onClick={() => {
-                    setAddingTo({ parentId: node.id, depth });
+                    setAddingTo({ parentId: node.id, parentFullPath: fullPath, depth });
                     setAddForm({ name: '', code: '' });
                     setExpanded(prev => ({ ...prev, [normPath]: true }));
                   }}
@@ -472,6 +570,7 @@ export default function LocationTree() {
                 </button>
               )}
               <button
+                type="button"
                 title="Sửa tên vị trí"
                 style={{
                   background: 'none',
@@ -481,11 +580,22 @@ export default function LocationTree() {
                   borderRadius: 4,
                   color: isSelected ? '#ffffff' : '#d97706'
                 }}
-                onClick={() => setEditingNode({ id: node.id, name: node.name, code: node.code || '' })}
+                onClick={() =>
+                  setEditingNode({
+                    id: node.id,
+                    oldName: node.name,
+                    oldFullPath: fullPath,
+                    ancestorPath,
+                    depth,
+                    name: node.name,
+                    code: node.code || ''
+                  })
+                }
               >
                 <Edit2 size={12} />
               </button>
               <button
+                type="button"
                 title="Xóa vị trí"
                 style={{
                   background: 'none',
@@ -495,7 +605,14 @@ export default function LocationTree() {
                   borderRadius: 4,
                   color: isSelected ? '#fca5a5' : '#dc2626'
                 }}
-                onClick={() => setDeleteConfirm(node.id)}
+                onClick={() =>
+                  setDeleteConfirm({
+                    id: node.id,
+                    name: node.name,
+                    fullPath,
+                    assetCount: nodeAssetCount
+                  })
+                }
               >
                 <Trash2 size={12} />
               </button>
@@ -504,7 +621,7 @@ export default function LocationTree() {
         </div>
 
         {/* Add child form */}
-        {addingTo?.parentId === node.id && (
+        {addingTo?.parentFullPath && cleanText(addingTo.parentFullPath).toLowerCase() === normPath && (
           <div
             style={{ paddingLeft: 24, marginTop: 4, marginBottom: 6 }}
             onClick={e => e.stopPropagation()}

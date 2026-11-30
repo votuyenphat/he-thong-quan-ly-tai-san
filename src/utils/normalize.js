@@ -398,7 +398,7 @@ export function deduplicateAndMergeLocationTree(nodes, parentPath = '') {
     if (!normName) return;
     const currentPath = parentPath ? `${parentPath} > ${normName}` : normName;
     const key = normName.toLowerCase();
-    const safeId = `loc-${cleanText(currentPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+    const safeId = `loc-${removeVietnameseDiacritics(currentPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
 
     if (!map.has(key)) {
       map.set(key, {

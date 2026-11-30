@@ -13,12 +13,18 @@ import {
 import { useAuth } from './AuthContext';
 import {
   cleanText,
+  removeVietnameseDiacritics,
   canonicalStatus,
   canonicalCondition,
   sanitizeAsset,
   sanitizeAssetList,
   deduplicateAndMergeLocationTree
 } from '../utils/normalize';
+import {
+  buildEffectiveLocationTree,
+  replaceLocationPathPrefix,
+  isAssetAtLocation
+} from '../utils/locationTreeHelper';
 import {
   fetchServerVersion,
   fetchServerData,
@@ -182,6 +188,8 @@ export function AssetProvider({ children }) {
 
   const isIncomingSyncRef = useRef(false);
   const isInitializedRef = useRef(false);
+  const lastSyncTimeRef = useRef(Number(localStorage.getItem('qlts_last_updated') || 0));
+  const hasPendingLocalChangesRef = useRef(localStorage.getItem('qlts_pending_push') === '1');
 
   // Kích hoạt nạp lại engine đồng bộ khi người dùng đổi cấu hình
   const reconnectSyncEngine = useCallback(() => {
@@ -195,6 +203,9 @@ export function AssetProvider({ children }) {
   const applyServerData = useCallback((serverData) => {
     if (!serverData) return;
     isIncomingSyncRef.current = true;
+    hasPendingLocalChangesRef.current = false;
+    localStorage.setItem('qlts_pending_push', '0');
+
     if (Array.isArray(serverData.assets)) {
       setAssets(sanitizeAssetList(serverData.assets));
     }
@@ -229,9 +240,16 @@ export function AssetProvider({ children }) {
       setStatusOptions(Array.from(new Set(serverData.statusOptions.map(canonicalStatus).filter(Boolean))));
     }
     const t = serverData.lastUpdated || Date.now();
+    lastSyncTimeRef.current = t;
+    localStorage.setItem('qlts_last_updated', String(t));
     setLastSyncTime(t);
     setSyncStatus('synced');
     setSyncError(null);
+
+    // Giải phóng cờ isIncomingSyncRef ngay sau chu kỳ render hiện tại để không bao giờ chặn thao tác lưu kế tiếp của người dùng
+    setTimeout(() => {
+      isIncomingSyncRef.current = false;
+    }, 0);
   }, []);
 
   // 1. Khởi tạo ban đầu: Kết nối Supabase Cloud hoặc Server LAN và đồng bộ 2 chiều
@@ -257,17 +275,19 @@ export function AssetProvider({ children }) {
           (serverData.lastUpdated && serverData.lastUpdated > 0)
         );
 
-        // Kiểm tra xem trình duyệt hiện tại đã có dữ liệu trong localStorage chưa
+        // Kiểm tra xem trình duyệt hiện tại đã có dữ liệu hoặc thay đổi cục bộ chưa kịp đẩy lên máy chủ không
         const localSavedAssets = localStorage.getItem('qlts_assets');
         const localAssetsCount = localSavedAssets ? JSON.parse(localSavedAssets).length : 0;
         const localSavedDepts = localStorage.getItem('qlts_departments');
         const localDeptsCount = localSavedDepts ? JSON.parse(localSavedDepts).length : 0;
+        const localPendingPush = localStorage.getItem('qlts_pending_push') === '1';
+        const localLastTs = Number(localStorage.getItem('qlts_last_updated') || 0);
+        const serverLastTs = Number(serverData?.lastUpdated || 0);
 
-        if (serverHasData) {
-          // Máy chủ/Cloud đã có dữ liệu -> nạp dữ liệu vào thiết bị này
-          applyServerData(serverData);
-        } else if (localAssetsCount > 0 || localDeptsCount > 0) {
-          // Máy chủ trống nhưng máy này đã có dữ liệu sẵn -> tự động đẩy lên làm dữ liệu gốc
+        if (localPendingPush && localLastTs > serverLastTs && (localAssetsCount > 0 || localDeptsCount > 0)) {
+          // Trình duyệt có thay đổi mới hơn vừa lưu trước khi tải lại trang -> Đẩy bản mới nhất lên Cloud/Server
+          const pushTs = Date.now();
+          lastSyncTimeRef.current = pushTs;
           const payload = {
             assets,
             departments,
@@ -280,7 +300,7 @@ export function AssetProvider({ children }) {
             assetTypeOptions,
             conditionOptions,
             statusOptions,
-            lastUpdated: Date.now()
+            lastUpdated: pushTs
           };
 
           if (syncEngine === 'supabase') {
@@ -288,11 +308,48 @@ export function AssetProvider({ children }) {
           } else {
             await pushServerData(payload);
           }
-          setLastSyncTime(payload.lastUpdated);
+          hasPendingLocalChangesRef.current = false;
+          localStorage.setItem('qlts_pending_push', '0');
+          localStorage.setItem('qlts_last_updated', String(pushTs));
+          setLastSyncTime(pushTs);
+          setSyncStatus('synced');
+        } else if (serverHasData) {
+          // Máy chủ/Cloud đã có dữ liệu -> nạp dữ liệu vào thiết bị này
+          applyServerData(serverData);
+        } else if (localAssetsCount > 0 || localDeptsCount > 0) {
+          // Máy chủ trống nhưng máy này đã có dữ liệu sẵn -> tự động đẩy lên làm dữ liệu gốc
+          const pushTs = Date.now();
+          lastSyncTimeRef.current = pushTs;
+          const payload = {
+            assets,
+            departments,
+            locations,
+            transfers,
+            recalls,
+            liquidations,
+            inventorySessions,
+            auditLogs,
+            assetTypeOptions,
+            conditionOptions,
+            statusOptions,
+            lastUpdated: pushTs
+          };
+
+          if (syncEngine === 'supabase') {
+            await pushDataToSupabase(payload);
+          } else {
+            await pushServerData(payload);
+          }
+          hasPendingLocalChangesRef.current = false;
+          localStorage.setItem('qlts_pending_push', '0');
+          localStorage.setItem('qlts_last_updated', String(pushTs));
+          setLastSyncTime(pushTs);
           setSyncStatus('synced');
         } else {
+          const nowTs = Date.now();
+          lastSyncTimeRef.current = nowTs;
           setSyncStatus('synced');
-          setLastSyncTime(Date.now());
+          setLastSyncTime(nowTs);
         }
       } catch (err) {
         console.warn(`[Sync][${syncEngine}] Lỗi kết nối khởi tạo:`, err.message);
@@ -315,7 +372,7 @@ export function AssetProvider({ children }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applyServerData, syncEngine, engineReloadKey]);
 
-  // 2. Tự động đẩy thay đổi lên máy chủ / Supabase khi người dùng thao tác (Debounce 600ms)
+  // 2. Tự động đẩy thay đổi lên máy chủ / Supabase khi người dùng thao tác (Debounce 300ms)
   useEffect(() => {
     if (!isInitializedRef.current) return;
     if (isIncomingSyncRef.current) {
@@ -323,9 +380,19 @@ export function AssetProvider({ children }) {
       return;
     }
 
+    const changeTs = Date.now();
+    hasPendingLocalChangesRef.current = true;
+    lastSyncTimeRef.current = changeTs;
+    localStorage.setItem('qlts_pending_push', '1');
+    localStorage.setItem('qlts_last_updated', String(changeTs));
+
     const timer = setTimeout(async () => {
       try {
         setSyncStatus('syncing');
+        const pushTs = Date.now();
+        lastSyncTimeRef.current = pushTs;
+        localStorage.setItem('qlts_last_updated', String(pushTs));
+
         const payload = {
           assets,
           departments,
@@ -338,20 +405,30 @@ export function AssetProvider({ children }) {
           assetTypeOptions,
           conditionOptions,
           statusOptions,
-          lastUpdated: Date.now()
+          lastUpdated: pushTs
         };
 
         if (syncEngine === 'supabase') {
           const res = await pushDataToSupabase(payload);
           if (res && res.status === 'ok') {
-            setLastSyncTime(res.lastUpdated || payload.lastUpdated);
+            const finalTs = res.lastUpdated || pushTs;
+            lastSyncTimeRef.current = finalTs;
+            hasPendingLocalChangesRef.current = false;
+            localStorage.setItem('qlts_pending_push', '0');
+            localStorage.setItem('qlts_last_updated', String(finalTs));
+            setLastSyncTime(finalTs);
             setSyncStatus('synced');
             setSyncError(null);
           }
         } else {
           const res = await pushServerData(payload);
           if (res && res.status === 'ok') {
-            setLastSyncTime(res.lastUpdated || payload.lastUpdated);
+            const finalTs = res.lastUpdated || pushTs;
+            lastSyncTimeRef.current = finalTs;
+            hasPendingLocalChangesRef.current = false;
+            localStorage.setItem('qlts_pending_push', '0');
+            localStorage.setItem('qlts_last_updated', String(finalTs));
+            setLastSyncTime(finalTs);
             setSyncStatus('synced');
             setSyncError(null);
           }
@@ -360,7 +437,7 @@ export function AssetProvider({ children }) {
         setSyncStatus('offline');
         setSyncError(err.message);
       }
-    }, 600);
+    }, 300);
 
     return () => clearTimeout(timer);
   }, [
@@ -387,8 +464,8 @@ export function AssetProvider({ children }) {
     if (syncEngine === 'supabase') {
       const unsubscribe = subscribeToSupabaseRealtime(
         (remoteData) => {
-          if (!active || !isInitializedRef.current) return;
-          if (remoteData && remoteData.lastUpdated && (!lastSyncTime || remoteData.lastUpdated > lastSyncTime)) {
+          if (!active || !isInitializedRef.current || hasPendingLocalChangesRef.current) return;
+          if (remoteData && remoteData.lastUpdated && remoteData.lastUpdated > (lastSyncTimeRef.current || 0)) {
             applyServerData(remoteData);
           }
         },
@@ -405,10 +482,16 @@ export function AssetProvider({ children }) {
 
       // Đồng bộ lại khi quay lại tab / mở khóa màn hình điện thoại
       const handleVisibilityChange = async () => {
-        if (document.visibilityState === 'visible' && isInitializedRef.current) {
+        if (document.visibilityState === 'visible' && isInitializedRef.current && !hasPendingLocalChangesRef.current) {
           try {
             const fresh = await fetchDataFromSupabase();
-            if (active && fresh && fresh.lastUpdated && fresh.lastUpdated > (lastSyncTime || 0)) {
+            if (
+              active &&
+              !hasPendingLocalChangesRef.current &&
+              fresh &&
+              fresh.lastUpdated &&
+              fresh.lastUpdated > (lastSyncTimeRef.current || 0)
+            ) {
               applyServerData(fresh);
             }
           } catch (e) {
@@ -430,15 +513,15 @@ export function AssetProvider({ children }) {
 
     // Chế độ Server LAN: Polling mỗi 2.5s
     async function checkServerUpdates() {
-      if (!isInitializedRef.current) return;
+      if (!isInitializedRef.current || hasPendingLocalChangesRef.current) return;
       try {
         const ver = await fetchServerVersion();
-        if (!active) return;
+        if (!active || hasPendingLocalChangesRef.current) return;
 
-        if (ver && ver.lastUpdated && lastSyncTime && ver.lastUpdated > lastSyncTime) {
+        if (ver && ver.lastUpdated && ver.lastUpdated > (lastSyncTimeRef.current || 0)) {
           setSyncStatus('syncing');
           const fullData = await fetchServerData();
-          if (active && fullData) {
+          if (active && !hasPendingLocalChangesRef.current && fullData) {
             applyServerData(fullData);
           }
         } else if (syncStatus === 'offline') {
@@ -472,7 +555,7 @@ export function AssetProvider({ children }) {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
     };
-  }, [syncEngine, lastSyncTime, applyServerData, syncStatus]);
+  }, [syncEngine, applyServerData, syncStatus]);
 
   // Cưỡng bức làm mới dữ liệu từ máy chủ / Supabase
   const syncNow = async () => {
@@ -499,6 +582,8 @@ export function AssetProvider({ children }) {
   const forcePushToServer = async () => {
     setSyncStatus('syncing');
     try {
+      const pushTs = Date.now();
+      lastSyncTimeRef.current = pushTs;
       const payload = {
         assets,
         departments,
@@ -511,17 +596,24 @@ export function AssetProvider({ children }) {
         assetTypeOptions,
         conditionOptions,
         statusOptions,
-        lastUpdated: Date.now()
+        lastUpdated: pushTs
       };
 
       if (syncEngine === 'supabase') {
         const res = await pushDataToSupabase(payload);
-        setLastSyncTime(res.lastUpdated || payload.lastUpdated);
+        const finalTs = res.lastUpdated || pushTs;
+        lastSyncTimeRef.current = finalTs;
+        setLastSyncTime(finalTs);
       } else {
         const res = await pushServerData(payload);
-        setLastSyncTime(res.lastUpdated || payload.lastUpdated);
+        const finalTs = res.lastUpdated || pushTs;
+        lastSyncTimeRef.current = finalTs;
+        setLastSyncTime(finalTs);
       }
 
+      hasPendingLocalChangesRef.current = false;
+      localStorage.setItem('qlts_pending_push', '0');
+      localStorage.setItem('qlts_last_updated', String(lastSyncTimeRef.current));
       setSyncStatus('synced');
       setSyncError(null);
       return { success: true };
@@ -718,7 +810,7 @@ export function AssetProvider({ children }) {
         if (!node) {
           const depth = Math.min(idx, 3);
           node = {
-            id: `loc-${cleanText(currentPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
+            id: `loc-${removeVietnameseDiacritics(currentPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
             name: cleanPart,
             code: cleanPart.slice(0, 10).toUpperCase(),
             type: LEVEL_TYPES[depth]?.type || 'ROOM',
@@ -1397,62 +1489,190 @@ export function AssetProvider({ children }) {
   };
 
   // =========== LOCATION MANAGEMENT ===========
-  // Helper: deep clone & update node by id in tree
-  const updateNodeInTree = (nodes, targetId, updateFn) => {
-    return nodes.map(node => {
-      if (node.id === targetId) return updateFn(node);
-      if (node.children) {
-        return { ...node, children: updateNodeInTree(node.children, targetId, updateFn) };
-      }
-      return node;
-    });
-  };
+  const addLocation = (parentId, newNodeData, parentFullPath = '') => {
+    const cleanName = cleanText(newNodeData?.name);
+    if (!cleanName) return null;
 
-  const deleteNodeInTree = (nodes, targetId) => {
-    return nodes
-      .filter(node => node.id !== targetId)
-      .map(node => {
-        if (node.children) {
-          return { ...node, children: deleteNodeInTree(node.children, targetId) };
-        }
-        return node;
-      });
-  };
-
-  const addNodeToParent = (nodes, parentId, newNode) => {
-    if (parentId === null) {
-      return [...nodes, newNode];
-    }
-    return nodes.map(node => {
-      if (node.id === parentId) {
-        return { ...node, children: [...(node.children || []), newNode] };
-      }
-      if (node.children) {
-        return { ...node, children: addNodeToParent(node.children, parentId, newNode) };
-      }
-      return node;
-    });
-  };
-
-  const addLocation = (parentId, newNodeData) => {
     const newNode = {
       id: `loc-${Date.now()}`,
       children: [],
-      ...newNodeData
+      ...newNodeData,
+      name: cleanName,
+      code: cleanText(newNodeData?.code)
     };
-    setLocations(prev => addNodeToParent(prev, parentId, newNode));
+
+    // Luôn khởi tạo từ cây hiệu lực đầy đủ (bao gồm cả các cơ sở/phòng trích xuất từ tài sản)
+    const fullTree = buildEffectiveLocationTree(locations, assets);
+    const normParentPath = cleanText(parentFullPath).toLowerCase();
+
+    const insertIntoTree = (nodes, ancestorPath = '') => {
+      if (parentId === null && !normParentPath) {
+        return [...nodes, newNode];
+      }
+      return (nodes || []).map(node => {
+        const curFullPath = ancestorPath ? `${ancestorPath} > ${node.name}` : node.name;
+        const isParent = normParentPath
+          ? cleanText(curFullPath).toLowerCase() === normParentPath
+          : node.id === parentId;
+
+        if (isParent) {
+          return { ...node, children: [...(node.children || []), newNode] };
+        }
+        if (Array.isArray(node.children) && node.children.length > 0) {
+          return { ...node, children: insertIntoTree(node.children, curFullPath) };
+        }
+        return node;
+      });
+    };
+
+    const nextTree = deduplicateAndMergeLocationTree(insertIntoTree(fullTree, ''));
+    setLocations(nextTree);
     addAuditLog('Thêm vị trí', newNode.name, `Thêm vị trí mới vào cây địa lý`);
     return newNode;
   };
 
-  const updateLocation = (id, updatedData) => {
-    setLocations(prev => updateNodeInTree(prev, id, node => ({ ...node, ...updatedData })));
-    addAuditLog('Cập nhật vị trí', updatedData.name || id, `Chỉnh sửa thông tin vị trí`);
+  const updateLocation = (id, updatedData, oldFullPath = '') => {
+    const newName = cleanText(updatedData?.name);
+    if (!newName) return null;
+    const newCode = updatedData?.code !== undefined ? cleanText(updatedData.code) : undefined;
+
+    // 1. Lấy cây hiệu lực đầy đủ (kể cả cơ sở tự sinh từ danh mục tài sản chưa từng lưu riêng trong locations)
+    const fullTree = buildEffectiveLocationTree(locations, assets);
+    let matchedOldFullPath = cleanText(oldFullPath);
+    let computedNewFullPath = '';
+
+    const renameInTree = (nodes, ancestorPath = '') => {
+      return (nodes || []).map(node => {
+        const curFullPath = ancestorPath ? `${ancestorPath} > ${node.name}` : node.name;
+        const isTarget = matchedOldFullPath
+          ? cleanText(curFullPath).toLowerCase() === matchedOldFullPath.toLowerCase()
+          : node.id === id;
+
+        if (isTarget) {
+          matchedOldFullPath = curFullPath;
+          computedNewFullPath = ancestorPath ? `${ancestorPath} > ${newName}` : newName;
+          return {
+            ...node,
+            name: newName,
+            code: newCode !== undefined ? newCode : node.code
+          };
+        }
+
+        if (Array.isArray(node.children) && node.children.length > 0) {
+          return {
+            ...node,
+            children: renameInTree(node.children, curFullPath)
+          };
+        }
+
+        return node;
+      });
+    };
+
+    const updatedRawTree = renameInTree(fullTree, '');
+    if (!computedNewFullPath) return null;
+
+    const finalTree = deduplicateAndMergeLocationTree(updatedRawTree);
+    setLocations(finalTree);
+
+    // 2. Đồng bộ đổi tên đường dẫn vị trí (locationPath) cho toàn bộ tài sản & phiếu điều chuyển thuộc nhánh này
+    let updatedAssetCount = 0;
+    if (cleanText(matchedOldFullPath) !== cleanText(computedNewFullPath)) {
+      updatedAssetCount = (assets || []).filter(
+        a =>
+          a?.locationPath &&
+          replaceLocationPathPrefix(a.locationPath, matchedOldFullPath, computedNewFullPath) !==
+            a.locationPath
+      ).length;
+
+      if (updatedAssetCount > 0) {
+        setAssets(prevAssets =>
+          prevAssets.map(asset => {
+            if (!asset?.locationPath) return asset;
+            const nextPath = replaceLocationPathPrefix(
+              asset.locationPath,
+              matchedOldFullPath,
+              computedNewFullPath
+            );
+            return nextPath !== asset.locationPath ? { ...asset, locationPath: nextPath } : asset;
+          })
+        );
+      }
+
+      setTransfers(prevTransfers =>
+        prevTransfers.map(tf => {
+          const nextFrom = tf?.fromLocation
+            ? replaceLocationPathPrefix(tf.fromLocation, matchedOldFullPath, computedNewFullPath)
+            : tf?.fromLocation;
+          const nextTo = tf?.toLocation
+            ? replaceLocationPathPrefix(tf.toLocation, matchedOldFullPath, computedNewFullPath)
+            : tf?.toLocation;
+          return nextFrom !== tf?.fromLocation || nextTo !== tf?.toLocation
+            ? { ...tf, fromLocation: nextFrom, toLocation: nextTo }
+            : tf;
+        })
+      );
+    }
+
+    addAuditLog(
+      'Cập nhật vị trí',
+      `${matchedOldFullPath} -> ${computedNewFullPath}`,
+      `Đổi tên vị trí địa lý và cập nhật ${updatedAssetCount} tài sản trực thuộc`
+    );
+
+    return {
+      oldFullPath: matchedOldFullPath,
+      newFullPath: computedNewFullPath,
+      newName,
+      updatedAssetCount
+    };
   };
 
-  const deleteLocation = (id) => {
-    setLocations(prev => deleteNodeInTree(prev, id));
-    addAuditLog('Xóa vị trí', id, `Xóa vị trí khỏi cây địa lý`);
+  const deleteLocation = (id, targetFullPath = '') => {
+    const fullTree = buildEffectiveLocationTree(locations, assets);
+    let deletedFullPath = cleanText(targetFullPath);
+    let fallbackParentPath = '';
+
+    const removeFromTree = (nodes, ancestorPath = '') => {
+      return (nodes || [])
+        .filter(node => {
+          const curFullPath = ancestorPath ? `${ancestorPath} > ${node.name}` : node.name;
+          const isTarget = deletedFullPath
+            ? cleanText(curFullPath).toLowerCase() === deletedFullPath.toLowerCase()
+            : node.id === id;
+          if (isTarget) {
+            deletedFullPath = curFullPath;
+            fallbackParentPath = ancestorPath;
+            return false;
+          }
+          return true;
+        })
+        .map(node => {
+          const curFullPath = ancestorPath ? `${ancestorPath} > ${node.name}` : node.name;
+          if (Array.isArray(node.children) && node.children.length > 0) {
+            return { ...node, children: removeFromTree(node.children, curFullPath) };
+          }
+          return node;
+        });
+    };
+
+    const remainingTree = deduplicateAndMergeLocationTree(removeFromTree(fullTree, ''));
+    setLocations(remainingTree);
+
+    // Đồng bộ gỡ vị trí đã xóa khỏi tài sản (đưa về cấp cha hoặc chưa phân vị trí để không bị tự sinh lại)
+    if (deletedFullPath) {
+      const delName = deletedFullPath.split(/\s*>\s*/).pop() || '';
+      setAssets(prevAssets =>
+        prevAssets.map(asset => {
+          if (asset?.locationPath && isAssetAtLocation(asset.locationPath, deletedFullPath, delName)) {
+            return { ...asset, locationPath: fallbackParentPath };
+          }
+          return asset;
+        })
+      );
+    }
+
+    addAuditLog('Xóa vị trí', deletedFullPath || id, `Xóa vị trí khỏi cây địa lý`);
   };
 
   // =========== DEPARTMENT MANAGEMENT ===========

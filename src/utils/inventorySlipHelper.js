@@ -174,7 +174,8 @@ export function extractCampusFromLocation(locationPath = '') {
     return parts[0];
   }
 
-  if (/^(cơ sở|co so|phân hiệu|phan hieu)\b/i.test(parts[0])) {
+  // Nếu chỉ có 1 cấp và không phải tên Khu / Tầng / Phòng lẻ thì chính là tên Cơ sở
+  if (!/^(khu|tòa|toa|block|tầng|tang|lầu|lau|trệt|tret|hầm|ham|phòng|phong|p\.|bãi xe|bai xe|nhà xe|nha xe)\b/i.test(parts[0])) {
     return parts[0];
   }
 
@@ -462,8 +463,8 @@ export function parseScopeSelection(selectionValue = '') {
 /**
  * Lọc, sắp xếp và nhân bản tự động danh sách phiếu kiểm kê kèm Mã QR bên phải:
  * - Mỗi tài sản có số lượng N sẽ tự động sinh ra đúng N phiếu kiểm kê
- * - Phiếu KHÔNG hiển thị tên cơ sở (chỉ hiển thị Bộ phận & Vị trí phòng như mẫu)
- * - Mã QR bên phải chứa đúng nội dung 5 dòng trên phiếu
+ * - Hiển thị tên Cơ sở / Phân hiệu ngay phía dưới dòng 'TEM KIỂM KÊ TÀI SẢN'
+ * - Mã QR bên phải quét hiển thị hình ảnh hồ sơ tài sản
  */
 export function generateInventorySlips({
   assets = [],
@@ -570,6 +571,7 @@ export function generateInventorySlips({
       deptById.get(cleanText(asset.departmentId).toLowerCase()) ||
       deptByName.get(cleanText(asset.departmentName).toLowerCase());
 
+    const campusLabel = extractCampusFromLocation(asset.locationPath);
     const deptLabel = formatShortDepartment(
       asset.departmentName || deptObj?.name || '',
       deptObj?.code || ''
@@ -589,6 +591,7 @@ export function generateInventorySlips({
         assetId: asset.id,
         assetCode: cleanText(asset.code),
         assetName,
+        campusLabel,
         departmentName: cleanText(asset.departmentName),
         deptLabel,
         locationPath: cleanText(asset.locationPath),
@@ -612,7 +615,7 @@ export function generateInventorySlips({
 /**
  * Tạo danh sách phiếu kiểm kê chuẩn (kèm Mã QR bên phải) cho 1 tài sản cụ thể
  * - Mặc định sinh đủ số phiếu theo đúng Số lượng (SL) của tài sản đó
- * - Dùng chung 100% mẫu phiếu 5 dòng, định dạng Bộ phận, Vị trí, Thời gian và Mã QR như trang Tạo Phiếu Kiểm Kê
+ * - Dùng chung 100% mẫu phiếu 6 dòng (có Cơ sở dưới TEM KIỂM KÊ TÀI SẢN), định dạng Bộ phận, Vị trí, Thời gian và Mã QR như trang Tạo Phiếu Kiểm Kê
  */
 export function buildSingleAssetSlips({
   asset,
@@ -628,6 +631,7 @@ export function buildSingleAssetSlips({
       slips: [],
       timeText,
       year: yearNum,
+      campusLabel: '---',
       deptLabel: '---',
       locLabel: '---',
       totalQuantity: 0
@@ -642,6 +646,7 @@ export function buildSingleAssetSlips({
       (aDeptName && cleanText(d?.name).toLowerCase() === aDeptName)
   );
 
+  const campusLabel = extractCampusFromLocation(asset.locationPath);
   const deptLabel = formatShortDepartment(
     asset.departmentName || deptObj?.name || '',
     deptObj?.code || ''
@@ -667,6 +672,7 @@ export function buildSingleAssetSlips({
       assetId: asset.id,
       assetCode: cleanText(asset.code),
       assetName,
+      campusLabel,
       departmentName: cleanText(asset.departmentName),
       deptLabel,
       locationPath: cleanText(asset.locationPath),
@@ -682,6 +688,7 @@ export function buildSingleAssetSlips({
     slips,
     timeText,
     year: yearNum,
+    campusLabel,
     deptLabel,
     locLabel,
     totalQuantity
@@ -712,7 +719,7 @@ function escapeHtml(str = '') {
 }
 
 /**
- * Sinh mã HTML bảng 3 cột (mỗi phiếu gồm Nội dung bên trái + Mã QR bên phải, không hiện tên cơ sở)
+ * Sinh mã HTML bảng 3 cột (mỗi phiếu gồm Nội dung bên trái có Cơ sở dưới TEM KIỂM KÊ TÀI SẢN + Mã QR bên phải)
  */
 export function buildSlipsTableHtml(slips = []) {
   const rows = chunkSlipsIntoRows(slips, 3);
@@ -721,6 +728,7 @@ export function buildSlipsTableHtml(slips = []) {
   const renderCellContent = (slip) => {
     if (!slip) return '&nbsp;';
 
+    const campusText = cleanText(slip.campusLabel) || extractCampusFromLocation(slip.locationPath);
     const qrImgHtml = slip.qrDataUrl
       ? `<img src="${slip.qrDataUrl}" alt="QR" width="58" height="58" class="slip-qr-img" />`
       : '';
@@ -731,6 +739,7 @@ export function buildSlipsTableHtml(slips = []) {
           <td class="slip-inner-text">
             <div class="slip-school">${escapeHtml(SCHOOL_HEADER_TITLE)}</div>
             <div class="slip-subtitle">${escapeHtml(SLIP_SUBTITLE)}</div>
+            <div class="slip-campus">${escapeHtml(campusText)}</div>
             <div class="slip-line">Thời gian: ${escapeHtml(slip.timeText)}</div>
             <div class="slip-line">Bộ phận: ${escapeHtml(slip.deptLabel)} ; Vị trí: ${escapeHtml(slip.locLabel)}</div>
             <div class="slip-line">Tên TS: <strong class="slip-asset-name">${escapeHtml(slip.assetName)}</strong> ; SL: ${slip.totalQuantity}</div>
@@ -894,6 +903,13 @@ const PRINT_AND_DOC_STYLES = `
     font-size: 9pt;
     line-height: 1.2;
     text-transform: uppercase;
+    margin-bottom: 0;
+  }
+  .slip-campus {
+    text-align: center;
+    font-weight: 400;
+    font-size: 8.8pt;
+    line-height: 1.22;
     margin-bottom: 3px;
   }
   .slip-line {
@@ -969,10 +985,11 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
       if (!slip) {
         return `<td style="border:none;">&nbsp;</td>`;
       }
+      const campusText = cleanText(slip.campusLabel) || extractCampusFromLocation(slip.locationPath);
       const borderStyle =
         lineNo === 0
           ? 'border-top:.5pt solid #000000;border-left:.5pt solid #000000;'
-          : lineNo === 4
+          : lineNo === 5
           ? 'border-bottom:.5pt solid #000000;border-left:.5pt solid #000000;'
           : 'border-left:.5pt solid #000000;';
 
@@ -980,12 +997,15 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
         return `<td style="${borderStyle}text-align:center;font-weight:bold;padding:2pt 3pt 0 4pt;">${escapeHtml(SCHOOL_HEADER_TITLE)}</td>`;
       }
       if (lineNo === 1) {
-        return `<td style="${borderStyle}text-align:center;font-weight:normal;padding:0 3pt 2pt 4pt;">${escapeHtml(SLIP_SUBTITLE)}</td>`;
+        return `<td style="${borderStyle}text-align:center;font-weight:normal;padding:0 3pt 0 4pt;">${escapeHtml(SLIP_SUBTITLE)}</td>`;
       }
       if (lineNo === 2) {
-        return `<td style="${borderStyle}text-align:left;padding:1pt 3pt 1pt 5pt;">Thời gian: ${escapeHtml(slip.timeText)}</td>`;
+        return `<td style="${borderStyle}text-align:center;font-weight:normal;padding:0 3pt 2pt 4pt;">${escapeHtml(campusText)}</td>`;
       }
       if (lineNo === 3) {
+        return `<td style="${borderStyle}text-align:left;padding:1pt 3pt 1pt 5pt;">Thời gian: ${escapeHtml(slip.timeText)}</td>`;
+      }
+      if (lineNo === 4) {
         return `<td style="${borderStyle}text-align:left;padding:1pt 3pt 1pt 5pt;">Bộ phận: ${escapeHtml(slip.deptLabel)} ; Vị trí: ${escapeHtml(slip.locLabel)}</td>`;
       }
       return `<td style="${borderStyle}text-align:left;padding:1pt 3pt 3pt 5pt;">Tên TS: <b>${escapeHtml(slip.assetName)}</b> ; SL: ${slip.totalQuantity}</td>`;
@@ -993,13 +1013,13 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
 
     const qrCell = (slip) => {
       if (!slip) {
-        return `<td rowspan="5" style="border:none;">&nbsp;</td>`;
+        return `<td rowspan="6" style="border:none;">&nbsp;</td>`;
       }
       const borderStyle = 'border-top:.5pt solid #000000;border-bottom:.5pt solid #000000;border-right:.5pt solid #000000;';
       if (!slip.qrDataUrl) {
-        return `<td rowspan="5" style="${borderStyle}vertical-align:middle;text-align:center;">&nbsp;</td>`;
+        return `<td rowspan="6" style="${borderStyle}vertical-align:middle;text-align:center;">&nbsp;</td>`;
       }
-      return `<td rowspan="5" style="${borderStyle}vertical-align:middle;text-align:center;padding:3pt;"><img src="${slip.qrDataUrl}" width="56" height="56" alt="QR" /></td>`;
+      return `<td rowspan="6" style="${borderStyle}vertical-align:middle;text-align:center;padding:3pt;"><img src="${slip.qrDataUrl}" width="56" height="56" alt="QR" /></td>`;
     };
 
     const spacerColCell = (lineNo, active) => {
@@ -1009,13 +1029,13 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
       const borderStyle =
         lineNo === 0
           ? 'border-top:.5pt solid #000000;border-left:.5pt solid #000000;border-right:.5pt solid #000000;'
-          : lineNo === 4
+          : lineNo === 5
           ? 'border-bottom:.5pt solid #000000;border-left:.5pt solid #000000;border-right:.5pt solid #000000;'
           : 'border-left:.5pt solid #000000;border-right:.5pt solid #000000;';
       return `<td style="${borderStyle}width:8pt;"></td>`;
     };
 
-    for (let l = 0; l < 5; l++) {
+    for (let l = 0; l < 6; l++) {
       if (l === 0) {
         excelRowsHtml.push(`
           <tr style="height:15pt;">
@@ -1031,7 +1051,7 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
         `);
       } else {
         excelRowsHtml.push(`
-          <tr style="height:${l === 4 ? '17pt' : '15pt'};">
+          <tr style="height:${l === 5 ? '17pt' : '15pt'};">
             ${lineTextCell(row[0], l)}
             ${spacerColCell(l, gap01)}
             ${lineTextCell(row[1], l)}
@@ -1330,6 +1350,11 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
       doc.setFontSize(headerFontSize);
       const subLines = doc.splitTextToSize(SLIP_SUBTITLE, textAreaW);
 
+      const campusText = cleanText(slip.campusLabel) || extractCampusFromLocation(slip.locationPath);
+      doc.setFont(FONT_FAMILY, 'normal');
+      doc.setFontSize(bodyFontSize);
+      const campusLines = doc.splitTextToSize(campusText, textAreaW);
+
       doc.setFont(FONT_FAMILY, 'normal');
       doc.setFontSize(bodyFontSize);
       const timeLines = doc.splitTextToSize(`Thời gian: ${slip.timeText}`, textAreaW);
@@ -1353,6 +1378,7 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
       const totalTextLines =
         schoolLines.length +
         subLines.length +
+        campusLines.length +
         timeLines.length +
         deptLocLines.length +
         assetRichLines.length;
@@ -1364,6 +1390,7 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
         slip,
         schoolLines,
         subLines,
+        campusLines,
         timeLines,
         deptLocLines,
         assetRichLines,
@@ -1427,7 +1454,7 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
     // Vẽ nội dung chữ bên trái & Mã QR bên phải cho từng ô
     cells.forEach((cellData, cIdx) => {
       if (!cellData) return;
-      const { slip, schoolLines, subLines, timeLines, deptLocLines, assetRichLines } = cellData;
+      const { slip, schoolLines, subLines, campusLines, timeLines, deptLocLines, assetRichLines } = cellData;
       const cellLeft = colX[cIdx];
       const textLeft = cellLeft + padLeft;
       const textCenterX = textLeft + textAreaW / 2;
@@ -1446,6 +1473,14 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
       doc.setFont(FONT_FAMILY, 'normal');
       doc.setFontSize(headerFontSize);
       subLines.forEach(line => {
+        doc.text(line, textCenterX, baselineY, { align: 'center' });
+        baselineY += lineStepMm;
+      });
+
+      // Dòng 3: Cơ sở / Phân hiệu (căn giữa, chữ thường, ngay dưới TEM KIỂM KÊ TÀI SẢN)
+      doc.setFont(FONT_FAMILY, 'normal');
+      doc.setFontSize(bodyFontSize);
+      campusLines.forEach(line => {
         doc.text(line, textCenterX, baselineY, { align: 'center' });
         baselineY += lineStepMm;
       });
