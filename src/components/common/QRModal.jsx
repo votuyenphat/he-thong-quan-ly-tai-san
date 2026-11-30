@@ -471,23 +471,22 @@ export default function QRModal({ isOpen, onClose, asset }) {
                 )}
                 {activeCols === 2 && (
                   <colgroup>
-                    <col style={{ width: '49%' }} />
-                    <col style={{ width: '2%' }} />
-                    <col style={{ width: '49%' }} />
+                    <col style={{ width: '48.1%' }} />
+                    <col style={{ width: '3.8%' }} />
+                    <col style={{ width: '48.1%' }} />
                   </colgroup>
                 )}
                 {activeCols === 3 && (
                   <colgroup>
-                    <col style={{ width: '32.5%' }} />
-                    <col style={{ width: '1.25%' }} />
-                    <col style={{ width: '32.5%' }} />
-                    <col style={{ width: '1.25%' }} />
-                    <col style={{ width: '32.5%' }} />
+                    <col style={{ width: '31.66%' }} />
+                    <col style={{ width: '2.51%' }} />
+                    <col style={{ width: '31.66%' }} />
+                    <col style={{ width: '2.51%' }} />
+                    <col style={{ width: '31.66%' }} />
                   </colgroup>
                 )}
                 <tbody>
                   {previewRows.map((row, rIdx) => {
-                    const nextRow = previewRows[rIdx + 1] || [];
                     const colIndices = Array.from({ length: activeCols }, (_, i) => i);
 
                     return (
@@ -495,7 +494,6 @@ export default function QRModal({ isOpen, onClose, asset }) {
                         <tr style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
                           {colIndices.map((colIdx) => {
                             const slip = row[colIdx];
-                            const hasSpacerBorder = Boolean(row[colIdx] && row[colIdx + 1]);
 
                             return (
                               <React.Fragment key={colIdx}>
@@ -527,7 +525,8 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                             fontWeight: 700,
                                             fontSize: '12px',
                                             lineHeight: 1.2,
-                                            textTransform: 'uppercase'
+                                            textTransform: 'uppercase',
+                                            whiteSpace: 'nowrap'
                                           }}
                                         >
                                           {SCHOOL_HEADER_TITLE}
@@ -538,7 +537,8 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                             fontWeight: 400,
                                             fontSize: '12px',
                                             lineHeight: 1.22,
-                                            textTransform: 'uppercase'
+                                            textTransform: 'uppercase',
+                                            whiteSpace: 'nowrap'
                                           }}
                                         >
                                           {SLIP_SUBTITLE}
@@ -598,7 +598,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                 {colIdx < activeCols - 1 && (
                                   <td
                                     style={{
-                                      border: hasSpacerBorder ? '1px solid #000000' : 'none',
+                                      border: 'none',
                                       padding: 0,
                                       fontSize: '1px',
                                       lineHeight: '1px'
@@ -613,37 +613,17 @@ export default function QRModal({ isOpen, onClose, asset }) {
                         </tr>
 
                         {rIdx < previewRows.length - 1 && (
-                          <tr style={{ height: '6px', breakInside: 'avoid', pageBreakInside: 'avoid' }}>
-                            {colIndices.map((colIdx) => {
-                              const hasVertBoth = Boolean(row[colIdx] && nextRow[colIdx]);
-                              const hasCornerAll = Boolean(
-                                row[colIdx] && row[colIdx + 1] && nextRow[colIdx] && nextRow[colIdx + 1]
-                              );
-                              return (
-                                <React.Fragment key={`gap-${colIdx}`}>
-                                  <td
-                                    style={{
-                                      border: hasVertBoth ? '1px solid #000000' : 'none',
-                                      height: '6px',
-                                      padding: 0,
-                                      fontSize: '1px',
-                                      lineHeight: '1px'
-                                    }}
-                                  />
-                                  {colIdx < activeCols - 1 && (
-                                    <td
-                                      style={{
-                                        border: hasCornerAll ? '1px solid #000000' : 'none',
-                                        height: '6px',
-                                        padding: 0,
-                                        fontSize: '1px',
-                                        lineHeight: '1px'
-                                      }}
-                                    />
-                                  )}
-                                </React.Fragment>
-                              );
-                            })}
+                          <tr style={{ height: '5mm', breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                            <td
+                              colSpan={activeCols * 2 - 1}
+                              style={{
+                                border: 'none',
+                                height: '5mm',
+                                padding: 0,
+                                fontSize: '1px',
+                                lineHeight: '1px'
+                              }}
+                            />
                           </tr>
                         )}
                       </React.Fragment>

@@ -730,7 +730,7 @@ export function buildSlipsTableHtml(slips = []) {
 
     const campusText = cleanText(slip.campusLabel) || extractCampusFromLocation(slip.locationPath);
     const qrImgHtml = slip.qrDataUrl
-      ? `<img src="${slip.qrDataUrl}" alt="QR" width="58" height="58" class="slip-qr-img" />`
+      ? `<img src="${slip.qrDataUrl}" alt="QR" width="48" height="48" class="slip-qr-img" />`
       : '';
 
     return `
@@ -793,11 +793,11 @@ export function buildSlipsTableHtml(slips = []) {
   return `
     <table class="inventory-slip-sheet" cellspacing="0" cellpadding="0">
       <colgroup>
-        <col style="width: 32.5%;" />
-        <col style="width: 1.25%;" />
-        <col style="width: 32.5%;" />
-        <col style="width: 1.25%;" />
-        <col style="width: 32.5%;" />
+        <col style="width: 31.66%;" />
+        <col style="width: 2.51%;" />
+        <col style="width: 31.66%;" />
+        <col style="width: 2.51%;" />
+        <col style="width: 31.66%;" />
       </colgroup>
       <tbody>
         ${htmlRows.join('\n')}
@@ -834,13 +834,16 @@ const PRINT_AND_DOC_STYLES = `
     border: 1px solid #000000;
     vertical-align: middle;
     padding: 4px 5px 5px 6px;
-    font-size: 9pt;
-    line-height: 1.35;
+    font-size: 7.5pt;
+    line-height: 1.36;
     word-wrap: break-word;
     overflow-wrap: break-word;
   }
   td.slip-box-empty,
+  td.slip-col-gap,
   td.slip-col-gap-empty,
+  td.slip-gap-cell,
+  td.slip-gap-cross,
   td.slip-gap-empty {
     border: none !important;
     padding: 0;
@@ -856,68 +859,63 @@ const PRINT_AND_DOC_STYLES = `
     padding: 0;
   }
   td.slip-inner-text {
-    vertical-align: top;
+    vertical-align: middle;
     padding-right: 4px !important;
   }
   td.slip-inner-qr {
-    width: 60px;
+    width: 50px;
     vertical-align: middle;
     text-align: right;
   }
   img.slip-qr-img {
-    width: 58px;
-    height: 58px;
+    width: 48px;
+    height: 48px;
     display: block;
     margin-left: auto;
     image-rendering: pixelated;
   }
-  td.slip-col-gap {
-    border: 1px solid #000000;
-    padding: 0;
-    font-size: 1pt;
-    line-height: 1pt;
-  }
   tr.slip-row-gap {
-    height: 5px;
+    height: 5mm;
     page-break-inside: avoid;
     break-inside: avoid;
   }
   td.slip-gap-cell,
-  td.slip-gap-cross {
-    border: 1px solid #000000;
-    height: 5px;
-    padding: 0;
+  td.slip-gap-cross,
+  td.slip-gap-empty {
+    height: 5mm;
     font-size: 1pt;
     line-height: 1pt;
   }
   .slip-school {
     text-align: center;
     font-weight: 700;
-    font-size: 9pt;
-    line-height: 1.18;
+    font-size: 7.7pt;
+    line-height: 1.2;
     text-transform: uppercase;
+    white-space: nowrap;
   }
   .slip-subtitle {
     text-align: center;
     font-weight: 400;
-    font-size: 9pt;
-    line-height: 1.2;
+    font-size: 7.7pt;
+    line-height: 1.22;
     text-transform: uppercase;
+    white-space: nowrap;
     margin-bottom: 0;
   }
   .slip-campus {
     text-align: center;
     font-weight: 400;
-    font-size: 8.8pt;
-    line-height: 1.22;
+    font-size: 7.6pt;
+    line-height: 1.24;
     margin-bottom: 3px;
   }
   .slip-line {
     text-align: left;
     font-weight: 400;
-    font-size: 8.8pt;
-    line-height: 1.36;
-    margin-top: 1px;
+    font-size: 7.5pt;
+    line-height: 1.38;
+    margin-top: 0.5px;
   }
   .slip-asset-name {
     font-weight: 700;
@@ -925,7 +923,7 @@ const PRINT_AND_DOC_STYLES = `
   @media print {
     @page {
       size: A4 portrait;
-      margin: 7mm 7mm;
+      margin: 5mm 5mm;
     }
     body {
       margin: 0;
@@ -975,12 +973,6 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
 
   const excelRowsHtml = [];
   rows.forEach((row, rIdx) => {
-    const c0 = Boolean(row[0]);
-    const c1 = Boolean(row[1]);
-    const c2 = Boolean(row[2]);
-    const gap01 = c0 && c1;
-    const gap12 = c1 && c2;
-
     const lineTextCell = (slip, lineNo) => {
       if (!slip) {
         return `<td style="border:none;">&nbsp;</td>`;
@@ -1019,20 +1011,11 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
       if (!slip.qrDataUrl) {
         return `<td rowspan="6" style="${borderStyle}vertical-align:middle;text-align:center;">&nbsp;</td>`;
       }
-      return `<td rowspan="6" style="${borderStyle}vertical-align:middle;text-align:center;padding:3pt;"><img src="${slip.qrDataUrl}" width="56" height="56" alt="QR" /></td>`;
+      return `<td rowspan="6" style="${borderStyle}vertical-align:middle;text-align:center;padding:3pt;"><img src="${slip.qrDataUrl}" width="48" height="48" alt="QR" /></td>`;
     };
 
-    const spacerColCell = (lineNo, active) => {
-      if (!active) {
-        return `<td style="border:none;width:8pt;"></td>`;
-      }
-      const borderStyle =
-        lineNo === 0
-          ? 'border-top:.5pt solid #000000;border-left:.5pt solid #000000;border-right:.5pt solid #000000;'
-          : lineNo === 5
-          ? 'border-bottom:.5pt solid #000000;border-left:.5pt solid #000000;border-right:.5pt solid #000000;'
-          : 'border-left:.5pt solid #000000;border-right:.5pt solid #000000;';
-      return `<td style="${borderStyle}width:8pt;"></td>`;
+    const spacerColCell = () => {
+      return `<td style="border:none;width:14.2pt;"></td>`;
     };
 
     for (let l = 0; l < 6; l++) {
@@ -1041,10 +1024,10 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
           <tr style="height:15pt;">
             ${lineTextCell(row[0], 0)}
             ${qrCell(row[0])}
-            ${spacerColCell(0, gap01)}
+            ${spacerColCell()}
             ${lineTextCell(row[1], 0)}
             ${qrCell(row[1])}
-            ${spacerColCell(0, gap12)}
+            ${spacerColCell()}
             ${lineTextCell(row[2], 0)}
             ${qrCell(row[2])}
           </tr>
@@ -1053,9 +1036,9 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
         excelRowsHtml.push(`
           <tr style="height:${l === 5 ? '17pt' : '15pt'};">
             ${lineTextCell(row[0], l)}
-            ${spacerColCell(l, gap01)}
+            ${spacerColCell()}
             ${lineTextCell(row[1], l)}
-            ${spacerColCell(l, gap12)}
+            ${spacerColCell()}
             ${lineTextCell(row[2], l)}
           </tr>
         `);
@@ -1063,20 +1046,9 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
     }
 
     if (rIdx < rows.length - 1) {
-      const nextRow = rows[rIdx + 1] || [];
-      const v0 = c0 && Boolean(nextRow[0]);
-      const v1 = c1 && Boolean(nextRow[1]);
-      const v2 = c2 && Boolean(nextRow[2]);
-      const vGap01 = gap01 && Boolean(nextRow[0] && nextRow[1]);
-      const vGap12 = gap12 && Boolean(nextRow[1] && nextRow[2]);
-
       excelRowsHtml.push(`
-        <tr style="height:4.5pt;">
-          <td colspan="2" ${v0 ? 'class="spacer-row"' : 'style="border:none;"'}>&nbsp;</td>
-          <td ${vGap01 ? 'class="spacer-row"' : 'style="border:none;"'}>&nbsp;</td>
-          <td colspan="2" ${v1 ? 'class="spacer-row"' : 'style="border:none;"'}>&nbsp;</td>
-          <td ${vGap12 ? 'class="spacer-row"' : 'style="border:none;"'}>&nbsp;</td>
-          <td colspan="2" ${v2 ? 'class="spacer-row"' : 'style="border:none;"'}>&nbsp;</td>
+        <tr style="height:14.2pt;">
+          <td colspan="8" style="border:none;height:14.2pt;font-size:1pt;">&nbsp;</td>
         </tr>
       `);
     }
@@ -1095,9 +1067,12 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
               <x:ExcelWorksheet>
                 <x:Name>Phieu Kiem Ke</x:Name>
                 <x:WorksheetOptions>
+                  <x:FitToPage/>
                   <x:Print>
                     <x:ValidPrinterInfo/>
                     <x:PaperSizeIndex>9</x:PaperSizeIndex>
+                    <x:FitWidth>1</x:FitWidth>
+                    <x:FitHeight>0</x:FitHeight>
                   </x:Print>
                 </x:WorksheetOptions>
               </x:ExcelWorksheet>
@@ -1108,39 +1083,34 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
         <style>
           @page {
             size: A4 portrait;
-            margin: 0.28in 0.28in 0.28in 0.28in;
+            margin: 0.2in 0.2in 0.2in 0.2in;
           }
           table {
             border-collapse: collapse;
             table-layout: fixed;
             font-family: 'Times New Roman', serif;
-            font-size: 9pt;
+            font-size: 8pt;
           }
           td {
             font-family: 'Times New Roman', serif;
-            font-size: 9pt;
+            font-size: 8pt;
             color: #000000;
             white-space: normal;
             word-wrap: break-word;
             mso-number-format: "\\@";
           }
-          td.spacer-row {
-            border: 0.5pt solid #000000;
-            height: 4.5pt;
-            font-size: 1pt;
-          }
         </style>
       </head>
       <body>
         <table>
-          <col width="180" />
-          <col width="64" />
-          <col width="10" />
-          <col width="180" />
-          <col width="64" />
-          <col width="10" />
-          <col width="180" />
-          <col width="64" />
+          <col width="184" />
+          <col width="52" />
+          <col width="19" />
+          <col width="184" />
+          <col width="52" />
+          <col width="19" />
+          <col width="184" />
+          <col width="52" />
           ${excelRowsHtml.join('\n')}
         </table>
       </body>
@@ -1174,7 +1144,7 @@ export function exportSlipsToWord(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San.
         <style>
           @page Section1 {
             size: 21cm 29.7cm;
-            margin: 0.7cm 0.7cm 0.7cm 0.7cm;
+            margin: 0.5cm 0.5cm 0.5cm 0.5cm;
           }
           div.Section1 {
             page: Section1;
@@ -1313,27 +1283,31 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
   doc.addFileToVFS('Tinos-Bold.ttf', boldBase64);
   doc.addFont('Tinos-Bold.ttf', FONT_FAMILY, 'bold');
 
-  // Kích thước trang A4 (210 x 297 mm) và bố cục 3 cột + 2 khe đệm dọc + khe đệm ngang chuẩn mẫu
+  // Kích thước trang A4 (210 x 297 mm) với khoảng cách chuẩn 0,5 cm (5.0 mm) cả trên dưới và 2 bên giữa các phiếu
   const pageH = 297;
-  const marginX = 7.5;
-  const marginY = 8.0;
-  const usableW = 210 - marginX * 2; // 195 mm
-  const spacerColW = 2.4; // 2 cột đệm = 4.8 mm
-  const slipW = (usableW - spacerColW * 2) / 3; // 63.4 mm mỗi phiếu
-  const spacerRowH = 1.5; // Khe đệm ngang giữa các hàng phiếu
+  const marginX = 5.0; // Lề trái & phải 0,5 cm
+  const marginY = 5.0; // Lề trên & dưới 0,5 cm
+  const usableW = 210 - marginX * 2; // 200 mm
+  const spacerColW = 5.0; // Khoảng cách ngang 2 bên giữa các phiếu = 0,5 cm (5.0 mm)
+  const slipW = (usableW - spacerColW * 2) / 3; // ~63.33 mm mỗi phiếu
+  const spacerRowH = 5.0; // Khoảng cách dọc trên dưới giữa các phiếu = 0,5 cm (5.0 mm)
 
-  const padLeft = 1.8;
+  const padLeft = 1.7;
   const padRight = 1.3;
-  const padTop = 1.7;
-  const padBottom = 1.8;
-  const qrSize = 15.6; // ~1.56 cm x 1.56 cm bên tay phải, rất dễ quét bằng camera điện thoại
+  const padTop = 1.65;
+  const padBottom = 1.65;
+  const qrSize = 13.0; // ~1.3 cm x 1.3 cm sắc nét, cân đối với bề rộng phiếu
   const qrGap = 1.2;
-  const textAreaW = slipW - padLeft - padRight - qrSize - qrGap; // ~43.5 mm cho phần chữ bên trái
+  const textAreaW = slipW - padLeft - padRight - qrSize - qrGap; // ~46.13 mm (đảm bảo 'TRƯỜNG CĐBK NAM SÀI GÒN' luôn nằm trên 1 dòng)
 
-  const headerFontSize = 8.7;
-  const bodyFontSize = 8.5;
-  const lineStepMm = 3.65;
-  const headerGapMm = 0.7;
+  const headerFontSize = 7.7;
+  const campusFontSize = 7.6;
+  const bodyFontSize = 7.5;
+  const headerLineStepMm = 3.22;
+  const bodyLineStepMm = 3.42;
+  const headerGapMm = 0.8;
+  const capHeightMm = 2.12;
+  const descenderMm = 0.72;
 
   const rows = chunkSlipsIntoRows(slips, 3);
 
@@ -1352,7 +1326,7 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
 
       const campusText = cleanText(slip.campusLabel) || extractCampusFromLocation(slip.locationPath);
       doc.setFont(FONT_FAMILY, 'normal');
-      doc.setFontSize(bodyFontSize);
+      doc.setFontSize(campusFontSize);
       const campusLines = doc.splitTextToSize(campusText, textAreaW);
 
       doc.setFont(FONT_FAMILY, 'normal');
@@ -1375,16 +1349,17 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
         bodyFontSize
       );
 
-      const totalTextLines =
-        schoolLines.length +
-        subLines.length +
-        campusLines.length +
-        timeLines.length +
-        deptLocLines.length +
-        assetRichLines.length;
+      const headerLinesCount = schoolLines.length + subLines.length + campusLines.length;
+      const bodyLinesCount = timeLines.length + deptLocLines.length + assetRichLines.length;
 
-      const textBlockH = totalTextLines * lineStepMm + headerGapMm;
-      const neededH = Math.max(textBlockH + padTop + padBottom, qrSize + padTop + padBottom, 21.5);
+      const visualTextH =
+        capHeightMm +
+        Math.max(0, headerLinesCount - 1) * headerLineStepMm +
+        headerGapMm +
+        bodyLinesCount * bodyLineStepMm +
+        descenderMm;
+
+      const neededH = Math.max(visualTextH + padTop + padBottom, qrSize + padTop + padBottom, 22.0);
 
       return {
         slip,
@@ -1394,13 +1369,14 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
         timeLines,
         deptLocLines,
         assetRichLines,
+        visualTextH,
         neededH
       };
     });
 
     const rowH = Math.max(
-      21.5,
-      ...cells.map(c => (c ? c.neededH : 21.5))
+      22.0,
+      ...cells.map(c => (c ? c.neededH : 22.0))
     );
 
     return { cells, rowH };
@@ -1419,10 +1395,6 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
     marginX + slipW + spacerColW,
     marginX + (slipW + spacerColW) * 2
   ];
-  const spacerX = [
-    marginX + slipW,
-    marginX + slipW * 2 + spacerColW
-  ];
 
   let curY = marginY;
 
@@ -1438,79 +1410,83 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
       curY = marginY;
     }
 
-    // Chỉ vẽ khung viền cho đúng những ô thực sự có phiếu (không vẽ phiếu trắng dư thừa)
+    // Vẽ khung viền độc lập cho từng phiếu thực tế (giữ khoảng trắng sạch 0,5 cm giữa các phiếu)
     cells.forEach((cellData, cIdx) => {
       if (cellData) {
         doc.rect(colX[cIdx], curY, slipW, rowH);
       }
     });
-    if (cells[0] && cells[1]) {
-      doc.rect(spacerX[0], curY, spacerColW, rowH);
-    }
-    if (cells[1] && cells[2]) {
-      doc.rect(spacerX[1], curY, spacerColW, rowH);
-    }
 
-    // Vẽ nội dung chữ bên trái & Mã QR bên phải cho từng ô
+    // Vẽ nội dung chữ bên trái & Mã QR bên phải cho từng ô (căn giữa theo chiều dọc giống giao diện phần mềm)
     cells.forEach((cellData, cIdx) => {
       if (!cellData) return;
-      const { slip, schoolLines, subLines, campusLines, timeLines, deptLocLines, assetRichLines } = cellData;
+      const {
+        slip,
+        schoolLines,
+        subLines,
+        campusLines,
+        timeLines,
+        deptLocLines,
+        assetRichLines,
+        visualTextH
+      } = cellData;
       const cellLeft = colX[cIdx];
       const textLeft = cellLeft + padLeft;
       const textCenterX = textLeft + textAreaW / 2;
 
-      let baselineY = curY + padTop + 2.9;
+      const blockTopY = curY + Math.max(padTop, (rowH - visualTextH) / 2);
+      let baselineY = blockTopY + capHeightMm;
 
-      // Dòng 1: TRƯỜNG CĐBK NAM SÀI GÒN (căn giữa, in đậm)
+      // Dòng 1: TRƯỜNG CĐBK NAM SÀI GÒN (căn giữa, in đậm, 1 dòng)
       doc.setFont(FONT_FAMILY, 'bold');
       doc.setFontSize(headerFontSize);
-      schoolLines.forEach(line => {
+      schoolLines.forEach((line, idx) => {
+        if (idx > 0) baselineY += headerLineStepMm;
         doc.text(line, textCenterX, baselineY, { align: 'center' });
-        baselineY += lineStepMm;
       });
 
-      // Dòng 2: TEM KIỂM KÊ TÀI SẢN (căn giữa, chữ thường)
+      // Dòng 2: TEM KIỂM KÊ TÀI SẢN (căn giữa, chữ thường, 1 dòng)
       doc.setFont(FONT_FAMILY, 'normal');
       doc.setFontSize(headerFontSize);
       subLines.forEach(line => {
+        baselineY += headerLineStepMm;
         doc.text(line, textCenterX, baselineY, { align: 'center' });
-        baselineY += lineStepMm;
       });
 
       // Dòng 3: Cơ sở / Phân hiệu (căn giữa, chữ thường, ngay dưới TEM KIỂM KÊ TÀI SẢN)
       doc.setFont(FONT_FAMILY, 'normal');
-      doc.setFontSize(bodyFontSize);
+      doc.setFontSize(campusFontSize);
       campusLines.forEach(line => {
+        baselineY += headerLineStepMm;
         doc.text(line, textCenterX, baselineY, { align: 'center' });
-        baselineY += lineStepMm;
       });
 
       baselineY += headerGapMm;
 
-      // Dòng 3: Thời gian
+      // Dòng 4: Thời gian
       doc.setFont(FONT_FAMILY, 'normal');
       doc.setFontSize(bodyFontSize);
       timeLines.forEach(line => {
+        baselineY += bodyLineStepMm;
         doc.text(line, textLeft, baselineY);
-        baselineY += lineStepMm;
       });
 
-      // Dòng 4: Bộ phận ; Vị trí
+      // Dòng 5: Bộ phận ; Vị trí
       deptLocLines.forEach(line => {
+        baselineY += bodyLineStepMm;
         doc.text(line, textLeft, baselineY);
-        baselineY += lineStepMm;
       });
 
-      // Dòng 5: Tên TS (in đậm tên TS) ; SL
+      // Dòng 6: Tên TS (in đậm tên TS) ; SL
       doc.setFontSize(bodyFontSize);
       assetRichLines.forEach(tokensLine => {
+        baselineY += bodyLineStepMm;
         let runX = textLeft;
         tokensLine.forEach(tok => {
           doc.setFont(FONT_FAMILY, tok.style);
           doc.text(tok.text, runX, baselineY);
           runX += tok.width;
         });
-        baselineY += lineStepMm;
       });
 
       // Vẽ Mã QR nằm bên tay phải của phiếu (căn giữa theo chiều dọc của ô)
@@ -1528,21 +1504,9 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
       }
     });
 
-    // Kiểm tra xem hàng kế tiếp có còn nằm trên cùng trang A4 hiện tại không để vẽ dòng đệm ngang (chỉ vẽ ở cột có phiếu ở cả 2 hàng)
+    // Cách dòng dọc 0,5 cm (5.0 mm) giữa các hàng phiếu nếu hàng kế tiếp còn nằm trên cùng trang A4
     const nextRow = preparedRows[rIdx + 1];
     if (nextRow && curY + rowH + spacerRowH + nextRow.rowH <= pageH - marginY) {
-      const gapY = curY + rowH;
-      cells.forEach((cellData, cIdx) => {
-        if (cellData && nextRow.cells[cIdx]) {
-          doc.rect(colX[cIdx], gapY, slipW, spacerRowH);
-        }
-      });
-      if (cells[0] && cells[1] && nextRow.cells[0] && nextRow.cells[1]) {
-        doc.rect(spacerX[0], gapY, spacerColW, spacerRowH);
-      }
-      if (cells[1] && cells[2] && nextRow.cells[1] && nextRow.cells[2]) {
-        doc.rect(spacerX[1], gapY, spacerColW, spacerRowH);
-      }
       curY += rowH + spacerRowH;
     } else {
       curY += rowH;
