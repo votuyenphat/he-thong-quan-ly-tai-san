@@ -8,6 +8,38 @@ import { cleanText, canonicalStatus, isKhoaDepartment, removeVietnameseDiacritic
 export const SCHOOL_HEADER_TITLE = 'TRƯỜNG CĐBK NAM SÀI GÒN';
 export const SLIP_SUBTITLE = 'TEM KIỂM KÊ TÀI SẢN';
 
+// Kích thước chuẩn thống nhất 100% cho mọi tem kiểm kê trên khổ A4 đứng (210 x 297 mm):
+// - Lề trang A4: 5.0 mm (0,5 cm)
+// - Khoảng cách giữa các tem (trên-dưới & trái-phải): 3.0 mm (0,3 cm)
+// - Bề rộng cố định mỗi tem: (200 - 3 * 2) / 3 = 64.67 mm (~6,47 cm)
+// - Chiều cao cố định mỗi tem: 32.0 mm (3,20 cm) -> chuẩn 8 hàng x 3 cột = 24 tem / trang A4
+export const SLIP_PAGE_MARGIN_MM = 5.0;
+export const SLIP_GAP_MM = 3.0; // 0,3 cm cả trên-dưới và hai bên
+export const SLIP_FIXED_WIDTH_MM = (210 - SLIP_PAGE_MARGIN_MM * 2 - SLIP_GAP_MM * 2) / 3; // ~64.67 mm
+export const SLIP_FIXED_HEIGHT_MM = 32.0; // 3,20 cm cố định đồng nhất mọi tem
+export const SLIPS_PER_ROW = 3;
+export const SLIP_ROWS_PER_PAGE = 8;
+export const SLIPS_PER_A4_PAGE = SLIPS_PER_ROW * SLIP_ROWS_PER_PAGE; // 24 tem / trang A4
+
+// Kích thước hiển thị chuẩn tỷ lệ 1:1 trên Bản xem trước Web (phóng tỷ lệ màn hình 4.72 px/mm)
+export const PREVIEW_SLIP_WIDTH_PX = 305;
+export const PREVIEW_SLIP_HEIGHT_PX = 152;
+export const PREVIEW_SLIP_GAP_PX = 14; // Tương ứng đúng 0,3 cm (3.0 mm) theo tỷ lệ khung A4 xem trước
+
+/**
+ * Gọn hóa an toàn trường hợp tên tài sản chứa cả đoạn mô tả cấu hình quá dài (> 9 dòng tổng)
+ * để đảm bảo mọi tem giữ nguyên cỡ chữ nhưng không bao giờ tràn khỏi khung cố định 6,47 x 3,20 cm
+ */
+export function formatFixedBoxAssetName(assetName = '', deptLabel = '', locLabel = '') {
+  const cleaned = cleanText(assetName) || '---';
+  const deptLocLen = `Bộ phận: ${cleanText(deptLabel)} ; Vị trí: ${cleanText(locLabel)}`.length;
+  // Nếu dòng Bộ phận + Vị trí dài sang 2 dòng (> 36 ký tự), tên TS tối đa ~105 ký tự (3 dòng); ngược lại ~138 ký tự (4 dòng)
+  const maxChars = deptLocLen > 36 ? 105 : 138;
+  if (cleaned.length <= maxChars) return cleaned;
+  const sliced = cleaned.slice(0, maxChars - 1).replace(/\s+\S*$/, '').trim();
+  return `${sliced || cleaned.slice(0, maxChars - 1)}…`;
+}
+
 /**
  * Từ điển viết tắt chuẩn cho các Phòng / Khoa / Đơn vị trong nhà trường
  */
@@ -719,91 +751,108 @@ function escapeHtml(str = '') {
 }
 
 /**
- * Sinh mã HTML bảng 3 cột (mỗi phiếu gồm Nội dung bên trái có Cơ sở dưới TEM KIỂM KÊ TÀI SẢN + Mã QR bên phải)
+ * Sinh mã HTML bảng 3 cột chuẩn kích thước cố định đồng nhất (6,47 x 3,20 cm) và khoảng cách 0,3 cm (3 mm)
  */
 export function buildSlipsTableHtml(slips = []) {
-  const rows = chunkSlipsIntoRows(slips, 3);
-  if (rows.length === 0) return '';
+  if (!slips || slips.length === 0) return '';
 
   const renderCellContent = (slip) => {
     if (!slip) return '&nbsp;';
 
     const campusText = cleanText(slip.campusLabel) || extractCampusFromLocation(slip.locationPath);
+    const displayAssetName = formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel);
     const qrImgHtml = slip.qrDataUrl
       ? `<img src="${slip.qrDataUrl}" alt="QR" width="48" height="48" class="slip-qr-img" />`
       : '';
 
     return `
-      <table class="slip-inner-layout" cellspacing="0" cellpadding="0">
-        <tr>
-          <td class="slip-inner-text">
-            <div class="slip-school">${escapeHtml(SCHOOL_HEADER_TITLE)}</div>
-            <div class="slip-subtitle">${escapeHtml(SLIP_SUBTITLE)}</div>
-            <div class="slip-campus">${escapeHtml(campusText)}</div>
-            <div class="slip-line">Thời gian: ${escapeHtml(slip.timeText)}</div>
-            <div class="slip-line">Bộ phận: ${escapeHtml(slip.deptLabel)} ; Vị trí: ${escapeHtml(slip.locLabel)}</div>
-            <div class="slip-line">Tên TS: <strong class="slip-asset-name">${escapeHtml(slip.assetName)}</strong> ; SL: ${slip.totalQuantity}</div>
-          </td>
-          <td class="slip-inner-qr">
-            ${qrImgHtml}
-          </td>
-        </tr>
-      </table>
+      <div class="slip-fixed-wrap">
+        <table class="slip-inner-layout" cellspacing="0" cellpadding="0">
+          <tr>
+            <td class="slip-inner-text">
+              <div class="slip-school">${escapeHtml(SCHOOL_HEADER_TITLE)}</div>
+              <div class="slip-subtitle">${escapeHtml(SLIP_SUBTITLE)}</div>
+              <div class="slip-campus"><strong>${escapeHtml(campusText)}</strong></div>
+              <div class="slip-line">Thời gian: ${escapeHtml(slip.timeText)}</div>
+              <div class="slip-line">Bộ phận: ${escapeHtml(slip.deptLabel)} ; Vị trí: ${escapeHtml(slip.locLabel)}</div>
+              <div class="slip-line">Tên TS: <strong class="slip-asset-name">${escapeHtml(displayAssetName)}</strong> ; SL: ${slip.totalQuantity}</div>
+            </td>
+            <td class="slip-inner-qr">
+              ${qrImgHtml}
+            </td>
+          </tr>
+        </table>
+      </div>
     `;
   };
 
-  const htmlRows = [];
-  rows.forEach((row, rIdx) => {
-    const c0 = Boolean(row[0]);
-    const c1 = Boolean(row[1]);
-    const c2 = Boolean(row[2]);
-    const gap01 = c0 && c1;
-    const gap12 = c1 && c2;
+  // Chia theo từng trang A4 (24 tem = 8 hàng x 3 cột) để không có hàng trống thừa cuối trang và đồng bộ với PDF
+  const pages = [];
+  for (let i = 0; i < slips.length; i += SLIPS_PER_A4_PAGE) {
+    pages.push(slips.slice(i, i + SLIPS_PER_A4_PAGE));
+  }
 
-    htmlRows.push(`
-      <tr class="slip-content-row">
-        <td class="${c0 ? 'slip-box' : 'slip-box-empty'}">${renderCellContent(row[0])}</td>
-        <td class="${gap01 ? 'slip-col-gap' : 'slip-col-gap-empty'}">&nbsp;</td>
-        <td class="${c1 ? 'slip-box' : 'slip-box-empty'}">${renderCellContent(row[1])}</td>
-        <td class="${gap12 ? 'slip-col-gap' : 'slip-col-gap-empty'}">&nbsp;</td>
-        <td class="${c2 ? 'slip-box' : 'slip-box-empty'}">${renderCellContent(row[2])}</td>
-      </tr>
-    `);
+  return pages
+    .map((pageSlips, pIdx) => {
+      const rows = chunkSlipsIntoRows(pageSlips, SLIPS_PER_ROW);
+      const htmlRows = [];
 
-    if (rIdx < rows.length - 1) {
-      const nextRow = rows[rIdx + 1] || [];
-      const v0 = c0 && Boolean(nextRow[0]);
-      const v1 = c1 && Boolean(nextRow[1]);
-      const v2 = c2 && Boolean(nextRow[2]);
-      const vGap01 = gap01 && Boolean(nextRow[0] && nextRow[1]);
-      const vGap12 = gap12 && Boolean(nextRow[1] && nextRow[2]);
+      rows.forEach((row, rIdx) => {
+        const c0 = Boolean(row[0]);
+        const c1 = Boolean(row[1]);
+        const c2 = Boolean(row[2]);
+        const gap01 = c0 && c1;
+        const gap12 = c1 && c2;
 
-      htmlRows.push(`
-        <tr class="slip-row-gap">
-          <td class="${v0 ? 'slip-gap-cell' : 'slip-gap-empty'}"></td>
-          <td class="${vGap01 ? 'slip-gap-cross' : 'slip-gap-empty'}"></td>
-          <td class="${v1 ? 'slip-gap-cell' : 'slip-gap-empty'}"></td>
-          <td class="${vGap12 ? 'slip-gap-cross' : 'slip-gap-empty'}"></td>
-          <td class="${v2 ? 'slip-gap-cell' : 'slip-gap-empty'}"></td>
-        </tr>
-      `);
-    }
-  });
+        htmlRows.push(`
+          <tr class="slip-content-row" style="height: 90.7pt; mso-height-rule: exactly;">
+            <td class="${c0 ? 'slip-box' : 'slip-box-empty'}">${renderCellContent(row[0])}</td>
+            <td class="${gap01 ? 'slip-col-gap' : 'slip-col-gap-empty'}">&nbsp;</td>
+            <td class="${c1 ? 'slip-box' : 'slip-box-empty'}">${renderCellContent(row[1])}</td>
+            <td class="${gap12 ? 'slip-col-gap' : 'slip-col-gap-empty'}">&nbsp;</td>
+            <td class="${c2 ? 'slip-box' : 'slip-box-empty'}">${renderCellContent(row[2])}</td>
+          </tr>
+        `);
 
-  return `
-    <table class="inventory-slip-sheet" cellspacing="0" cellpadding="0">
-      <colgroup>
-        <col style="width: 31.66%;" />
-        <col style="width: 2.51%;" />
-        <col style="width: 31.66%;" />
-        <col style="width: 2.51%;" />
-        <col style="width: 31.66%;" />
-      </colgroup>
-      <tbody>
-        ${htmlRows.join('\n')}
-      </tbody>
-    </table>
-  `;
+        if (rIdx < rows.length - 1) {
+          const nextRow = rows[rIdx + 1] || [];
+          const v0 = c0 && Boolean(nextRow[0]);
+          const v1 = c1 && Boolean(nextRow[1]);
+          const v2 = c2 && Boolean(nextRow[2]);
+          const vGap01 = gap01 && Boolean(nextRow[0] && nextRow[1]);
+          const vGap12 = gap12 && Boolean(nextRow[1] && nextRow[2]);
+
+          htmlRows.push(`
+            <tr class="slip-row-gap" style="height: 8.5pt; mso-height-rule: exactly;">
+              <td class="${v0 ? 'slip-gap-cell' : 'slip-gap-empty'}"></td>
+              <td class="${vGap01 ? 'slip-gap-cross' : 'slip-gap-empty'}"></td>
+              <td class="${v1 ? 'slip-gap-cell' : 'slip-gap-empty'}"></td>
+              <td class="${vGap12 ? 'slip-gap-cross' : 'slip-gap-empty'}"></td>
+              <td class="${v2 ? 'slip-gap-cell' : 'slip-gap-empty'}"></td>
+            </tr>
+          `);
+        }
+      });
+
+      const pageBreakStyle =
+        pIdx < pages.length - 1 ? ' style="page-break-after: always; break-after: page;"' : '';
+
+      return `
+        <table class="inventory-slip-sheet" cellspacing="0" cellpadding="0"${pageBreakStyle}>
+          <colgroup>
+            <col style="width: 32.3333%;" />
+            <col style="width: 1.5%;" />
+            <col style="width: 32.3333%;" />
+            <col style="width: 1.5%;" />
+            <col style="width: 32.3333%;" />
+          </colgroup>
+          <tbody>
+            ${htmlRows.join('\n')}
+          </tbody>
+        </table>
+      `;
+    })
+    .join('\n');
 }
 
 const PRINT_AND_DOC_STYLES = `
@@ -827,19 +876,27 @@ const PRINT_AND_DOC_STYLES = `
     color: #000000;
   }
   tr.slip-content-row {
+    height: 32mm;
     page-break-inside: avoid;
     break-inside: avoid;
   }
   td.slip-box {
+    height: 32mm;
+    max-height: 32mm;
     border: 1px solid #000000;
     vertical-align: middle;
-    padding: 4px 5px 5px 6px;
+    padding: 0 1.3mm 0 1.7mm;
     font-size: 7.5pt;
-    line-height: 1.36;
+    line-height: 1.28;
     word-wrap: break-word;
     overflow-wrap: break-word;
   }
-  td.slip-box-empty,
+  td.slip-box-empty {
+    height: 32mm;
+    border: none !important;
+    padding: 0;
+    background: transparent;
+  }
   td.slip-col-gap,
   td.slip-col-gap-empty,
   td.slip-gap-cell,
@@ -848,6 +905,10 @@ const PRINT_AND_DOC_STYLES = `
     border: none !important;
     padding: 0;
     background: transparent;
+  }
+  div.slip-fixed-wrap {
+    max-height: 31.2mm;
+    overflow: hidden;
   }
   table.slip-inner-layout {
     width: 100%;
@@ -875,14 +936,14 @@ const PRINT_AND_DOC_STYLES = `
     image-rendering: pixelated;
   }
   tr.slip-row-gap {
-    height: 5mm;
+    height: 3mm;
     page-break-inside: avoid;
     break-inside: avoid;
   }
   td.slip-gap-cell,
   td.slip-gap-cross,
   td.slip-gap-empty {
-    height: 5mm;
+    height: 3mm;
     font-size: 1pt;
     line-height: 1pt;
   }
@@ -890,7 +951,7 @@ const PRINT_AND_DOC_STYLES = `
     text-align: center;
     font-weight: 700;
     font-size: 7.7pt;
-    line-height: 1.2;
+    line-height: 1.18;
     text-transform: uppercase;
     white-space: nowrap;
   }
@@ -898,24 +959,24 @@ const PRINT_AND_DOC_STYLES = `
     text-align: center;
     font-weight: 400;
     font-size: 7.7pt;
-    line-height: 1.22;
+    line-height: 1.2;
     text-transform: uppercase;
     white-space: nowrap;
     margin-bottom: 0;
   }
   .slip-campus {
     text-align: center;
-    font-weight: 400;
+    font-weight: 700;
     font-size: 7.6pt;
-    line-height: 1.24;
-    margin-bottom: 3px;
+    line-height: 1.2;
+    margin-bottom: 2px;
   }
   .slip-line {
     text-align: left;
     font-weight: 400;
     font-size: 7.5pt;
-    line-height: 1.38;
-    margin-top: 0.5px;
+    line-height: 1.28;
+    margin-top: 0.4px;
   }
   .slip-asset-name {
     font-weight: 700;
@@ -965,90 +1026,70 @@ export function printInventorySlips(slips = [], title = 'Phiếu Kiểm Kê Tài
 }
 
 /**
- * Tải xuống file Excel (.xls) giữ nguyên khung viền, nội dung bên trái và Mã QR bên phải của từng phiếu
+ * Tải xuống file Excel (.xls) giữ nguyên kích thước cố định đồng nhất (6,47 x 3,20 cm = 90.7pt) và khoảng cách 0,3 cm (8.5pt)
  */
 export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San.xls') {
   if (!slips || slips.length === 0) return;
-  const rows = chunkSlipsIntoRows(slips, 3);
+  const rows = chunkSlipsIntoRows(slips, SLIPS_PER_ROW);
 
   const excelRowsHtml = [];
   rows.forEach((row, rIdx) => {
-    const lineTextCell = (slip, lineNo) => {
+    const headerBlockCell = (slip) => {
       if (!slip) {
         return `<td style="border:none;">&nbsp;</td>`;
       }
       const campusText = cleanText(slip.campusLabel) || extractCampusFromLocation(slip.locationPath);
-      const borderStyle =
-        lineNo === 0
-          ? 'border-top:.5pt solid #000000;border-left:.5pt solid #000000;'
-          : lineNo === 5
-          ? 'border-bottom:.5pt solid #000000;border-left:.5pt solid #000000;'
-          : 'border-left:.5pt solid #000000;';
+      return `<td style="border-top:.5pt solid #000000;border-left:.5pt solid #000000;text-align:center;vertical-align:bottom;padding:2pt 3pt 1.5pt 4pt;line-height:1.18;"><b>${escapeHtml(SCHOOL_HEADER_TITLE)}</b><br/>${escapeHtml(SLIP_SUBTITLE)}<br/><b>${escapeHtml(campusText)}</b></td>`;
+    };
 
-      if (lineNo === 0) {
-        return `<td style="${borderStyle}text-align:center;font-weight:bold;padding:2pt 3pt 0 4pt;">${escapeHtml(SCHOOL_HEADER_TITLE)}</td>`;
+    const bodyBlockCell = (slip) => {
+      if (!slip) {
+        return `<td style="border:none;">&nbsp;</td>`;
       }
-      if (lineNo === 1) {
-        return `<td style="${borderStyle}text-align:center;font-weight:normal;padding:0 3pt 0 4pt;">${escapeHtml(SLIP_SUBTITLE)}</td>`;
-      }
-      if (lineNo === 2) {
-        return `<td style="${borderStyle}text-align:center;font-weight:normal;padding:0 3pt 2pt 4pt;">${escapeHtml(campusText)}</td>`;
-      }
-      if (lineNo === 3) {
-        return `<td style="${borderStyle}text-align:left;padding:1pt 3pt 1pt 5pt;">Thời gian: ${escapeHtml(slip.timeText)}</td>`;
-      }
-      if (lineNo === 4) {
-        return `<td style="${borderStyle}text-align:left;padding:1pt 3pt 1pt 5pt;">Bộ phận: ${escapeHtml(slip.deptLabel)} ; Vị trí: ${escapeHtml(slip.locLabel)}</td>`;
-      }
-      return `<td style="${borderStyle}text-align:left;padding:1pt 3pt 3pt 5pt;">Tên TS: <b>${escapeHtml(slip.assetName)}</b> ; SL: ${slip.totalQuantity}</td>`;
+      const displayAssetName = formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel);
+      return `<td style="border-bottom:.5pt solid #000000;border-left:.5pt solid #000000;text-align:left;vertical-align:top;padding:1pt 3pt 2pt 5pt;line-height:1.25;">Thời gian: ${escapeHtml(slip.timeText)}<br/>Bộ phận: ${escapeHtml(slip.deptLabel)} ; Vị trí: ${escapeHtml(slip.locLabel)}<br/>Tên TS: <b>${escapeHtml(displayAssetName)}</b> ; SL: ${slip.totalQuantity}</td>`;
     };
 
     const qrCell = (slip) => {
       if (!slip) {
-        return `<td rowspan="6" style="border:none;">&nbsp;</td>`;
+        return `<td rowspan="2" style="border:none;">&nbsp;</td>`;
       }
       const borderStyle = 'border-top:.5pt solid #000000;border-bottom:.5pt solid #000000;border-right:.5pt solid #000000;';
       if (!slip.qrDataUrl) {
-        return `<td rowspan="6" style="${borderStyle}vertical-align:middle;text-align:center;">&nbsp;</td>`;
+        return `<td rowspan="2" style="${borderStyle}vertical-align:middle;text-align:center;">&nbsp;</td>`;
       }
-      return `<td rowspan="6" style="${borderStyle}vertical-align:middle;text-align:center;padding:3pt;"><img src="${slip.qrDataUrl}" width="48" height="48" alt="QR" /></td>`;
+      return `<td rowspan="2" style="${borderStyle}vertical-align:middle;text-align:center;padding:3pt;"><img src="${slip.qrDataUrl}" width="48" height="48" alt="QR" /></td>`;
     };
 
     const spacerColCell = () => {
-      return `<td style="border:none;width:14.2pt;"></td>`;
+      return `<td style="border:none;width:8.5pt;"></td>`;
     };
 
-    for (let l = 0; l < 6; l++) {
-      if (l === 0) {
-        excelRowsHtml.push(`
-          <tr style="height:15pt;">
-            ${lineTextCell(row[0], 0)}
-            ${qrCell(row[0])}
-            ${spacerColCell()}
-            ${lineTextCell(row[1], 0)}
-            ${qrCell(row[1])}
-            ${spacerColCell()}
-            ${lineTextCell(row[2], 0)}
-            ${qrCell(row[2])}
-          </tr>
-        `);
-      } else {
-        excelRowsHtml.push(`
-          <tr style="height:${l === 5 ? '17pt' : '15pt'};">
-            ${lineTextCell(row[0], l)}
-            ${spacerColCell()}
-            ${lineTextCell(row[1], l)}
-            ${spacerColCell()}
-            ${lineTextCell(row[2], l)}
-          </tr>
-        `);
-      }
-    }
+    // Khóa cứng tổng chiều cao mỗi tem = 37.7pt + 53.0pt = 90.7pt (đúng 3,20 cm) trên mọi hàng Excel
+    excelRowsHtml.push(`
+      <tr style="height:37.7pt;mso-height-rule:exactly;">
+        ${headerBlockCell(row[0])}
+        ${qrCell(row[0])}
+        ${spacerColCell()}
+        ${headerBlockCell(row[1])}
+        ${qrCell(row[1])}
+        ${spacerColCell()}
+        ${headerBlockCell(row[2])}
+        ${qrCell(row[2])}
+      </tr>
+      <tr style="height:53.0pt;mso-height-rule:exactly;">
+        ${bodyBlockCell(row[0])}
+        ${spacerColCell()}
+        ${bodyBlockCell(row[1])}
+        ${spacerColCell()}
+        ${bodyBlockCell(row[2])}
+      </tr>
+    `);
 
     if (rIdx < rows.length - 1) {
       excelRowsHtml.push(`
-        <tr style="height:14.2pt;">
-          <td colspan="8" style="border:none;height:14.2pt;font-size:1pt;">&nbsp;</td>
+        <tr style="height:8.5pt;mso-height-rule:exactly;">
+          <td colspan="8" style="border:none;height:8.5pt;font-size:1pt;">&nbsp;</td>
         </tr>
       `);
     }
@@ -1089,27 +1130,28 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
             border-collapse: collapse;
             table-layout: fixed;
             font-family: 'Times New Roman', serif;
-            font-size: 8pt;
+            font-size: 7.6pt;
           }
           td {
             font-family: 'Times New Roman', serif;
-            font-size: 8pt;
+            font-size: 7.6pt;
             color: #000000;
             white-space: normal;
             word-wrap: break-word;
+            overflow: hidden;
             mso-number-format: "\\@";
           }
         </style>
       </head>
       <body>
         <table>
-          <col width="184" />
+          <col width="192" />
           <col width="52" />
-          <col width="19" />
-          <col width="184" />
+          <col width="11" />
+          <col width="192" />
           <col width="52" />
-          <col width="19" />
-          <col width="184" />
+          <col width="11" />
+          <col width="192" />
           <col width="52" />
           ${excelRowsHtml.join('\n')}
         </table>
@@ -1283,73 +1325,105 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
   doc.addFileToVFS('Tinos-Bold.ttf', boldBase64);
   doc.addFont('Tinos-Bold.ttf', FONT_FAMILY, 'bold');
 
-  // Kích thước trang A4 (210 x 297 mm) với khoảng cách chuẩn 0,5 cm (5.0 mm) cả trên dưới và 2 bên giữa các phiếu
+  // Kích thước trang A4 (210 x 297 mm) với kích thước tem cố định đồng nhất (6,47 x 3,20 cm)
+  // và khoảng cách giữa các tem 0,3 cm (3.0 mm) cả trên-dưới và hai bên
   const pageH = 297;
-  const marginX = 5.0; // Lề trái & phải 0,5 cm
-  const marginY = 5.0; // Lề trên & dưới 0,5 cm
-  const usableW = 210 - marginX * 2; // 200 mm
-  const spacerColW = 5.0; // Khoảng cách ngang 2 bên giữa các phiếu = 0,5 cm (5.0 mm)
-  const slipW = (usableW - spacerColW * 2) / 3; // ~63.33 mm mỗi phiếu
-  const spacerRowH = 5.0; // Khoảng cách dọc trên dưới giữa các phiếu = 0,5 cm (5.0 mm)
+  const marginX = SLIP_PAGE_MARGIN_MM; // Lề trái & phải 0,5 cm (5.0 mm)
+  const marginY = SLIP_PAGE_MARGIN_MM; // Lề trên & dưới 0,5 cm (5.0 mm)
+  const spacerColW = SLIP_GAP_MM; // Khoảng cách ngang 2 bên giữa các tem = 0,3 cm (3.0 mm)
+  const slipW = SLIP_FIXED_WIDTH_MM; // ~64.67 mm cố định cho mọi tem
+  const fixedSlipH = SLIP_FIXED_HEIGHT_MM; // 32.0 mm (3,20 cm) cố định cho mọi tem
+  const spacerRowH = SLIP_GAP_MM; // Khoảng cách dọc trên-dưới giữa các tem = 0,3 cm (3.0 mm)
 
   const padLeft = 1.7;
   const padRight = 1.3;
-  const padTop = 1.65;
-  const padBottom = 1.65;
-  const qrSize = 13.0; // ~1.3 cm x 1.3 cm sắc nét, cân đối với bề rộng phiếu
+  const padTop = 1.4;
+  const qrSize = 13.0; // ~1.3 cm x 1.3 cm sắc nét, cân đối với bề rộng tem
   const qrGap = 1.2;
-  const textAreaW = slipW - padLeft - padRight - qrSize - qrGap; // ~46.13 mm (đảm bảo 'TRƯỜNG CĐBK NAM SÀI GÒN' luôn nằm trên 1 dòng)
+  const textAreaW = slipW - padLeft - padRight - qrSize - qrGap; // ~47.47 mm
 
+  // Giữ nguyên kích thước chữ đồng nhất giữa tem ít chữ và tem nhiều chữ
   const headerFontSize = 7.7;
   const campusFontSize = 7.6;
   const bodyFontSize = 7.5;
-  const headerLineStepMm = 3.22;
-  const bodyLineStepMm = 3.42;
-  const headerGapMm = 0.8;
-  const capHeightMm = 2.12;
-  const descenderMm = 0.72;
+  const headerLineStepMm = 3.15;
+  const bodyLineStepMm = 3.25;
+  const headerGapMm = 0.65;
+  const capHeightMm = 2.05;
+  const descenderMm = 0.68;
+  const maxTotalLines = 9; // Tối đa 9 dòng chữ vừa khít bên trong chiều cao cố định 32.0 mm
 
-  const rows = chunkSlipsIntoRows(slips, 3);
+  const rows = chunkSlipsIntoRows(slips, SLIPS_PER_ROW);
 
-  // Tiền xử lý bố cục dòng chữ và chiều cao từng hàng để đảm bảo không bao giờ cắt đôi phiếu giữa 2 trang
+  // Tiền xử lý bố cục dòng chữ (mọi hàng đều dùng cùng 1 chiều cao cố định fixedSlipH = 32.0 mm)
   const preparedRows = rows.map(row => {
     const cells = row.map(slip => {
       if (!slip) return null;
 
       doc.setFont(FONT_FAMILY, 'bold');
       doc.setFontSize(headerFontSize);
-      const schoolLines = doc.splitTextToSize(SCHOOL_HEADER_TITLE, textAreaW);
+      const schoolLines = doc.splitTextToSize(SCHOOL_HEADER_TITLE, textAreaW).slice(0, 1);
 
       doc.setFont(FONT_FAMILY, 'normal');
       doc.setFontSize(headerFontSize);
-      const subLines = doc.splitTextToSize(SLIP_SUBTITLE, textAreaW);
+      const subLines = doc.splitTextToSize(SLIP_SUBTITLE, textAreaW).slice(0, 1);
 
       const campusText = cleanText(slip.campusLabel) || extractCampusFromLocation(slip.locationPath);
-      doc.setFont(FONT_FAMILY, 'normal');
+      doc.setFont(FONT_FAMILY, 'bold');
       doc.setFontSize(campusFontSize);
-      const campusLines = doc.splitTextToSize(campusText, textAreaW);
+      const campusLines = doc.splitTextToSize(campusText, textAreaW).slice(0, 2);
 
       doc.setFont(FONT_FAMILY, 'normal');
       doc.setFontSize(bodyFontSize);
-      const timeLines = doc.splitTextToSize(`Thời gian: ${slip.timeText}`, textAreaW);
-      const deptLocLines = doc.splitTextToSize(
+      const timeLines = doc.splitTextToSize(`Thời gian: ${slip.timeText}`, textAreaW).slice(0, 1);
+
+      let deptLocLines = doc.splitTextToSize(
         `Bộ phận: ${slip.deptLabel} ; Vị trí: ${slip.locLabel}`,
         textAreaW
       );
-
-      const assetRichLines = wrapStyledSegments(
-        doc,
-        [
-          { text: 'Tên TS: ', style: 'normal' },
-          { text: slip.assetName, style: 'bold' },
-          { text: ` ; SL: ${slip.totalQuantity}`, style: 'normal' }
-        ],
-        textAreaW,
-        FONT_FAMILY,
-        bodyFontSize
-      );
+      if (deptLocLines.length > 2) {
+        deptLocLines = [deptLocLines[0], `${deptLocLines[1].replace(/\s+$/, '')}…`];
+      }
 
       const headerLinesCount = schoolLines.length + subLines.length + campusLines.length;
+      const maxAssetLines = Math.max(
+        1,
+        maxTotalLines - headerLinesCount - timeLines.length - deptLocLines.length
+      );
+
+      const buildAssetLines = (nameStr) =>
+        wrapStyledSegments(
+          doc,
+          [
+            { text: 'Tên TS: ', style: 'normal' },
+            { text: nameStr, style: 'bold' },
+            { text: ` ; SL: ${slip.totalQuantity}`, style: 'normal' }
+          ],
+          textAreaW,
+          FONT_FAMILY,
+          bodyFontSize
+        );
+
+      let assetRichLines = buildAssetLines(slip.assetName);
+      if (assetRichLines.length > maxAssetLines) {
+        // Tìm độ dài tối đa của tên TS để vừa đúng số dòng cho phép mà vẫn giữ nguyên "; SL: <qty>"
+        let lo = 1;
+        let hi = slip.assetName.length;
+        let bestName = `${slip.assetName.slice(0, 20)}…`;
+        while (lo <= hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          const candidate = `${slip.assetName.slice(0, mid).trim()}…`;
+          const candidateLines = buildAssetLines(candidate);
+          if (candidateLines.length <= maxAssetLines) {
+            bestName = candidate;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        assetRichLines = buildAssetLines(bestName);
+      }
+
       const bodyLinesCount = timeLines.length + deptLocLines.length + assetRichLines.length;
 
       const visualTextH =
@@ -1359,8 +1433,6 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
         bodyLinesCount * bodyLineStepMm +
         descenderMm;
 
-      const neededH = Math.max(visualTextH + padTop + padBottom, qrSize + padTop + padBottom, 22.0);
-
       return {
         slip,
         schoolLines,
@@ -1369,17 +1441,11 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
         timeLines,
         deptLocLines,
         assetRichLines,
-        visualTextH,
-        neededH
+        visualTextH
       };
     });
 
-    const rowH = Math.max(
-      22.0,
-      ...cells.map(c => (c ? c.neededH : 22.0))
-    );
-
-    return { cells, rowH };
+    return { cells, rowH: fixedSlipH };
   });
 
   // Bản đồ alias ảnh QR để jsPDF chỉ lưu 1 bản ảnh QR duy nhất cho mỗi tài sản (giúp file PDF siêu nhẹ)
@@ -1453,8 +1519,8 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
         doc.text(line, textCenterX, baselineY, { align: 'center' });
       });
 
-      // Dòng 3: Cơ sở / Phân hiệu (căn giữa, chữ thường, ngay dưới TEM KIỂM KÊ TÀI SẢN)
-      doc.setFont(FONT_FAMILY, 'normal');
+      // Dòng 3: Cơ sở / Phân hiệu (căn giữa, in đậm, ngay dưới TEM KIỂM KÊ TÀI SẢN)
+      doc.setFont(FONT_FAMILY, 'bold');
       doc.setFontSize(campusFontSize);
       campusLines.forEach(line => {
         baselineY += headerLineStepMm;

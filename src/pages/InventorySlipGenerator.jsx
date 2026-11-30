@@ -9,6 +9,11 @@ import { cleanText, canonicalStatus, removeVietnameseDiacritics } from '../utils
 import {
   SCHOOL_HEADER_TITLE,
   SLIP_SUBTITLE,
+  SLIPS_PER_A4_PAGE,
+  PREVIEW_SLIP_WIDTH_PX,
+  PREVIEW_SLIP_HEIGHT_PX,
+  PREVIEW_SLIP_GAP_PX,
+  formatFixedBoxAssetName,
   extractCampusFromLocation,
   formatShortLocation,
   buildCampusDepartmentOptions,
@@ -37,8 +42,6 @@ import {
   Eye,
   QrCode
 } from 'lucide-react';
-
-const SLIPS_PER_A4_PAGE = 18; // 6 hàng x 3 cột mỗi trang A4 xem trước
 
 export default function InventorySlipGenerator() {
   const { assets = [], departments = [], inventorySessions = [] } = useAssets();
@@ -789,21 +792,30 @@ export default function InventorySlipGenerator() {
               </div>
             )}
             <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+            {(() => {
+              const tableExactWidthPx =
+                activePreviewCols * PREVIEW_SLIP_WIDTH_PX +
+                Math.max(0, activePreviewCols - 1) * PREVIEW_SLIP_GAP_PX;
+              const sheetExactWidthPx = tableExactWidthPx + 36; // padding 18px mỗi bên
+
+              return (
             <div
               id="inventory-slips-preview-sheet"
               style={{
                 background: '#ffffff',
-                maxWidth: activePreviewCols === 1 ? '330px' : activePreviewCols === 2 ? '660px' : '980px',
-                minWidth: activePreviewCols === 1 ? '280px' : activePreviewCols === 2 ? '530px' : '780px',
+                width: `${sheetExactWidthPx}px`,
+                minWidth: `${sheetExactWidthPx}px`,
+                maxWidth: `${sheetExactWidthPx}px`,
                 margin: '0 auto',
                 padding: '20px 18px',
                 boxShadow: '0 6px 20px rgba(15, 23, 42, 0.08)',
-                border: '1px solid #cbd5e1'
+                border: '1px solid #cbd5e1',
+                boxSizing: 'border-box'
               }}
             >
               <table
                 style={{
-                  width: '100%',
+                  width: `${tableExactWidthPx}px`,
                   borderCollapse: 'collapse',
                   tableLayout: 'fixed',
                   fontFamily: "'Times New Roman', Times, serif",
@@ -811,67 +823,75 @@ export default function InventorySlipGenerator() {
                   background: '#ffffff'
                 }}
               >
-                {activePreviewCols === 1 && (
-                  <colgroup>
-                    <col style={{ width: '100%' }} />
-                  </colgroup>
-                )}
-                {activePreviewCols === 2 && (
-                  <colgroup>
-                    <col style={{ width: '48.1%' }} />
-                    <col style={{ width: '3.8%' }} />
-                    <col style={{ width: '48.1%' }} />
-                  </colgroup>
-                )}
-                {activePreviewCols === 3 && (
-                  <colgroup>
-                    <col style={{ width: '31.66%' }} />
-                    <col style={{ width: '2.51%' }} />
-                    <col style={{ width: '31.66%' }} />
-                    <col style={{ width: '2.51%' }} />
-                    <col style={{ width: '31.66%' }} />
-                  </colgroup>
-                )}
+                <colgroup>
+                  {Array.from({ length: activePreviewCols }, (_, idx) => (
+                    <React.Fragment key={idx}>
+                      <col style={{ width: `${PREVIEW_SLIP_WIDTH_PX}px` }} />
+                      {idx < activePreviewCols - 1 && (
+                        <col style={{ width: `${PREVIEW_SLIP_GAP_PX}px` }} />
+                      )}
+                    </React.Fragment>
+                  ))}
+                </colgroup>
                 <tbody>
                   {previewRows.map((row, rIdx) => {
                     const colIndices = Array.from({ length: activePreviewCols }, (_, i) => i);
 
                     return (
                       <React.Fragment key={rIdx}>
-                        <tr style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                        <tr
+                          style={{
+                            height: `${PREVIEW_SLIP_HEIGHT_PX}px`,
+                            breakInside: 'avoid',
+                            pageBreakInside: 'avoid'
+                          }}
+                        >
                           {colIndices.map((colIdx) => {
                             const slip = row[colIdx];
+                            const displayAssetName = slip
+                              ? formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel)
+                              : '';
 
                             return (
                               <React.Fragment key={colIdx}>
                                 <td
                                   style={{
+                                    width: `${PREVIEW_SLIP_WIDTH_PX}px`,
+                                    height: `${PREVIEW_SLIP_HEIGHT_PX}px`,
+                                    maxHeight: `${PREVIEW_SLIP_HEIGHT_PX}px`,
                                     border: slip ? '1px solid #000000' : 'none',
                                     verticalAlign: 'middle',
-                                    padding: slip ? '5px 6px 6px 8px' : 0,
+                                    padding: 0,
                                     fontSize: '12px',
-                                    lineHeight: 1.38,
+                                    lineHeight: 1.3,
                                     wordWrap: 'break-word',
-                                    overflowWrap: 'break-word'
+                                    overflowWrap: 'break-word',
+                                    boxSizing: 'border-box'
                                   }}
                                 >
                                   {slip ? (
                                     <div
                                       style={{
+                                        height: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
+                                        minHeight: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
+                                        maxHeight: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
+                                        padding: '4px 6px 4px 8px',
+                                        overflow: 'hidden',
+                                        boxSizing: 'border-box',
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'space-between',
                                         gap: 6
                                       }}
                                     >
-                                      {/* Bên trái: Nội dung chuẩn mẫu phiếu kiểm kê (có Cơ sở dưới TEM KIỂM KÊ TÀI SẢN) */}
+                                      {/* Bên trái: Nội dung chuẩn mẫu tem kiểm kê (giữ nguyên cỡ chữ 12px cho cả tem ít chữ và nhiều chữ) */}
                                       <div style={{ flex: 1, minWidth: 0 }}>
                                         <div
                                           style={{
                                             textAlign: 'center',
                                             fontWeight: 700,
                                             fontSize: '12px',
-                                            lineHeight: 1.2,
+                                            lineHeight: 1.18,
                                             textTransform: 'uppercase',
                                             whiteSpace: 'nowrap'
                                           }}
@@ -883,7 +903,7 @@ export default function InventorySlipGenerator() {
                                             textAlign: 'center',
                                             fontWeight: 400,
                                             fontSize: '12px',
-                                            lineHeight: 1.22,
+                                            lineHeight: 1.2,
                                             textTransform: 'uppercase',
                                             whiteSpace: 'nowrap'
                                           }}
@@ -893,22 +913,22 @@ export default function InventorySlipGenerator() {
                                         <div
                                           style={{
                                             textAlign: 'center',
-                                            fontWeight: 400,
+                                            fontWeight: 700,
                                             fontSize: '12px',
-                                            lineHeight: 1.25,
-                                            marginBottom: '4px'
+                                            lineHeight: 1.2,
+                                            marginBottom: '3px'
                                           }}
                                         >
                                           {slip.campusLabel}
                                         </div>
-                                        <div style={{ textAlign: 'left', fontWeight: 400, lineHeight: 1.4 }}>
+                                        <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
                                           Thời gian: {slip.timeText}
                                         </div>
-                                        <div style={{ textAlign: 'left', fontWeight: 400, lineHeight: 1.4 }}>
+                                        <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
                                           Bộ phận: {slip.deptLabel} ; Vị trí: {slip.locLabel}
                                         </div>
-                                        <div style={{ textAlign: 'left', fontWeight: 400, lineHeight: 1.4 }}>
-                                          Tên TS: <strong style={{ fontWeight: 700 }}>{slip.assetName}</strong> ; SL:{' '}
+                                        <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
+                                          Tên TS: <strong style={{ fontWeight: 700 }}>{displayAssetName}</strong> ; SL:{' '}
                                           {slip.totalQuantity}
                                         </div>
                                       </div>
@@ -945,6 +965,7 @@ export default function InventorySlipGenerator() {
                                 {colIdx < activePreviewCols - 1 && (
                                   <td
                                     style={{
+                                      width: `${PREVIEW_SLIP_GAP_PX}px`,
                                       border: 'none',
                                       padding: 0,
                                       fontSize: '1px',
@@ -960,12 +981,18 @@ export default function InventorySlipGenerator() {
                         </tr>
 
                         {rIdx < previewRows.length - 1 && (
-                          <tr style={{ height: '5mm', breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                          <tr
+                            style={{
+                              height: `${PREVIEW_SLIP_GAP_PX}px`,
+                              breakInside: 'avoid',
+                              pageBreakInside: 'avoid'
+                            }}
+                          >
                             <td
                               colSpan={activePreviewCols * 2 - 1}
                               style={{
                                 border: 'none',
-                                height: '5mm',
+                                height: `${PREVIEW_SLIP_GAP_PX}px`,
                                 padding: 0,
                                 fontSize: '1px',
                                 lineHeight: '1px'
@@ -977,8 +1004,10 @@ export default function InventorySlipGenerator() {
                     );
                   })}
                 </tbody>
-                </table>
-              </div>
+              </table>
+            </div>
+              );
+            })()}
             </div>
           </>
         )}

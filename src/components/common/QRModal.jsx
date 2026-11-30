@@ -10,6 +10,11 @@ import { cleanText, removeVietnameseDiacritics } from '../../utils/normalize';
 import {
   SCHOOL_HEADER_TITLE,
   SLIP_SUBTITLE,
+  SLIPS_PER_A4_PAGE,
+  PREVIEW_SLIP_WIDTH_PX,
+  PREVIEW_SLIP_HEIGHT_PX,
+  PREVIEW_SLIP_GAP_PX,
+  formatFixedBoxAssetName,
   buildSingleAssetSlips,
   chunkSlipsIntoRows,
   printInventorySlips,
@@ -30,8 +35,6 @@ import {
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
-
-const SLIPS_PER_A4_PAGE = 18; // 6 hàng x 3 cột mỗi trang A4
 
 export default function QRModal({ isOpen, onClose, asset }) {
   const { departments = [], inventorySessions = [] } = useAssets();
@@ -136,8 +139,9 @@ export default function QRModal({ isOpen, onClose, asset }) {
     exportSlipsToWord(slips, `${getSafeFileBaseName()}.doc`);
   };
 
-  const sheetMaxWidth = activeCols === 1 ? '320px' : activeCols === 2 ? '640px' : '100%';
-  const sheetMinWidth = activeCols === 1 ? '280px' : activeCols === 2 ? '520px' : '740px';
+  const tableExactWidthPx =
+    activeCols * PREVIEW_SLIP_WIDTH_PX + Math.max(0, activeCols - 1) * PREVIEW_SLIP_GAP_PX;
+  const sheetExactWidthPx = tableExactWidthPx + 28; // padding 14px mỗi bên
 
   return (
     <>
@@ -461,18 +465,20 @@ export default function QRModal({ isOpen, onClose, asset }) {
             <div
               style={{
                 background: '#ffffff',
-                maxWidth: sheetMaxWidth,
-                minWidth: sheetMinWidth,
+                width: `${sheetExactWidthPx}px`,
+                minWidth: `${sheetExactWidthPx}px`,
+                maxWidth: `${sheetExactWidthPx}px`,
                 margin: '0 auto',
                 padding: '16px 14px',
                 boxShadow: '0 4px 14px rgba(15, 23, 42, 0.07)',
                 border: '1px solid #cbd5e1',
-                borderRadius: 6
+                borderRadius: 6,
+                boxSizing: 'border-box'
               }}
             >
               <table
                 style={{
-                  width: '100%',
+                  width: `${tableExactWidthPx}px`,
                   borderCollapse: 'collapse',
                   tableLayout: 'fixed',
                   fontFamily: "'Times New Roman', Times, serif",
@@ -480,67 +486,75 @@ export default function QRModal({ isOpen, onClose, asset }) {
                   background: '#ffffff'
                 }}
               >
-                {activeCols === 1 && (
-                  <colgroup>
-                    <col style={{ width: '100%' }} />
-                  </colgroup>
-                )}
-                {activeCols === 2 && (
-                  <colgroup>
-                    <col style={{ width: '48.1%' }} />
-                    <col style={{ width: '3.8%' }} />
-                    <col style={{ width: '48.1%' }} />
-                  </colgroup>
-                )}
-                {activeCols === 3 && (
-                  <colgroup>
-                    <col style={{ width: '31.66%' }} />
-                    <col style={{ width: '2.51%' }} />
-                    <col style={{ width: '31.66%' }} />
-                    <col style={{ width: '2.51%' }} />
-                    <col style={{ width: '31.66%' }} />
-                  </colgroup>
-                )}
+                <colgroup>
+                  {Array.from({ length: activeCols }, (_, idx) => (
+                    <React.Fragment key={idx}>
+                      <col style={{ width: `${PREVIEW_SLIP_WIDTH_PX}px` }} />
+                      {idx < activeCols - 1 && (
+                        <col style={{ width: `${PREVIEW_SLIP_GAP_PX}px` }} />
+                      )}
+                    </React.Fragment>
+                  ))}
+                </colgroup>
                 <tbody>
                   {previewRows.map((row, rIdx) => {
                     const colIndices = Array.from({ length: activeCols }, (_, i) => i);
 
                     return (
                       <React.Fragment key={rIdx}>
-                        <tr style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                        <tr
+                          style={{
+                            height: `${PREVIEW_SLIP_HEIGHT_PX}px`,
+                            breakInside: 'avoid',
+                            pageBreakInside: 'avoid'
+                          }}
+                        >
                           {colIndices.map((colIdx) => {
                             const slip = row[colIdx];
+                            const displayAssetName = slip
+                              ? formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel)
+                              : '';
 
                             return (
                               <React.Fragment key={colIdx}>
                                 <td
                                   style={{
+                                    width: `${PREVIEW_SLIP_WIDTH_PX}px`,
+                                    height: `${PREVIEW_SLIP_HEIGHT_PX}px`,
+                                    maxHeight: `${PREVIEW_SLIP_HEIGHT_PX}px`,
                                     border: slip ? '1px solid #000000' : 'none',
                                     verticalAlign: 'middle',
-                                    padding: slip ? '5px 6px 6px 8px' : 0,
+                                    padding: 0,
                                     fontSize: '12px',
-                                    lineHeight: 1.38,
+                                    lineHeight: 1.3,
                                     wordWrap: 'break-word',
-                                    overflowWrap: 'break-word'
+                                    overflowWrap: 'break-word',
+                                    boxSizing: 'border-box'
                                   }}
                                 >
                                   {slip ? (
                                     <div
                                       style={{
+                                        height: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
+                                        minHeight: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
+                                        maxHeight: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
+                                        padding: '4px 6px 4px 8px',
+                                        overflow: 'hidden',
+                                        boxSizing: 'border-box',
                                         display: 'flex',
                                         alignItems: 'center',
                                         justifyContent: 'space-between',
                                         gap: 6
                                       }}
                                     >
-                                      {/* Bên trái: Nội dung chuẩn mẫu phiếu kiểm kê (có Cơ sở dưới TEM KIỂM KÊ TÀI SẢN) */}
+                                      {/* Bên trái: Nội dung chuẩn mẫu tem kiểm kê (cỡ chữ 12px đồng nhất) */}
                                       <div style={{ flex: 1, minWidth: 0 }}>
                                         <div
                                           style={{
                                             textAlign: 'center',
                                             fontWeight: 700,
                                             fontSize: '12px',
-                                            lineHeight: 1.2,
+                                            lineHeight: 1.18,
                                             textTransform: 'uppercase',
                                             whiteSpace: 'nowrap'
                                           }}
@@ -552,7 +566,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                             textAlign: 'center',
                                             fontWeight: 400,
                                             fontSize: '12px',
-                                            lineHeight: 1.22,
+                                            lineHeight: 1.2,
                                             textTransform: 'uppercase',
                                             whiteSpace: 'nowrap'
                                           }}
@@ -562,22 +576,22 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                         <div
                                           style={{
                                             textAlign: 'center',
-                                            fontWeight: 400,
+                                            fontWeight: 700,
                                             fontSize: '12px',
-                                            lineHeight: 1.25,
-                                            marginBottom: '4px'
+                                            lineHeight: 1.2,
+                                            marginBottom: '3px'
                                           }}
                                         >
                                           {slip.campusLabel}
                                         </div>
-                                        <div style={{ textAlign: 'left', fontWeight: 400, lineHeight: 1.4 }}>
+                                        <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
                                           Thời gian: {slip.timeText}
                                         </div>
-                                        <div style={{ textAlign: 'left', fontWeight: 400, lineHeight: 1.4 }}>
+                                        <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
                                           Bộ phận: {slip.deptLabel} ; Vị trí: {slip.locLabel}
                                         </div>
-                                        <div style={{ textAlign: 'left', fontWeight: 400, lineHeight: 1.4 }}>
-                                          Tên TS: <strong style={{ fontWeight: 700 }}>{slip.assetName}</strong> ; SL:{' '}
+                                        <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
+                                          Tên TS: <strong style={{ fontWeight: 700 }}>{displayAssetName}</strong> ; SL:{' '}
                                           {slip.totalQuantity}
                                         </div>
                                       </div>
@@ -599,8 +613,8 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                             src={slip.qrDataUrl}
                                             alt={`QR ${slip.assetName}`}
                                             style={{
-                                              width: 58,
-                                              height: 58,
+                                              width: 60,
+                                              height: 60,
                                               display: 'block',
                                               imageRendering: 'pixelated'
                                             }}
@@ -614,6 +628,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                 {colIdx < activeCols - 1 && (
                                   <td
                                     style={{
+                                      width: `${PREVIEW_SLIP_GAP_PX}px`,
                                       border: 'none',
                                       padding: 0,
                                       fontSize: '1px',
@@ -629,12 +644,18 @@ export default function QRModal({ isOpen, onClose, asset }) {
                         </tr>
 
                         {rIdx < previewRows.length - 1 && (
-                          <tr style={{ height: '5mm', breakInside: 'avoid', pageBreakInside: 'avoid' }}>
+                          <tr
+                            style={{
+                              height: `${PREVIEW_SLIP_GAP_PX}px`,
+                              breakInside: 'avoid',
+                              pageBreakInside: 'avoid'
+                            }}
+                          >
                             <td
                               colSpan={activeCols * 2 - 1}
                               style={{
                                 border: 'none',
-                                height: '5mm',
+                                height: `${PREVIEW_SLIP_GAP_PX}px`,
                                 padding: 0,
                                 fontSize: '1px',
                                 lineHeight: '1px'
