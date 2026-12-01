@@ -1,6 +1,6 @@
 // src/pages/LocationTree.jsx
 // Cây Vị Trí Địa Lý 4 cấp - Nhận dữ liệu tự động từ tài sản với CRUD đầy đủ (Tối ưu O(N) & Memoized UI)
-import React, { useState, useMemo, useCallback, useDeferredValue } from 'react';
+import React, { useState, useMemo, useCallback, useDeferredValue, useRef, useEffect } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { formatVND } from '../utils/formatters';
@@ -705,6 +705,12 @@ export default function LocationTree() {
     setTimeout(() => setNotification(null), 4000);
   };
 
+  // Giữ tham chiếu state/action mới nhất cho các callback ổn định tuyệt đối truyền xuống LocationTreeDiagram
+  const crudRef = useRef({ canEditLocations, editingNode, addingTo, updateLocation, addLocation });
+  useEffect(() => {
+    crudRef.current = { canEditLocations, editingNode, addingTo, updateLocation, addLocation };
+  });
+
   // Node CRUD handlers
   const handleStartEditNode = useCallback((nodeMeta) => {
     setEditingNode(nodeMeta);
@@ -715,17 +721,18 @@ export default function LocationTree() {
   }, []);
 
   const handleSaveEditNode = useCallback((rawName, rawCode) => {
-    if (!canEditLocations || !editingNode) return;
+    const { canEditLocations: canEdit, editingNode: curEditing, updateLocation: doUpdate } = crudRef.current;
+    if (!canEdit || !curEditing) return;
     const newName = cleanText(rawName);
     if (!newName) return;
     const newCode = cleanText(rawCode);
-    const oldFullPath = editingNode.oldFullPath || editingNode.oldName || '';
-    const newFullPath = editingNode.ancestorPath
-      ? `${editingNode.ancestorPath} > ${newName}`
+    const oldFullPath = curEditing.oldFullPath || curEditing.oldName || '';
+    const newFullPath = curEditing.ancestorPath
+      ? `${curEditing.ancestorPath} > ${newName}`
       : newName;
 
-    const result = updateLocation(
-      editingNode.id,
+    const result = doUpdate(
+      curEditing.id,
       { name: newName, code: newCode },
       oldFullPath
     );
@@ -775,7 +782,7 @@ export default function LocationTree() {
         : `Đã lưu tên vị trí "${newName}" thành công!`
     );
     setTimeout(() => setNotification(null), 4000);
-  }, [canEditLocations, editingNode, updateLocation]);
+  }, []);
 
   const handleStartAddChild = useCallback((parentId, parentFullPath, parentNormPath, depth) => {
     setAddingTo({ parentId, parentFullPath, parentNormPath, depth });
@@ -787,23 +794,24 @@ export default function LocationTree() {
   }, []);
 
   const handleSubmitAdd = useCallback((rawName, rawCode) => {
-    if (!canEditLocations || !addingTo) return;
+    const { canEditLocations: canEdit, addingTo: curAdding, addLocation: doAdd } = crudRef.current;
+    if (!canEdit || !curAdding) return;
     const cleanName = cleanText(rawName);
     if (!cleanName) return;
-    const depth = addingTo.depth + 1;
+    const depth = curAdding.depth + 1;
     const levelInfo = LEVEL_TYPES[depth] || LEVEL_TYPES[3];
-    addLocation(
-      addingTo.parentId,
+    doAdd(
+      curAdding.parentId,
       {
         name: cleanName,
         code: cleanText(rawCode),
         type: levelInfo.type,
         children: depth < 3 ? [] : undefined
       },
-      addingTo.parentFullPath || ''
+      curAdding.parentFullPath || ''
     );
     setAddingTo(null);
-  }, [canEditLocations, addingTo, addLocation]);
+  }, []);
 
   const handleDeleteConfirm = () => {
     if (!canEditLocations || !deleteConfirm) return;

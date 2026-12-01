@@ -22,7 +22,7 @@ import {
 import {
   buildEffectiveLocationTree,
   replaceLocationPathPrefix,
-  isAssetAtLocation
+  normalizeLocationPath
 } from '../utils/locationTreeHelper';
 import {
   fetchServerVersion,
@@ -1667,44 +1667,77 @@ export function AssetProvider({ children }) {
     addAuditLog('Kiểm kê tài sản', asset ? asset.name : assetId, `Ghi nhận kết quả: ${recordData.statusResult}`);
   };
 
-  // Smart Alerts Calculation (Memoized để không quét lại danh sách tài sản khi đổi trạng thái đồng bộ nền)
+  // Smart Alerts Calculation (Duyệt 1 vòng duy nhất O(N) trong useMemo thay vì 6 vòng filter)
   const alerts = useMemo(() => {
     const currentYear = new Date().getFullYear();
-    return {
-      wrongLocation: assets.filter(a => canonicalStatus(a.status) === 'Đang sử dụng' && canonicalCondition(a.condition) === 'Khá' && a.id === 'as-012'),
-      missing: assets.filter(a => canonicalStatus(a.status) === 'Mất'),
-      pendingLiquidation: assets.filter(a => canonicalStatus(a.status) === 'Chờ thanh lý'),
-      expiringSoon: assets.filter(a => {
-        // Nếu không điền thời gian sử dụng (hoặc null, rỗng, <=0) => xem như Vô hạn, KHÔNG CẢNH BÁO
-        if (!a.lifespanYears || Number(a.lifespanYears) <= 0) return false;
-        const rawYear = a.purchaseYear || a.importYear || (a.purchaseDate ? new Date(a.purchaseDate).getFullYear() : null);
-        if (!rawYear) return false;
-        const purchaseYear = Number(rawYear);
-        if (isNaN(purchaseYear)) return false;
-        const expireYear = purchaseYear + Number(a.lifespanYears);
-        return expireYear <= currentYear + 1 && canonicalStatus(a.status) !== 'Đã thanh lý';
-      }),
-      obsoleteTraining: assets.filter(a => {
-        if (canonicalStatus(a.status) === 'Đã thanh lý') return false;
-        const suit = a.trainingSuitability || '';
-        if (suit === 'Lạc hậu / Không phù hợp đào tạo' || a.isObsoleteForTraining === true) return true;
-        if (canonicalCondition(a.condition) === 'Không sử dụng được') return true;
-        // Nếu đã hết hạn sử dụng và tình trạng là Hỏng nặng
-        if (a.lifespanYears && Number(a.lifespanYears) > 0) {
+    const wrongLocation = [];
+    const missing = [];
+    const pendingLiquidation = [];
+    const expiringSoon = [];
+    const obsoleteTraining = [];
+    const damagedNeedsRepair = [];
+
+    for (let i = 0; i < assets.length; i++) {
+      const a = assets[i];
+      if (!a) continue;
+      const st = canonicalStatus(a.status);
+      const cond = canonicalCondition(a.condition);
+
+      if (st === 'Đang sử dụng' && cond === 'Khá' && a.id === 'as-012') {
+        wrongLocation.push(a);
+      }
+      if (st === 'Mất') {
+        missing.push(a);
+      }
+      if (st === 'Chờ thanh lý') {
+        pendingLiquidation.push(a);
+      }
+
+      if (st !== 'Đã thanh lý') {
+        const lifespan = Number(a.lifespanYears);
+        const hasLifespan = lifespan > 0;
+        let purchaseYear = NaN;
+        if (hasLifespan) {
           const rawYear = a.purchaseYear || a.importYear || (a.purchaseDate ? new Date(a.purchaseDate).getFullYear() : null);
-          if (rawYear && Number(rawYear) + Number(a.lifespanYears) < currentYear && canonicalCondition(a.condition) === 'Hỏng nặng') {
-            return true;
+          if (rawYear) purchaseYear = Number(rawYear);
+        }
+
+        if (hasLifespan && !isNaN(purchaseYear) && purchaseYear + lifespan <= currentYear + 1) {
+          expiringSoon.push(a);
+        }
+
+        const suit = a.trainingSuitability || '';
+        const isExpiredHeavyDamage =
+          hasLifespan && !isNaN(purchaseYear) && purchaseYear + lifespan < currentYear && cond === 'Hỏng nặng';
+        if (
+          suit === 'Lạc hậu / Không phù hợp đào tạo' ||
+          a.isObsoleteForTraining === true ||
+          cond === 'Không sử dụng được' ||
+          isExpiredHeavyDamage
+        ) {
+          obsoleteTraining.push(a);
+        }
+
+        if (st !== 'Chờ thanh lý') {
+          if (
+            cond === 'Hỏng nặng' ||
+            cond === 'Hỏng nhẹ' ||
+            a.maintenanceStatus === 'Hỏng chờ sửa chữa' ||
+            a.maintenanceStatus === 'Cần bảo trì'
+          ) {
+            damagedNeedsRepair.push(a);
           }
         }
-        return false;
-      }),
-      damagedNeedsRepair: assets.filter(a => {
-        if (canonicalStatus(a.status) === 'Đã thanh lý' || canonicalStatus(a.status) === 'Chờ thanh lý') return false;
-        const cond = canonicalCondition(a.condition);
-        if (cond === 'Hỏng nặng' || cond === 'Hỏng nhẹ') return true;
-        if (a.maintenanceStatus === 'Hỏng chờ sửa chữa' || a.maintenanceStatus === 'Cần bảo trì') return true;
-        return false;
-      })
+      }
+    }
+
+    return {
+      wrongLocation,
+      missing,
+      pendingLiquidation,
+      expiringSoon,
+      obsoleteTraining,
+      damagedNeedsRepair
     };
   }, [assets]);
 
@@ -1854,30 +1887,25 @@ export function AssetProvider({ children }) {
     const finalTree = deduplicateAndMergeLocationTree(updatedRawTree);
     setLocations(finalTree);
 
-    // 2. Đồng bộ đổi tên đường dẫn vị trí (locationPath) cho toàn bộ tài sản & phiếu điều chuyển thuộc nhánh này
+    // 2. Đồng bộ đổi tên đường dẫn vị trí (locationPath) cho toàn bộ tài sản & phiếu điều chuyển thuộc nhánh này (1 lượt duy nhất)
     let updatedAssetCount = 0;
     if (cleanText(matchedOldFullPath) !== cleanText(computedNewFullPath)) {
-      updatedAssetCount = (assets || []).filter(
-        a =>
-          a?.locationPath &&
-          replaceLocationPathPrefix(a.locationPath, matchedOldFullPath, computedNewFullPath) !==
-            a.locationPath
-      ).length;
+      const nextAssets = (assets || []).map(asset => {
+        if (!asset?.locationPath) return asset;
+        const nextPath = replaceLocationPathPrefix(
+          asset.locationPath,
+          matchedOldFullPath,
+          computedNewFullPath
+        );
+        if (nextPath !== asset.locationPath) {
+          updatedAssetCount++;
+          return sanitizeAsset({ ...asset, locationPath: nextPath });
+        }
+        return asset;
+      });
 
       if (updatedAssetCount > 0) {
-        setAssets(prevAssets =>
-          prevAssets.map(asset => {
-            if (!asset?.locationPath) return asset;
-            const nextPath = replaceLocationPathPrefix(
-              asset.locationPath,
-              matchedOldFullPath,
-              computedNewFullPath
-            );
-            return nextPath !== asset.locationPath
-              ? sanitizeAsset({ ...asset, locationPath: nextPath })
-              : asset;
-          })
-        );
+        setAssets(nextAssets);
       }
 
       setTransfers(prevTransfers =>
@@ -1943,15 +1971,20 @@ export function AssetProvider({ children }) {
 
     // Đồng bộ gỡ vị trí đã xóa khỏi tài sản (đưa về cấp cha hoặc chưa phân vị trí để không bị tự sinh lại)
     if (deletedFullPath) {
-      const delName = deletedFullPath.split(/\s*>\s*/).pop() || '';
-      setAssets(prevAssets =>
-        prevAssets.map(asset => {
-          if (asset?.locationPath && isAssetAtLocation(asset.locationPath, deletedFullPath, delName)) {
-            return sanitizeAsset({ ...asset, locationPath: fallbackParentPath });
-          }
-          return asset;
-        })
-      );
+      const normDeleted = normalizeLocationPath(deletedFullPath);
+      if (normDeleted) {
+        setAssets(prevAssets =>
+          prevAssets.map(asset => {
+            if (asset?.locationPath) {
+              const normAsset = normalizeLocationPath(asset.locationPath);
+              if (normAsset === normDeleted || normAsset.startsWith(`${normDeleted} > `)) {
+                return sanitizeAsset({ ...asset, locationPath: fallbackParentPath });
+              }
+            }
+            return asset;
+          })
+        );
+      }
     }
 
     addAuditLog('Xóa vị trí', deletedFullPath || id, `Xóa vị trí khỏi cây địa lý`);

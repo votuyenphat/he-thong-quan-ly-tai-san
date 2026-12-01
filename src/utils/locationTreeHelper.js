@@ -49,7 +49,7 @@ export function normalizeLocationPath(rawPath) {
 export function isUnassignedLocationPath(rawPath) {
   if (!rawPath || typeof rawPath !== 'string') return true;
   if (!rawPath.trim()) return true;
-  return rawPath.includes('Chưa phân');
+  return /chưa phân/i.test(rawPath);
 }
 
 // Check if an asset locationPath belongs to a specific location node
@@ -146,7 +146,7 @@ export function buildEffectiveLocationTree(locations, assets) {
     const rawLoc = assetList[i]?.locationPath;
     if (!rawLoc || typeof rawLoc !== 'string' || seenRawPaths.has(rawLoc)) continue;
     seenRawPaths.add(rawLoc);
-    if (!rawLoc.trim()) continue;
+    if (isUnassignedLocationPath(rawLoc)) continue;
 
     const parts = parseLocationParts(rawLoc);
     if (parts.length === 0) continue;
@@ -223,23 +223,22 @@ export function buildLocationAssetIndex(assets) {
 
     if (isUnassignedLocationPath(asset.locationPath)) {
       unassignedAssets.push(asset);
+      continue;
     }
 
-    if (asset.locationPath && typeof asset.locationPath === 'string' && asset.locationPath.trim()) {
-      const parts = parseLocationParts(asset.locationPath);
-      let prefix = '';
-      for (let j = 0; j < parts.length; j++) {
-        const partLower = parts[j].toLowerCase();
-        prefix = prefix ? `${prefix} > ${partLower}` : partLower;
+    const parts = parseLocationParts(asset.locationPath);
+    let prefix = '';
+    for (let j = 0; j < parts.length; j++) {
+      const partLower = parts[j].toLowerCase();
+      prefix = prefix ? `${prefix} > ${partLower}` : partLower;
 
-        countsByPath.set(prefix, (countsByPath.get(prefix) || 0) + 1);
-        let bucket = assetsByPath.get(prefix);
-        if (!bucket) {
-          bucket = [asset];
-          assetsByPath.set(prefix, bucket);
-        } else {
-          bucket.push(asset);
-        }
+      countsByPath.set(prefix, (countsByPath.get(prefix) || 0) + 1);
+      let bucket = assetsByPath.get(prefix);
+      if (!bucket) {
+        bucket = [asset];
+        assetsByPath.set(prefix, bucket);
+      } else {
+        bucket.push(asset);
       }
     }
   }
