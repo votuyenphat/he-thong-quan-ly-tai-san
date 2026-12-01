@@ -227,7 +227,9 @@ export default function AssetTransfer() {
             Điều Chuyển Vị Trí Tài Sản
           </h2>
           <p className="page-subtitle">
-            Quy trình điều chuyển nghiêm ngặt: Lập phiếu ➔ Phê duyệt ➔ Tự động cập nhật vị trí & ghi lịch sử
+            {permissions?.isSuperAdmin
+              ? 'Super Admin lập phiếu sẽ điều chuyển & cập nhật vị trí ngay • Phiếu từ các phòng ban sẽ ở trạng thái Chờ duyệt'
+              : 'Quy trình điều chuyển nghiêm ngặt: Lập phiếu đề xuất ➔ Chờ Super Admin phê duyệt ➔ Tự động cập nhật vị trí & ghi lịch sử'}
           </p>
         </div>
 
@@ -416,20 +418,34 @@ export default function AssetTransfer() {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title="Lập Phiếu Điều Chuyển Tài Sản Mới"
+        title={permissions?.isSuperAdmin ? 'Lập Phiếu Điều Chuyển Tài Sản (Thực Hiện Ngay)' : 'Lập Phiếu Đề Xuất Điều Chuyển Tài Sản'}
         size="lg"
         footer={
           <>
             <button className="btn btn-secondary" onClick={() => setIsModalOpen(false)}>Hủy</button>
             <button className="btn btn-primary" onClick={handleCreateTransferSubmit}>
-              <ArrowLeftRight size={16} />
-              Gửi Phiếu Chờ Phê Duyệt
+              {permissions?.isSuperAdmin ? <CheckCircle size={16} /> : <ArrowLeftRight size={16} />}
+              {permissions?.isSuperAdmin ? 'Xác Nhận Điều Chuyển Ngay' : 'Gửi Phiếu Chờ Phê Duyệt'}
             </button>
           </>
         }
       >
         <form onSubmit={handleCreateTransferSubmit}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 16 }}>
+            <div style={{
+              padding: '10px 14px',
+              borderRadius: 8,
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              background: permissions?.isSuperAdmin ? '#f0fdf4' : '#fffbeb',
+              color: permissions?.isSuperAdmin ? '#15803d' : '#b45309',
+              border: permissions?.isSuperAdmin ? '1px solid #bbf7d0' : '1px solid #fde68a'
+            }}>
+              {permissions?.isSuperAdmin
+                ? '⚡ Quyền Super Admin: Phiếu sẽ được duyệt tự động và cập nhật ngay vị trí mới cho tài sản (bỏ qua bước chờ duyệt).'
+                : '⏳ Tài khoản phòng ban: Phiếu điều chuyển sau khi gửi sẽ ở trạng thái "Chờ duyệt" cho đến khi Super Admin phê duyệt.'}
+            </div>
+
             {/* Bộ tìm kiếm & thêm tài sản vào danh sách điều chuyển */}
             <div className="form-group" style={{ position: 'relative' }}>
               <label className="form-label">

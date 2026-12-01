@@ -1060,25 +1060,77 @@ export function AssetProvider({ children }) {
   };
 
   // Transfer Asset (Create Transfer slip)
+  // - Super Admin: Bỏ qua chờ duyệt, tự động duyệt & cập nhật vị trí tài sản ngay lập tức
+  // - Tài khoản khác: Trạng thái "Chờ duyệt", chờ Super Admin phê duyệt
   const createTransfer = (transferData) => {
     const newId = `tf-${Date.now()}`;
+    const nowStr = new Date().toISOString().slice(0, 10);
+
+    if (isSuperAdmin) {
+      const newTransfer = {
+        id: newId,
+        ...transferData,
+        status: 'Đã duyệt',
+        approvedBy: currentUser ? currentUser.name : 'Super Admin',
+        approvedDate: nowStr,
+        date: nowStr
+      };
+
+      setTransfers(prev => [newTransfer, ...prev]);
+
+      const items = newTransfer.items && newTransfer.items.length > 0 ? newTransfer.items : null;
+      const targetIds = new Set(items ? items.map(i => i.assetId || i.id) : [newTransfer.assetId].filter(Boolean));
+      const targetCodes = new Set(items ? items.map(i => i.assetCode || i.code) : [newTransfer.assetCode].filter(Boolean));
+
+      setAssets(prev => prev.map(a => {
+        if (targetIds.has(a.id) || targetCodes.has(a.code)) {
+          const itemInfo = items?.find(i => (i.assetId || i.id) === a.id || (i.assetCode || i.code) === a.code);
+          const fromLoc = itemInfo?.fromLocation || newTransfer.fromLocation || a.locationPath;
+          const historyEntry = {
+            id: `h-${Date.now()}-${a.id}`,
+            date: nowStr,
+            action: 'Điều chuyển vị trí',
+            actor: currentUser ? currentUser.name : 'Super Admin',
+            detail: `Điều chuyển trực tiếp theo phiếu ${newTransfer.code}. Từ: [${fromLoc}] sang Đến: [${newTransfer.toLocation}]. Người nhận: ${newTransfer.receiver}`
+          };
+          return {
+            ...a,
+            departmentId: newTransfer.toDepartmentId,
+            departmentName: newTransfer.toDepartmentName,
+            locationPath: newTransfer.toLocation,
+            currentUser: newTransfer.receiver,
+            status: 'Đang sử dụng',
+            history: [historyEntry, ...(a.history || [])]
+          };
+        }
+        return a;
+      }));
+
+      flashAssetHighlight(Array.from(targetIds));
+      showToast(`Đã điều chuyển ngay theo phiếu ${newTransfer.code} & cập nhật vị trí mới`, 'success', { title: 'Điều chuyển thành công' });
+      addAuditLog('Điều chuyển tài sản', newTransfer.code, `Super Admin lập & duyệt ngay phiếu điều chuyển: ${newTransfer.assetName}`);
+      return newTransfer;
+    }
+
     const newTransfer = {
       id: newId,
       ...transferData,
       status: 'Chờ duyệt',
-      date: new Date().toISOString().slice(0, 10)
+      createdBy: currentUser ? currentUser.name : 'Quản lý phòng',
+      date: nowStr
     };
 
     setTransfers(prev => [newTransfer, ...prev]);
-    showToast(`Đã tạo phiếu điều chuyển ${newTransfer.code}`, 'success', { title: 'Lập phiếu điều chuyển' });
-    addAuditLog('Tạo phiếu điều chuyển', newTransfer.code, `Điều chuyển tài sản: ${newTransfer.assetName}`);
+    showToast(`Đã gửi phiếu điều chuyển ${newTransfer.code} chờ Super Admin phê duyệt`, 'warning', { title: 'Chờ phê duyệt điều chuyển' });
+    addAuditLog('Đề xuất điều chuyển', newTransfer.code, `Tạo phiếu điều chuyển chờ duyệt: ${newTransfer.assetName}`);
     return newTransfer;
   };
 
   // Approve Transfer -> Automatically updates asset location & records history
   const approveTransfer = (transferId) => {
+    if (!isSuperAdmin) return;
     const targetTransfer = transfers.find(t => t.id === transferId);
-    if (!targetTransfer) return;
+    if (!targetTransfer || targetTransfer.status === 'Đã duyệt') return;
 
     const nowStr = new Date().toISOString().slice(0, 10);
 
@@ -1145,9 +1197,9 @@ export function AssetProvider({ children }) {
         if (targetIds.has(a.id) || targetCodes.has(a.code)) {
           const matched = items?.find(i => (i.assetId || i.id) === a.id || (i.assetCode || i.code) === a.code);
           const fromLoc = matched?.fromLocation || targetTransfer.fromLocation || a.locationPath;
-          const fromDeptId = matched?.fromDepartmentId || targetTransfer.fromDepartmentId || a.departmentId;
-          const fromDeptName = matched?.fromDepartmentName || targetTransfer.fromDepartmentName || a.departmentName;
-          const fromUser = matched?.sender || targetTransfer.sender || a.currentUser;
+          const fromDeptId = matched?.fromDepartmentId || matched?.departmentId || targetTransfer.fromDepartmentId || a.departmentId;
+          const fromDeptName = matched?.fromDepartmentName || matched?.departmentName || targetTransfer.fromDepartmentName || a.departmentName;
+          const fromUser = matched?.fromUser || matched?.sender || targetTransfer.sender || a.currentUser;
 
           const historyEntry = {
             id: `h-${Date.now()}-${a.id}`,
@@ -1177,46 +1229,159 @@ export function AssetProvider({ children }) {
     );
   };
 
-  // Create Recall (Thu hồi) -> automatically shifts status to "Trong kho" & preserves previous state for potential rollback
+  // Create Recall (Thu hồi):
+  // - Super Admin: Bỏ qua chờ duyệt, chuyển thẳng trạng thái "Đã thu hồi" và đưa tài sản về "Trong kho"
+  // - Tài khoản khác: Trạng thái "Chờ duyệt", chưa chuyển tài sản về kho cho đến khi Super Admin duyệt
   const createRecall = (recallData) => {
-    const items = recallData.items && recallData.items.length > 0 ? recallData.items : null;
+    const nowStr = new Date().toISOString().slice(0, 10);
+    const rawItems = recallData.items && recallData.items.length > 0 ? recallData.items : null;
+    const items = rawItems
+      ? rawItems.map(it => {
+          const matchedAsset = assets.find(a => a.id === (it.assetId || it.id) || a.code === (it.assetCode || it.code));
+          return {
+            ...it,
+            fromLocation: it.fromLocation || matchedAsset?.locationPath || 'Chưa phân vị trí',
+            fromDepartmentId: it.fromDepartmentId || it.departmentId || matchedAsset?.departmentId || '',
+            fromDepartmentName: it.fromDepartmentName || it.departmentName || matchedAsset?.departmentName || '',
+            fromUser: it.fromUser || matchedAsset?.currentUser || matchedAsset?.responsiblePerson || '',
+            fromStatus: it.fromStatus || matchedAsset?.status || 'Đang sử dụng',
+            fromCondition: it.fromCondition || matchedAsset?.condition || 'Tốt'
+          };
+        })
+      : null;
     const targetAsset = items ? null : assets.find(a => a.id === recallData.assetId || a.code === recallData.assetCode);
     const newId = `rc-${Date.now()}`;
+
+    if (isSuperAdmin) {
+      const newRecall = {
+        id: newId,
+        ...recallData,
+        ...(items ? { items } : {}),
+        fromLocation: recallData.fromLocation || targetAsset?.locationPath || 'Chưa phân vị trí',
+        fromDepartmentId: recallData.departmentId || targetAsset?.departmentId || '',
+        fromDepartmentName: recallData.departmentName || targetAsset?.departmentName || '',
+        fromUser: recallData.sender || targetAsset?.currentUser || targetAsset?.responsiblePerson || '',
+        fromStatus: targetAsset?.status || 'Đang sử dụng',
+        fromCondition: targetAsset?.condition || 'Tốt',
+        status: 'Đã thu hồi',
+        approvedBy: currentUser ? currentUser.name : 'Super Admin',
+        approvedDate: nowStr,
+        date: nowStr
+      };
+
+      setRecalls(prev => [newRecall, ...prev]);
+
+      // Update asset to Trong kho immediately (supports multiple items)
+      const targetIds = new Set(items ? items.map(i => i.assetId || i.id) : [recallData.assetId].filter(Boolean));
+      const targetCodes = new Set(items ? items.map(i => i.assetCode || i.code) : [recallData.assetCode].filter(Boolean));
+
+      setAssets(prev => prev.map(a => {
+        if (targetIds.has(a.id) || targetCodes.has(a.code)) {
+          const itemInfo = items?.find(i => (i.assetId || i.id) === a.id || (i.assetCode || i.code) === a.code);
+          const historyEntry = {
+            id: `h-${Date.now()}-${a.id}`,
+            date: nowStr,
+            action: 'Thu hồi về kho',
+            actor: currentUser ? currentUser.name : 'Super Admin',
+            detail: `Thu hồi trực tiếp theo phiếu ${recallData.code}. Người giao: ${recallData.sender || a.currentUser}. Lý do: ${recallData.reason || 'Nhập kho'}`
+          };
+          return {
+            ...a,
+            status: 'Trong kho',
+            locationPath: 'Cơ sở 1 > Khu A > Tầng 1 > Kho Tổng CS1',
+            currentUser: 'Kho Quản lý',
+            condition: itemInfo?.condition || recallData.condition || a.condition,
+            history: [historyEntry, ...(a.history || [])]
+          };
+        }
+        return a;
+      }));
+
+      flashAssetHighlight(Array.from(targetIds));
+      showToast(`Đã thu hồi ngay tài sản về kho theo phiếu ${newRecall.code}`, 'success', { title: 'Thu hồi về kho' });
+      addAuditLog('Thu hồi tài sản', newRecall.code, `Super Admin thu hồi tài sản ${newRecall.assetName} về Kho Tổng`);
+      return newRecall;
+    }
+
+    // Tài khoản khác lập phiếu -> Chờ duyệt (chưa cập nhật tài sản về kho)
     const newRecall = {
       id: newId,
       ...recallData,
+      ...(items ? { items } : {}),
       fromLocation: recallData.fromLocation || targetAsset?.locationPath || 'Chưa phân vị trí',
       fromDepartmentId: recallData.departmentId || targetAsset?.departmentId || '',
       fromDepartmentName: recallData.departmentName || targetAsset?.departmentName || '',
       fromUser: recallData.sender || targetAsset?.currentUser || targetAsset?.responsiblePerson || '',
       fromStatus: targetAsset?.status || 'Đang sử dụng',
       fromCondition: targetAsset?.condition || 'Tốt',
-      status: 'Đã thu hồi',
-      date: new Date().toISOString().slice(0, 10)
+      status: 'Chờ duyệt',
+      createdBy: currentUser ? currentUser.name : 'Quản lý phòng',
+      date: nowStr
     };
 
     setRecalls(prev => [newRecall, ...prev]);
+    showToast(`Đã gửi phiếu thu hồi ${newRecall.code} chờ Super Admin phê duyệt`, 'warning', { title: 'Chờ phê duyệt thu hồi' });
+    addAuditLog('Đề xuất thu hồi tài sản', newRecall.code, `Tạo phiếu thu hồi chờ duyệt: ${newRecall.assetName}`);
+    return newRecall;
+  };
 
-    // Update asset to Trong kho (supports multiple items)
-    const targetIds = new Set(items ? items.map(i => i.assetId || i.id) : [recallData.assetId].filter(Boolean));
-    const targetCodes = new Set(items ? items.map(i => i.assetCode || i.code) : [recallData.assetCode].filter(Boolean));
+  // Approve Recall (Dành cho Super Admin duyệt phiếu thu hồi từ các tài khoản khác)
+  const approveRecall = (recallId) => {
+    if (!isSuperAdmin) return;
+    const targetRecall = recalls.find(r => r.id === recallId);
+    if (!targetRecall || targetRecall.status !== 'Chờ duyệt') return;
+
+    const nowStr = new Date().toISOString().slice(0, 10);
+    const items = targetRecall.items && targetRecall.items.length > 0 ? targetRecall.items : null;
+    const targetIds = new Set(items ? items.map(i => i.assetId || i.id) : [targetRecall.assetId].filter(Boolean));
+    const targetCodes = new Set(items ? items.map(i => i.assetCode || i.code) : [targetRecall.assetCode].filter(Boolean));
+
+    // Snapshot latest original asset info before moving to warehouse
+    const updatedItems = items
+      ? items.map(it => {
+          const curAsset = assets.find(a => a.id === (it.assetId || it.id) || a.code === (it.assetCode || it.code));
+          return {
+            ...it,
+            fromLocation: curAsset?.locationPath || it.fromLocation || 'Chưa phân vị trí',
+            fromDepartmentId: curAsset?.departmentId || it.fromDepartmentId || it.departmentId || '',
+            fromDepartmentName: curAsset?.departmentName || it.fromDepartmentName || it.departmentName || '',
+            fromUser: curAsset?.currentUser || it.fromUser || '',
+            fromStatus: curAsset?.status || it.fromStatus || 'Đang sử dụng',
+            fromCondition: curAsset?.condition || it.fromCondition || 'Tốt'
+          };
+        })
+      : null;
+
+    setRecalls(prev => prev.map(r => {
+      if (r.id === recallId) {
+        return {
+          ...r,
+          ...(updatedItems ? { items: updatedItems } : {}),
+          status: 'Đã thu hồi',
+          receiver: currentUser ? currentUser.name : r.receiver,
+          approvedBy: currentUser ? currentUser.name : 'Super Admin',
+          approvedDate: nowStr
+        };
+      }
+      return r;
+    }));
 
     setAssets(prev => prev.map(a => {
       if (targetIds.has(a.id) || targetCodes.has(a.code)) {
-        const itemInfo = items?.find(i => (i.assetId || i.id) === a.id || (i.assetCode || i.code) === a.code);
+        const itemInfo = updatedItems?.find(i => (i.assetId || i.id) === a.id || (i.assetCode || i.code) === a.code);
         const historyEntry = {
           id: `h-${Date.now()}-${a.id}`,
-          date: new Date().toISOString().slice(0, 10),
+          date: nowStr,
           action: 'Thu hồi về kho',
-          actor: currentUser ? currentUser.name : 'Thủ kho',
-          detail: `Thu hồi theo phiếu ${recallData.code}. Người giao: ${recallData.sender || a.currentUser}. Lý do: ${recallData.reason || 'Nhập kho'}`
+          actor: currentUser ? currentUser.name : 'Super Admin',
+          detail: `Phê duyệt thu hồi theo phiếu ${targetRecall.code}. Người giao: ${targetRecall.sender || a.currentUser}. Lý do: ${targetRecall.reason || 'Nhập kho'}`
         };
         return {
           ...a,
           status: 'Trong kho',
           locationPath: 'Cơ sở 1 > Khu A > Tầng 1 > Kho Tổng CS1',
           currentUser: 'Kho Quản lý',
-          condition: itemInfo?.condition || recallData.condition || a.condition,
+          condition: itemInfo?.condition || targetRecall.condition || a.condition,
           history: [historyEntry, ...(a.history || [])]
         };
       }
@@ -1224,69 +1389,136 @@ export function AssetProvider({ children }) {
     }));
 
     flashAssetHighlight(Array.from(targetIds));
-    showToast(`Đã thu hồi tài sản theo phiếu ${newRecall.code}`, 'success', { title: 'Thu hồi về kho' });
-    addAuditLog('Thu hồi tài sản', newRecall.code, `Thu hồi tài sản ${newRecall.assetName} về Kho Tổng`);
-    return newRecall;
+    showToast(`Đã phê duyệt phiếu thu hồi ${targetRecall.code} & chuyển tài sản về kho`, 'success', { title: 'Phê duyệt thu hồi' });
+    addAuditLog('Phê duyệt thu hồi', targetRecall.code, `Phê duyệt thu hồi tài sản ${targetRecall.assetName} về Kho Tổng`);
   };
 
-  // Delete Recall -> Automatically reverts asset back to original location, department, user and status
+  // Delete Recall -> If already approved ("Đã thu hồi"), automatically reverts asset back to original location, department, user and status
   const deleteRecall = (recallId) => {
     const targetRecall = recalls.find(r => r.id === recallId);
     if (!targetRecall) return;
 
-    const nowStr = new Date().toISOString().slice(0, 10);
+    const wasApproved = targetRecall.status !== 'Chờ duyệt';
     const items = targetRecall.items && targetRecall.items.length > 0 ? targetRecall.items : null;
-    const targetIds = new Set(items ? items.map(i => i.assetId || i.id) : [targetRecall.assetId].filter(Boolean));
-    const targetCodes = new Set(items ? items.map(i => i.assetCode || i.code) : [targetRecall.assetCode].filter(Boolean));
 
-    setAssets(prev => prev.map(a => {
-      if (targetIds.has(a.id) || targetCodes.has(a.code)) {
-        const matched = items?.find(i => (i.assetId || i.id) === a.id || (i.assetCode || i.code) === a.code);
-        const fromLoc = matched?.fromLocation || targetRecall.fromLocation || a.locationPath;
-        const fromDeptId = matched?.fromDepartmentId || targetRecall.fromDepartmentId || a.departmentId;
-        const fromDeptName = matched?.fromDepartmentName || targetRecall.fromDepartmentName || a.departmentName;
-        const fromUser = matched?.fromUser || matched?.sender || targetRecall.fromUser || targetRecall.sender || a.currentUser;
-        const fromStatus = matched?.fromStatus || targetRecall.fromStatus || 'Đang sử dụng';
-        const fromCondition = matched?.fromCondition || targetRecall.fromCondition || a.condition;
+    if (wasApproved) {
+      const nowStr = new Date().toISOString().slice(0, 10);
+      const targetIds = new Set(items ? items.map(i => i.assetId || i.id) : [targetRecall.assetId].filter(Boolean));
+      const targetCodes = new Set(items ? items.map(i => i.assetCode || i.code) : [targetRecall.assetCode].filter(Boolean));
 
-        const historyEntry = {
-          id: `h-${Date.now()}-${a.id}`,
-          date: nowStr,
-          action: 'Hủy phiếu thu hồi (Hoàn trả vị trí cũ)',
-          actor: currentUser ? currentUser.name : 'Quản trị viên',
-          detail: `Xóa phiếu thu hồi ${targetRecall.code}. Hoàn trả tài sản về vị trí ban đầu: [${fromLoc}]. Đơn vị: [${fromDeptName}]. Người sử dụng: [${fromUser}]`
-        };
-        return {
-          ...a,
-          locationPath: fromLoc,
-          departmentId: fromDeptId,
-          departmentName: fromDeptName,
-          currentUser: fromUser,
-          status: fromStatus,
-          condition: fromCondition,
-          history: [historyEntry, ...(a.history || [])]
-        };
-      }
-      return a;
-    }));
+      setAssets(prev => prev.map(a => {
+        if (targetIds.has(a.id) || targetCodes.has(a.code)) {
+          const matched = items?.find(i => (i.assetId || i.id) === a.id || (i.assetCode || i.code) === a.code);
+          const fromLoc = matched?.fromLocation || targetRecall.fromLocation || a.locationPath;
+          const fromDeptId = matched?.fromDepartmentId || matched?.departmentId || targetRecall.fromDepartmentId || a.departmentId;
+          const fromDeptName = matched?.fromDepartmentName || matched?.departmentName || targetRecall.fromDepartmentName || a.departmentName;
+          const fromUser = matched?.fromUser || matched?.sender || targetRecall.fromUser || targetRecall.sender || a.currentUser;
+          const fromStatus = matched?.fromStatus || targetRecall.fromStatus || 'Đang sử dụng';
+          const fromCondition = matched?.fromCondition || targetRecall.fromCondition || a.condition;
+
+          const historyEntry = {
+            id: `h-${Date.now()}-${a.id}`,
+            date: nowStr,
+            action: 'Hủy phiếu thu hồi (Hoàn trả vị trí cũ)',
+            actor: currentUser ? currentUser.name : 'Quản trị viên',
+            detail: `Xóa phiếu thu hồi ${targetRecall.code}. Hoàn trả tài sản về vị trí ban đầu: [${fromLoc}]. Đơn vị: [${fromDeptName}]. Người sử dụng: [${fromUser}]`
+          };
+          return {
+            ...a,
+            locationPath: fromLoc,
+            departmentId: fromDeptId,
+            departmentName: fromDeptName,
+            currentUser: fromUser,
+            status: fromStatus,
+            condition: fromCondition,
+            history: [historyEntry, ...(a.history || [])]
+          };
+        }
+        return a;
+      }));
+    }
 
     setRecalls(prev => prev.filter(r => r.id !== recallId));
     addAuditLog(
       'Xóa biên bản thu hồi',
       targetRecall.code,
-      `Xóa biên bản ${targetRecall.code}, hoàn trả ${items ? `${items.length} tài sản` : targetRecall.assetName} về vị trí cũ`
+      wasApproved
+        ? `Xóa biên bản ${targetRecall.code}, hoàn trả ${items ? `${items.length} tài sản` : targetRecall.assetName} về vị trí cũ`
+        : `Xóa phiếu đề xuất thu hồi chờ duyệt ${targetRecall.code}`
     );
   };
 
   // Liquidation Process
-  // 1. Propose Liquidation
+  // 1. Propose / Create Liquidation:
+  // - Super Admin: Bỏ qua chờ duyệt, hoàn tất thanh lý ngay ("Đã hoàn tất" / tài sản chuyển thẳng "Đã thanh lý")
+  // - Tài khoản khác: Trạng thái "Đề nghị" (Chờ duyệt), tài sản chuyển sang "Chờ thanh lý"
   const proposeLiquidation = (lqData) => {
     const newId = `lq-${Date.now()}`;
+    const nowStr = new Date().toISOString().slice(0, 10);
+    const resolvedOriginalCost = Number(lqData.originalCost ?? lqData.cost) || 0;
+    const resolvedRemainingValue = lqData.remainingValue !== undefined
+      ? Number(lqData.remainingValue) || 0
+      : Math.max(0, Math.floor(resolvedOriginalCost * 0.05));
+    const resolvedPrice = Number(lqData.liquidationPrice ?? lqData.proposedPrice) || 0;
+    const resolvedReportNumber = lqData.reportNumber || lqData.code;
+
+    const items = lqData.items && lqData.items.length > 0 ? lqData.items : null;
+    const targetIds = new Set(items ? items.map(i => i.assetId || i.id) : [lqData.assetId].filter(Boolean));
+    const targetCodes = new Set(items ? items.map(i => i.assetCode || i.code) : [lqData.assetCode].filter(Boolean));
+
+    if (isSuperAdmin) {
+      const newLq = {
+        id: newId,
+        ...lqData,
+        originalCost: resolvedOriginalCost,
+        remainingValue: resolvedRemainingValue,
+        liquidationPrice: resolvedPrice,
+        reportNumber: resolvedReportNumber,
+        status: 'Đã hoàn tất',
+        date: nowStr,
+        requester: currentUser ? currentUser.name : 'Super Admin',
+        approver: currentUser ? currentUser.name : 'Super Admin',
+        approvedDate: nowStr
+      };
+
+      setLiquidations(prev => [newLq, ...prev]);
+
+      setAssets(prev => prev.map(a => {
+        if (targetIds.has(a.id) || targetCodes.has(a.code)) {
+          return {
+            ...a,
+            status: 'Đã thanh lý',
+            condition: 'Không sử dụng được',
+            history: [
+              {
+                id: `h-${Date.now()}-${a.id}`,
+                date: nowStr,
+                action: 'Hoàn tất thanh lý',
+                actor: currentUser ? currentUser.name : 'Super Admin',
+                detail: `Thanh lý trực tiếp theo phiếu ${newLq.code}. Phương thức: ${newLq.method || 'Theo quy định'}. Lý do: ${newLq.reason || 'Thanh lý'}. Thu hồi: ${resolvedPrice} đ`
+              },
+              ...(a.history || [])
+            ]
+          };
+        }
+        return a;
+      }));
+
+      flashAssetHighlight(Array.from(targetIds));
+      showToast(`Đã thanh lý ngay tài sản theo phiếu ${newLq.code}`, 'success', { title: 'Thanh lý thành công' });
+      addAuditLog('Thanh lý tài sản', newLq.code, `Super Admin lập & hoàn tất ngay phiếu thanh lý: ${newLq.assetName}`);
+      return newLq;
+    }
+
     const newLq = {
       id: newId,
       ...lqData,
+      originalCost: resolvedOriginalCost,
+      remainingValue: resolvedRemainingValue,
+      liquidationPrice: resolvedPrice,
+      reportNumber: resolvedReportNumber,
       status: 'Đề nghị',
-      date: new Date().toISOString().slice(0, 10),
+      date: nowStr,
       requester: currentUser ? currentUser.name : 'Cán bộ quản lý',
       approver: 'Chờ phê duyệt'
     };
@@ -1294,10 +1526,6 @@ export function AssetProvider({ children }) {
     setLiquidations(prev => [newLq, ...prev]);
 
     // Mark asset status as Chờ thanh lý (supports multiple items)
-    const items = lqData.items && lqData.items.length > 0 ? lqData.items : null;
-    const targetIds = new Set(items ? items.map(i => i.assetId || i.id) : [lqData.assetId].filter(Boolean));
-    const targetCodes = new Set(items ? items.map(i => i.assetCode || i.code) : [lqData.assetCode].filter(Boolean));
-
     setAssets(prev => prev.map(a => {
       if (targetIds.has(a.id) || targetCodes.has(a.code)) {
         return {
@@ -1306,7 +1534,7 @@ export function AssetProvider({ children }) {
           history: [
             {
               id: `h-${Date.now()}-${a.id}`,
-              date: new Date().toISOString().slice(0, 10),
+              date: nowStr,
               action: 'Lập đề nghị thanh lý',
               actor: currentUser ? currentUser.name : 'Cán bộ',
               detail: `Đề nghị theo phiếu ${lqData.code}. Lý do: ${lqData.reason}`
@@ -1319,12 +1547,14 @@ export function AssetProvider({ children }) {
     }));
 
     flashAssetHighlight(Array.from(targetIds));
-    showToast(`Đã lập đề nghị thanh lý ${newLq.code}`, 'warning', { title: 'Chờ phê duyệt thanh lý' });
-    addAuditLog('Đề nghị thanh lý', newLq.code, `Lập đề nghị thanh lý: ${newLq.assetName}`);
+    showToast(`Đã gửi đề nghị thanh lý ${newLq.code} chờ Super Admin phê duyệt`, 'warning', { title: 'Chờ phê duyệt thanh lý' });
+    addAuditLog('Đề nghị thanh lý', newLq.code, `Lập đề nghị thanh lý chờ duyệt: ${newLq.assetName}`);
+    return newLq;
   };
 
-  // 2. Approve Liquidation
+  // 2. Approve Liquidation (Dành cho Super Admin duyệt tờ trình từ tài khoản khác)
   const approveLiquidation = (lqId) => {
+    if (!isSuperAdmin) return;
     const targetLq = liquidations.find(l => l.id === lqId);
     if (!targetLq) return;
 
@@ -1345,6 +1575,7 @@ export function AssetProvider({ children }) {
 
   // 3. Complete Liquidation -> status "Đã thanh lý"
   const completeLiquidation = (lqId, finalDetails = {}) => {
+    if (!isSuperAdmin) return;
     const targetLq = liquidations.find(l => l.id === lqId);
     if (!targetLq) return;
 
@@ -1833,6 +2064,7 @@ export function AssetProvider({ children }) {
       approveTransfer,
       deleteTransfer,
       createRecall,
+      approveRecall,
       deleteRecall,
       proposeLiquidation,
       approveLiquidation,

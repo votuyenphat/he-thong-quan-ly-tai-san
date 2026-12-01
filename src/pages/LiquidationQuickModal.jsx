@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Modal from '../components/common/Modal';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
-import { formatVND } from '../utils/formatters';
+import { formatVND, generateLiquidationCode } from '../utils/formatters';
 import { FileX, CheckCircle } from 'lucide-react';
 
 const LIQUIDATION_REASONS = [
@@ -23,18 +23,10 @@ const LIQUIDATION_METHODS = [
   'Chuyển mục đích sử dụng'
 ];
 
-let lqCounter = 1;
-
-function generateLQCode() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  return `LQ-${y}${m}-${String(lqCounter++).padStart(3, '0')}`;
-}
-
 export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
-  const { proposeLiquidation } = useAssets();
-  const { currentUser } = useAuth();
+  const { liquidations, proposeLiquidation } = useAssets();
+  const { currentUser, permissions } = useAuth();
+  const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
 
   const [formData, setFormData] = useState({
     quantity: 1,
@@ -50,12 +42,14 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
     e.preventDefault();
     if (!asset) return;
 
-    const code = generateLQCode();
+    const code = generateLiquidationCode(liquidations);
     const maxQty = Number(asset.quantity) || 1;
     const finalQty = Math.max(1, Math.min(Number(formData.quantity) || 1, maxQty));
+    const unitCost = Number(asset.cost) || 0;
 
     proposeLiquidation({
       code,
+      reportNumber: code,
       assetId: asset.id,
       assetCode: asset.code,
       assetName: asset.name,
@@ -65,20 +59,39 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
       departmentId: asset.departmentId,
       departmentName: asset.departmentName,
       purchaseDate: asset.purchaseDate,
-      cost: asset.cost,
+      cost: unitCost,
+      originalCost: unitCost * finalQty,
       condition: asset.condition,
       reason: formData.reason,
       method: formData.method,
       proposedPrice: Number(formData.proposedPrice) || 0,
+      liquidationPrice: Number(formData.proposedPrice) || 0,
       notes: formData.notes,
-      requester: currentUser?.name || 'Người dùng'
+      requester: currentUser?.name || 'Người dùng',
+      items: [
+        {
+          assetId: asset.id,
+          assetCode: asset.code,
+          assetName: asset.name,
+          quantity: finalQty,
+          maxQuantity: maxQty,
+          unit: asset.unit || 'cái',
+          cost: unitCost,
+          departmentId: asset.departmentId,
+          departmentName: asset.departmentName,
+          fromLocation: asset.locationPath || 'Chưa phân vị trí',
+          fromUser: asset.currentUser || asset.responsiblePerson || '',
+          condition: asset.condition || 'Hỏng / Hết nhu cầu',
+          brand: asset.brand || ''
+        }
+      ]
     });
 
     setDone(true);
     setTimeout(() => {
       setDone(false);
       onClose();
-    }, 1500);
+    }, 1200);
   };
 
   if (!asset) return null;
@@ -87,7 +100,7 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Lập Đề Nghị Thanh Lý Tài Sản"
+      title={isSuperAdmin ? 'Thanh Lý Nhanh Tài Sản (Hoàn Tất Ngay)' : 'Lập Đề Nghị Thanh Lý Tài Sản'}
       size="default"
       footer={
         <>
@@ -98,8 +111,10 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
             onClick={handleSubmit}
             disabled={done}
           >
-            <FileX size={16} />
-            {done ? '✓ Đã gửi đề nghị!' : 'Gửi đề nghị thanh lý'}
+            {isSuperAdmin ? <CheckCircle size={16} /> : <FileX size={16} />}
+            {done
+              ? (isSuperAdmin ? '✓ Đã thanh lý thành công!' : '✓ Đã gửi đề nghị chờ duyệt!')
+              : (isSuperAdmin ? 'Xác nhận thanh lý ngay' : 'Gửi đề nghị chờ duyệt')}
           </button>
         </>
       }
@@ -200,10 +215,19 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
       </form>
 
       <div style={{
-        marginTop: 16, padding: '10px 14px', background: '#f0fdf4',
-        border: '1px solid #bbf7d0', borderRadius: '8px', fontSize: '0.8rem', color: '#166534'
+        marginTop: 16,
+        padding: '10px 14px',
+        background: isSuperAdmin ? '#f0fdf4' : '#fffbeb',
+        border: isSuperAdmin ? '1px solid #bbf7d0' : '1px solid #fde68a',
+        borderRadius: '8px',
+        fontSize: '0.8rem',
+        color: isSuperAdmin ? '#166534' : '#b45309'
       }}>
-        Sau khi gửi, phiếu đề nghị sẽ được chuyển đến mục <strong>Thanh Lý</strong> để Ban lãnh đạo xem xét và phê duyệt.
+        {isSuperAdmin ? (
+          <>⚡ <strong>Quyền Super Admin:</strong> Tài sản sẽ được hoàn tất thanh lý ngay lập tức và chuyển thẳng sang trạng thái <strong>Đã thanh lý</strong> (bỏ qua bước chờ duyệt).</>
+        ) : (
+          <>⏳ Sau khi gửi, phiếu đề nghị sẽ ở trạng thái <strong>Chờ duyệt</strong> tại mục <strong>Thanh Lý</strong> để Super Admin xem xét và phê duyệt.</>
+        )}
       </div>
     </Modal>
   );

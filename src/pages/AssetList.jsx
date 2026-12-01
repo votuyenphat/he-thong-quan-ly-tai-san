@@ -728,7 +728,7 @@ export default function AssetList({ setActiveTab }) {
                         {permissions?.canProposeLiquidation && canonicalStatus(asset.status) !== 'Đã thanh lý' && canonicalStatus(asset.status) !== 'Chờ thanh lý' && (
                           <button
                             className="btn-icon"
-                            title="Lập đề nghị thanh lý"
+                            title={permissions?.isSuperAdmin ? 'Thanh lý tài sản ngay' : 'Lập đề nghị thanh lý'}
                             onClick={() => handleOpenLiquidation(asset)}
                             style={{ color: '#ea580c' }}
                           >

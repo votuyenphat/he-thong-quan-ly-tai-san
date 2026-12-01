@@ -52,8 +52,11 @@ export default function AssetLiquidation() {
     const userDeptId = currentUser?.departmentId;
     const userDeptName = currentUser?.departmentName || currentUser?.department;
     return liquidations.filter(lq => {
+      const matchDirectId = userDeptId && lq.departmentId && cleanText(lq.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
+      const matchDirectName = userDeptName && lq.departmentName && cleanText(lq.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
+      if (matchDirectId || matchDirectName) return true;
       const asset = assets.find(a => a.id === lq.assetId || a.code === lq.assetCode);
-      if (!asset) return true;
+      if (!asset) return false;
       const matchDeptId = userDeptId && asset.departmentId && cleanText(asset.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
       const matchDeptName = userDeptName && asset.departmentName && cleanText(asset.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
       return matchDeptId || matchDeptName;
@@ -173,12 +176,14 @@ export default function AssetLiquidation() {
       assetId: primary.assetId,
       assetCode: assetCodeDisplay,
       assetName: assetNameDisplay,
+      departmentId: primary.departmentId || '',
+      departmentName: primary.departmentName || '',
       quantity: totalQty,
       unit: primary.unit || 'cái',
       items: selectedItems.map(i => ({ ...i })),
       originalCost: totalOriginalCost,
       remainingValue: Math.max(0, Math.floor(totalOriginalCost * 0.05)),
-      reason: reason.trim() || 'Đề nghị thanh lý theo quy định',
+      reason: reason.trim() || (permissions?.isSuperAdmin ? 'Thanh lý tài sản theo quy định' : 'Đề nghị thanh lý theo quy định'),
       method,
       liquidationPrice: Number(estPrice) || 0,
       reportNumber: code,
@@ -232,14 +237,16 @@ export default function AssetLiquidation() {
             Hội Đồng Thanh Lý Tài Sản
           </h2>
           <p className="page-subtitle">
-            Quy trình thanh lý khép kín: Đang SD ➔ Hỏng / hết nhu cầu ➔ Đề nghị ➔ Phê duyệt ➔ Thanh lý ➔ Đã thanh lý
+            {permissions?.isSuperAdmin
+              ? 'Super Admin lập phiếu sẽ hoàn tất thanh lý ngay • Tờ trình từ các phòng ban sẽ qua bước Chờ duyệt'
+              : 'Quy trình thanh lý khép kín: Đang SD ➔ Hỏng / hết nhu cầu ➔ Đề nghị (Chờ duyệt) ➔ Phê duyệt ➔ Đã thanh lý'}
           </p>
         </div>
 
         {permissions?.canProposeLiquidation && (
           <button className="btn btn-primary" onClick={handleOpenCreateModal}>
             <Plus size={16} />
-            Lập Tờ Trình Đề Nghị Thanh Lý
+            {permissions?.isSuperAdmin ? 'Lập Phiếu Thanh Lý Tài Sản' : 'Lập Tờ Trình Đề Nghị Thanh Lý'}
           </button>
         )}
       </div>
@@ -437,20 +444,34 @@ export default function AssetLiquidation() {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title="Lập Tờ Trình Đề Nghị Thanh Lý Tài Sản"
+        title={permissions?.isSuperAdmin ? 'Lập Phiếu Thanh Lý Tài Sản (Hoàn Tất Ngay)' : 'Lập Tờ Trình Đề Nghị Thanh Lý Tài Sản'}
         size="lg"
         footer={
           <>
             <button className="btn btn-secondary" onClick={() => setIsModalOpen(false)}>Hủy</button>
             <button className="btn btn-primary" onClick={handleCreateSubmit}>
-              <Trash2 size={16} />
-              Gửi Đề Nghị Lên Hội Đồng
+              {permissions?.isSuperAdmin ? <CheckCircle size={16} /> : <Trash2 size={16} />}
+              {permissions?.isSuperAdmin ? 'Xác Nhận Thanh Lý Ngay' : 'Gửi Đề Nghị Chờ Duyệt'}
             </button>
           </>
         }
       >
         <form onSubmit={handleCreateSubmit}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 16 }}>
+            <div style={{
+              padding: '10px 14px',
+              borderRadius: 8,
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              background: permissions?.isSuperAdmin ? '#f0fdf4' : '#fffbeb',
+              color: permissions?.isSuperAdmin ? '#15803d' : '#b45309',
+              border: permissions?.isSuperAdmin ? '1px solid #bbf7d0' : '1px solid #fde68a'
+            }}>
+              {permissions?.isSuperAdmin
+                ? '⚡ Quyền Super Admin: Phiếu sẽ được hoàn tất thanh lý ngay lập tức và chuyển thẳng tài sản sang trạng thái "Đã thanh lý" (bỏ qua bước chờ duyệt).'
+                : '⏳ Tài khoản phòng ban: Tờ trình sau khi gửi sẽ ở trạng thái "Chờ duyệt" cho đến khi Super Admin phê duyệt.'}
+            </div>
+
             {/* Bộ tìm kiếm & thêm tài sản vào danh sách thanh lý */}
             <div className="form-group" style={{ position: 'relative' }}>
               <label className="form-label">

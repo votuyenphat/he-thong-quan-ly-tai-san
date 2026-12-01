@@ -1,6 +1,7 @@
 // src/components/layout/Sidebar.jsx
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useAssets } from '../../context/AssetContext';
 import {
   LayoutDashboard,
   Boxes,
@@ -19,8 +20,18 @@ import {
 
 export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }) {
   const { permissions, currentUser } = useAuth();
+  const { transfers = [], recalls = [], liquidations = [] } = useAssets();
   const [renderBackdrop, setRenderBackdrop] = useState(false);
   const [backdropClosing, setBackdropClosing] = useState(false);
+
+  const pendingCounts = useMemo(() => {
+    if (!permissions?.isSuperAdmin) return { transfer: 0, recall: 0, liquidation: 0 };
+    return {
+      transfer: transfers.filter(t => t.status === 'Chờ duyệt').length,
+      recall: recalls.filter(r => r.status === 'Chờ duyệt').length,
+      liquidation: liquidations.filter(l => l.status === 'Đề nghị').length
+    };
+  }, [permissions?.isSuperAdmin, transfers, recalls, liquidations]);
 
   useEffect(() => {
     if (mobileOpen) {
@@ -51,9 +62,9 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
         { id: 'assets', label: 'Danh mục Tài sản', icon: Boxes, visible: true },
         { id: 'inbound', label: 'Nhập tài sản mới', icon: PlusCircle, visible: permissions.canCreateAsset },
         { id: 'inventory-slips', label: 'Tạo phiếu kiểm kê', icon: Tags, visible: permissions.isSuperAdmin || permissions.canCreateInventorySlip },
-        { id: 'transfer', label: 'Điều chuyển tài sản', icon: ArrowLeftRight, visible: true },
-        { id: 'recall', label: 'Thu hồi tài sản', icon: RotateCcw, visible: permissions.isSuperAdmin || permissions.canProposeRecall },
-        { id: 'liquidation', label: 'Thanh lý tài sản', icon: Trash2, visible: permissions.isSuperAdmin || permissions.canProposeLiquidation }
+        { id: 'transfer', label: 'Điều chuyển tài sản', icon: ArrowLeftRight, visible: true, badge: pendingCounts.transfer || null },
+        { id: 'recall', label: 'Thu hồi tài sản', icon: RotateCcw, visible: permissions.isSuperAdmin || permissions.canProposeRecall, badge: pendingCounts.recall || null },
+        { id: 'liquidation', label: 'Thanh lý tài sản', icon: Trash2, visible: permissions.isSuperAdmin || permissions.canProposeLiquidation, badge: pendingCounts.liquidation || null }
       ]
     },
     {

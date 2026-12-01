@@ -14,6 +14,8 @@ import {
   X,
   Trash2,
   CheckCircle,
+  Clock,
+  ShieldCheck,
   Package,
   MapPin,
   Building,
@@ -21,7 +23,7 @@ import {
 } from 'lucide-react';
 
 export default function AssetRecall() {
-  const { assets, recalls, createRecall, deleteRecall } = useAssets();
+  const { assets, recalls, createRecall, approveRecall, deleteRecall } = useAssets();
   const { currentUser, permissions } = useAuth();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -36,11 +38,28 @@ export default function AssetRecall() {
   const [reason, setReason] = useState('');
   const [condition, setCondition] = useState('Tốt');
 
-  // Danh sách tài sản có thể thu hồi (đang sử dụng hoặc đang điều chuyển, không tính đã thanh lý hoặc đã trong kho; giới hạn theo phòng cho QL phòng)
+  // Các tài sản đang nằm trong phiếu thu hồi chờ duyệt
+  const pendingRecallAssetIds = useMemo(() => {
+    const idSet = new Set();
+    recalls.forEach(r => {
+      if (r.status === 'Chờ duyệt') {
+        if (Array.isArray(r.items) && r.items.length > 0) {
+          r.items.forEach(it => {
+            if (it.assetId) idSet.add(it.assetId);
+          });
+        } else if (r.assetId) {
+          idSet.add(r.assetId);
+        }
+      }
+    });
+    return idSet;
+  }, [recalls]);
+
+  // Danh sách tài sản có thể thu hồi (đang sử dụng hoặc đang điều chuyển, không tính đã thanh lý, đã trong kho hoặc đang chờ duyệt thu hồi; giới hạn theo phòng cho QL phòng)
   const recallableAssets = useMemo(() => {
     let list = assets.filter(a => {
       const st = canonicalStatus(a.status);
-      return st !== 'Đã thanh lý' && st !== 'Trong kho' && st !== 'Đã thu hồi';
+      return st !== 'Đã thanh lý' && st !== 'Trong kho' && st !== 'Đã thu hồi' && !pendingRecallAssetIds.has(a.id);
     });
     if (!permissions?.isSuperAdmin) {
       const userDeptId = currentUser?.departmentId;
@@ -52,7 +71,7 @@ export default function AssetRecall() {
       });
     }
     return list;
-  }, [assets, permissions?.isSuperAdmin, currentUser]);
+  }, [assets, permissions?.isSuperAdmin, currentUser, pendingRecallAssetIds]);
 
   // Lọc danh sách biên bản thu hồi: Super Admin thấy toàn bộ, QL phòng chỉ thấy phiếu của phòng mình
   const visibleRecalls = useMemo(() => {
@@ -185,9 +204,18 @@ export default function AssetRecall() {
     setAssetSearchTerm('');
   };
 
+  const handleApproveRecall = (recallId) => {
+    if (window.confirm('Xác nhận phê duyệt biên bản thu hồi này? Hệ thống sẽ tự động chuyển toàn bộ tài sản trong phiếu về Kho Tổng.')) {
+      approveRecall(recallId);
+    }
+  };
+
   const handleDeleteRecall = (recall) => {
+    const isPending = recall.status === 'Chờ duyệt';
     const itemCount = recall.items && recall.items.length > 0 ? recall.items.length : 1;
-    const msg = `Xác nhận xóa biên bản thu hồi "${recall.code}"?\n\n⚠️ LƯU Ý QUAN TRỌNG: Khi xóa biên bản này, ${itemCount} tài sản sẽ TỰ ĐỘNG QUAY VỀ VỊ TRÍ VÀ TRẠNG THÁI CŨ trước khi thu hồi.\n• Trạng thái: Đang sử dụng`;
+    const msg = isPending
+      ? `Xác nhận xóa phiếu đề xuất thu hồi "${recall.code}" đang chờ duyệt?`
+      : `Xác nhận xóa biên bản thu hồi "${recall.code}"?\n\n⚠️ LƯU Ý QUAN TRỌNG: Khi xóa biên bản này, ${itemCount} tài sản sẽ TỰ ĐỘNG QUAY VỀ VỊ TRÍ VÀ TRẠNG THÁI CŨ trước khi thu hồi.\n• Trạng thái: Đang sử dụng`;
     if (window.confirm(msg)) {
       deleteRecall(recall.id);
     }
@@ -209,14 +237,16 @@ export default function AssetRecall() {
             Thu Hồi Tài Sản Về Kho
           </h2>
           <p className="page-subtitle">
-            Lập biên bản bàn giao thu hồi tài sản nhập kho, tự động lưu vết vị trí cũ và hỗ trợ hoàn trả khi xóa biên bản
+            {permissions?.isSuperAdmin
+              ? 'Super Admin lập biên bản sẽ thu hồi thẳng về Kho Tổng • Phiếu từ các phòng ban sẽ qua bước Chờ duyệt'
+              : 'Lập phiếu đề xuất thu hồi tài sản về kho, chờ Super Admin phê duyệt để tự động cập nhật nhập kho'}
           </p>
         </div>
 
         {permissions?.canProposeRecall && (
           <button className="btn btn-primary" onClick={handleOpenCreateModal}>
             <Plus size={16} />
-            Lập Phiếu Thu Hồi
+            {permissions?.isSuperAdmin ? 'Lập Phiếu Thu Hồi' : 'Đề Xuất Thu Hồi Tài Sản'}
           </button>
         )}
       </div>
@@ -240,14 +270,15 @@ export default function AssetRecall() {
                 <th>Người bàn giao</th>
                 <th>Tình trạng thu hồi</th>
                 <th>Lý do / Mục đích</th>
-                <th>Ngày thu hồi</th>
-                <th style={{ textAlign: 'center', width: '170px' }}>Thao tác</th>
+                <th>Ngày lập</th>
+                <th style={{ textAlign: 'center' }}>Trạng thái</th>
+                <th style={{ textAlign: 'center', width: '195px' }}>Thao tác</th>
               </tr>
             </thead>
             <tbody>
               {visibleRecalls.length === 0 ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>
+                  <td colSpan="9" style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>
                     Chưa có phiếu thu hồi nào trong hệ thống.
                   </td>
                 </tr>
@@ -296,7 +327,27 @@ export default function AssetRecall() {
                       {formatDate(r.date)}
                     </td>
                     <td style={{ textAlign: 'center' }}>
-                      <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
+                      {r.status === 'Chờ duyệt' ? (
+                        <span className="badge badge-warning">
+                          <Clock size={13} /> Chờ duyệt
+                        </span>
+                      ) : (
+                        <span className="badge badge-success">
+                          <CheckCircle size={13} /> Đã thu hồi
+                        </span>
+                      )}
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <div style={{ display: 'inline-flex', gap: 6, justifyContent: 'center', alignItems: 'center' }}>
+                        {r.status === 'Chờ duyệt' && permissions?.canApproveRecall && (
+                          <button
+                            className="btn btn-success btn-sm"
+                            onClick={() => handleApproveRecall(r.id)}
+                            title="Phê duyệt thu hồi tài sản về kho"
+                          >
+                            <ShieldCheck size={14} /> Duyệt
+                          </button>
+                        )}
                         <button
                           className="btn btn-secondary btn-sm"
                           onClick={() => handlePrintSlip(r)}
@@ -304,11 +355,11 @@ export default function AssetRecall() {
                         >
                           <Printer size={14} /> In
                         </button>
-                        {permissions?.canDeleteAsset && (
+                        {(permissions?.canDeleteAsset || r.status === 'Chờ duyệt') && (
                           <button
                             className="btn btn-danger btn-sm"
                             onClick={() => handleDeleteRecall(r)}
-                            title="Xóa biên bản thu hồi (hoàn trả tài sản về vị trí cũ)"
+                            title={r.status === 'Chờ duyệt' ? 'Xóa phiếu đề xuất chờ duyệt' : 'Xóa biên bản thu hồi (hoàn trả tài sản về vị trí cũ)'}
                             style={{
                               background: '#fee2e2',
                               color: '#dc2626',
@@ -332,20 +383,40 @@ export default function AssetRecall() {
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title="Biên Bản Bàn Giao Thu Hồi Tài Sản Về Kho (Nhiều Tài Sản)"
+        title={
+          permissions?.isSuperAdmin
+            ? 'Biên Bản Bàn Giao Thu Hồi Tài Sản Về Kho (Thực Hiện Ngay)'
+            : 'Lập Phiếu Đề Xuất Thu Hồi Tài Sản Về Kho (Chờ Duyệt)'
+        }
         size="lg"
         footer={
           <>
             <button className="btn btn-secondary" onClick={() => setIsModalOpen(false)}>Hủy</button>
             <button className="btn btn-primary" onClick={handleCreateRecallSubmit} disabled={selectedItems.length === 0}>
-              <RotateCcw size={16} />
-              Xác Nhận Thu Hồi {selectedItems.length > 0 ? `(${selectedItems.length} tài sản)` : 'Vào Kho'}
+              {permissions?.isSuperAdmin ? <CheckCircle size={16} /> : <RotateCcw size={16} />}
+              {permissions?.isSuperAdmin
+                ? `Xác Nhận Thu Hồi Ngay ${selectedItems.length > 0 ? `(${selectedItems.length} tài sản)` : 'Vào Kho'}`
+                : `Gửi Phiếu Chờ Phê Duyệt ${selectedItems.length > 0 ? `(${selectedItems.length} tài sản)` : ''}`}
             </button>
           </>
         }
       >
         <form onSubmit={handleCreateRecallSubmit}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 14 }}>
+            <div style={{
+              padding: '10px 14px',
+              borderRadius: 8,
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              background: permissions?.isSuperAdmin ? '#f0fdf4' : '#fffbeb',
+              color: permissions?.isSuperAdmin ? '#15803d' : '#b45309',
+              border: permissions?.isSuperAdmin ? '1px solid #bbf7d0' : '1px solid #fde68a'
+            }}>
+              {permissions?.isSuperAdmin
+                ? '⚡ Quyền Super Admin: Tài sản sẽ được thu hồi thẳng về Kho Tổng ngay sau khi xác nhận (bỏ qua bước chờ duyệt).'
+                : '⏳ Tài khoản phòng ban: Phiếu thu hồi sau khi gửi sẽ ở trạng thái "Chờ duyệt" cho đến khi Super Admin phê duyệt.'}
+            </div>
+
             {/* Tìm kiếm & Thêm nhanh tài sản */}
             <div className="form-group" style={{ position: 'relative' }}>
               <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
