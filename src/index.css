@@ -1364,6 +1364,151 @@ body {
   box-shadow: inset 0 0 60px rgba(1, 14, 36, 0.5);
 }
 
+/* =========================================================
+   SEASONAL CHRISTMAS / WINTER LOGIN THEME (THÁNG 12/2026)
+   ========================================================= */
+.login-snowfall-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 30;
+}
+
+.login-xmas-mode .login-form-panel {
+  background-color: #f4f8fc;
+  background-size: 100% 100%;
+  background-position: center center;
+  background-repeat: no-repeat;
+  padding-top: clamp(16px, 2.4vh, 32px);
+  padding-bottom: clamp(48px, 8vh, 92px);
+}
+
+.login-xmas-mode .login-brand-logo-wrap {
+  position: relative;
+  overflow: visible;
+  margin-top: 8px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14), 0 0 0 3px rgba(255, 255, 255, 0.94);
+}
+
+.login-santa-hat {
+  position: absolute;
+  width: 88%;
+  height: auto;
+  top: -30%;
+  left: -24%;
+  transform: rotate(-8deg);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.login-xmas-mode .login-subheading {
+  color: #475569;
+}
+
+.login-xmas-mode .login-input {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: #cbd5e1;
+  border-radius: 12px;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
+}
+
+.login-xmas-mode .login-input:hover {
+  border-color: #94a3b8;
+}
+
+.login-xmas-mode .login-input:focus {
+  border-color: #166534;
+  box-shadow: 0 0 0 3.5px rgba(22, 101, 52, 0.14);
+}
+
+.login-xmas-mode .login-input-wrap:focus-within .login-input-icon {
+  color: #166534;
+}
+
+.login-xmas-input-top-right {
+  position: absolute;
+  top: -18px;
+  right: -11px;
+  width: 118px;
+  height: 53px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.login-xmas-input-bottom-left {
+  position: absolute;
+  bottom: -10px;
+  left: -9px;
+  width: 38px;
+  height: 30px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.login-xmas-mode .login-submit-btn {
+  position: relative;
+  overflow: visible;
+  margin-top: 10px;
+  border-radius: 13px;
+  background: linear-gradient(180deg, #236d43 0%, #1a5835 55%, #134428 100%);
+  box-shadow: 0 8px 20px rgba(20, 83, 45, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.login-xmas-mode .login-submit-btn:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+  box-shadow: 0 11px 24px rgba(20, 83, 45, 0.4);
+}
+
+.login-btn-snow-cap {
+  position: absolute;
+  top: -6px;
+  left: 1px;
+  right: 1px;
+  width: calc(100% - 2px);
+  height: 18px;
+  pointer-events: none;
+  z-index: 2;
+  filter: drop-shadow(0 2px 2px rgba(15, 23, 42, 0.14));
+}
+
+.login-xmas-mode .login-footer {
+  border-top-color: rgba(203, 213, 225, 0.5);
+}
+
+.login-xmas-mode .login-security-note {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(4px);
+  padding: 4px 12px;
+  border-radius: 9999px;
+  color: #334155;
+  font-weight: 500;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+.login-xmas-mode .login-status-pill {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+.login-xmas-mode .login-visual-panel {
+  background:
+    radial-gradient(ellipse 78% 64% at 50% 24%, #00448e 0%, transparent 72%),
+    linear-gradient(180deg, #002454 0%, #011d46 54%, #000d26 100%);
+}
+
+.login-xmas-mode .login-visual-img {
+  object-fit: cover;
+  object-position: center center;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.login-xmas-mode .login-visual-vignette {
+  box-shadow: inset 0 0 42px rgba(1, 14, 36, 0.35);
+}
+
 /* Tablet & Mobile Responsive: Compact 3D Header on Top + White Form Below */
 @media (max-width: 960px) {
   .login-split-wrapper {
@@ -1411,6 +1556,12 @@ body {
     margin-top: -6px;
     margin-bottom: 14px;
   }
+
+  .login-xmas-mode .login-form-panel {
+    background-size: cover;
+    background-position: center bottom;
+    padding: 34px 24px 72px;
+  }
 }
 
 @media (max-width: 480px) {
@@ -1439,6 +1590,10 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .login-snowfall-canvas {
+    display: none !important;
+  }
+
   .login-ambient-glow,
   .login-light-beam,
   .login-particle,

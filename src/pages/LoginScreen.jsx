@@ -6,6 +6,16 @@ import { ShieldCheck, Lock, Mail, Eye, EyeOff, ArrowRight, AlertCircle, Clock } 
 import { showToast } from '../utils/toastBus';
 import schoolLogo from '../assets/logo.png';
 import loginIllustration from '../assets/login-illustration.jpg';
+import loginIllustrationXmas from '../assets/login-illustration-xmas.jpg';
+import loginFormXmasBg from '../assets/login-form-xmas-bg.jpg';
+import { isChristmasLoginActive } from '../utils/seasonalTheme';
+import {
+  LoginSnowfallCanvas,
+  SantaHatDecoration,
+  EmailFestiveAccents,
+  PasswordFestiveAccents,
+  SubmitButtonSnowCap
+} from '../components/common/LoginChristmasDecor';
 
 export default function LoginScreen() {
   const { loginWithPassword, isSyncingUsers, logoutReason, clearLogoutReason } = useAuth();
@@ -16,6 +26,19 @@ export default function LoginScreen() {
   const [errorMsg, setErrorMsg] = useState('');
   const [errorShakeKey, setErrorShakeKey] = useState(0);
   const [connectionState, setConnectionState] = useState('checking'); // 'checking' | 'cloud' | 'local'
+  const [isXmas, setIsXmas] = useState(() => isChristmasLoginActive());
+
+  useEffect(() => {
+    const syncSeasonalTheme = () => {
+      setIsXmas(isChristmasLoginActive());
+    };
+    const timer = window.setInterval(syncSeasonalTheme, 30 * 1000);
+    document.addEventListener('visibilitychange', syncSeasonalTheme);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncSeasonalTheme);
+    };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -95,12 +118,24 @@ export default function LoginScreen() {
   }[effectiveStatus];
 
   return (
-    <div className="login-split-wrapper">
-      {/* Cột trái (45%): Form đăng nhập nền trắng tinh gọn */}
-      <section className="login-form-panel">
+    <div className={`login-split-wrapper ${isXmas ? 'login-xmas-mode' : ''}`}>
+      {isXmas && <LoginSnowfallCanvas />}
+
+      {/* Cột trái (45%): Form đăng nhập nền trắng tinh gọn (hoặc khung mùa đông tháng 12/2026) */}
+      <section
+        className="login-form-panel"
+        style={
+          isXmas
+            ? {
+                backgroundImage: `url(${loginFormXmasBg}), url('/login-form-xmas-bg.jpg')`
+              }
+            : undefined
+        }
+      >
         <div className="login-form-container">
           {/* Logo chính thức của Trường Cao Đẳng Bách Khoa Nam Sài Gòn */}
           <div className="login-brand-logo-wrap">
+            {isXmas && <SantaHatDecoration />}
             <img
               src={schoolLogo}
               onError={(e) => {
@@ -170,6 +205,7 @@ export default function LoginScreen() {
                 Địa chỉ Email
               </label>
               <div className="login-input-wrap">
+                {isXmas && <EmailFestiveAccents />}
                 <Mail size={17} className="login-input-icon" />
                 <input
                   id="login-email"
@@ -190,6 +226,7 @@ export default function LoginScreen() {
                 Mật khẩu
               </label>
               <div className="login-input-wrap">
+                {isXmas && <PasswordFestiveAccents />}
                 <Lock size={17} className="login-input-icon" />
                 <input
                   id="login-password"
@@ -214,6 +251,7 @@ export default function LoginScreen() {
             </div>
 
             <button type="submit" className="login-submit-btn" disabled={loading}>
+              {isXmas && <SubmitButtonSnowCap />}
               <span>{loading ? 'Đang xác thực...' : 'Đăng Nhập'}</span>
               {!loading && <ArrowRight size={17} className="login-submit-arrow" />}
             </button>
@@ -244,10 +282,10 @@ export default function LoginScreen() {
         <span className="login-particle p4" />
         <span className="login-particle p5" />
         <img
-          src={loginIllustration}
+          src={isXmas ? loginIllustrationXmas : loginIllustration}
           onError={(e) => {
             e.currentTarget.onerror = null;
-            e.currentTarget.src = '/login-illustration.jpg';
+            e.currentTarget.src = isXmas ? '/login-illustration-xmas.jpg' : '/login-illustration.jpg';
           }}
           alt=""
           className="login-visual-img"
