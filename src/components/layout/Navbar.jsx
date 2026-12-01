@@ -19,8 +19,27 @@ import ChangePasswordModal from '../common/ChangePasswordModal';
 export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
   const { currentUser, logout } = useAuth();
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [menuClosing, setMenuClosing] = useState(false);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
+
+  const closeUserMenuSmoothly = () => {
+    if (!showUserMenu || menuClosing) return;
+    setMenuClosing(true);
+    setTimeout(() => {
+      setShowUserMenu(false);
+      setMenuClosing(false);
+    }, 155);
+  };
+
+  const toggleUserMenu = () => {
+    if (showUserMenu) {
+      closeUserMenuSmoothly();
+    } else {
+      setMenuClosing(false);
+      setShowUserMenu(true);
+    }
+  };
 
   return (
     <header className="navbar no-print" style={{
@@ -112,16 +131,8 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
         {/* User Card */}
         <div style={{ position: 'relative' }}>
           <div 
-            onClick={() => setShowUserMenu(!showUserMenu)}
-            style={{ 
-              display: 'flex', 
-              alignItems: 'center', 
-              gap: 10, 
-              cursor: 'pointer',
-              padding: '4px 8px',
-              borderRadius: '10px',
-              transition: 'background 150ms'
-            }}
+            className="navbar-user-trigger"
+            onClick={toggleUserMenu}
           >
             <img 
               src={currentUser?.avatar} 
@@ -136,28 +147,20 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
                 {currentUser?.email}
               </div>
             </div>
-            <ChevronDown size={14} color="#64748b" />
+            <ChevronDown
+              size={14}
+              color="#64748b"
+              className={`navbar-chevron ${showUserMenu && !menuClosing ? 'open' : ''}`}
+            />
           </div>
 
           {showUserMenu && (
             <>
               <div
-                onClick={() => setShowUserMenu(false)}
+                onClick={closeUserMenuSmoothly}
                 style={{ position: 'fixed', inset: 0, zIndex: 190 }}
               />
-              <div style={{
-                position: 'absolute',
-                right: 0,
-                top: '115%',
-                background: '#ffffff',
-                borderRadius: '12px',
-                boxShadow: 'var(--shadow-xl)',
-                border: '1px solid var(--border-light)',
-                width: '280px',
-                maxWidth: 'calc(100vw - 24px)',
-                padding: '14px',
-                zIndex: 200
-              }}>
+              <div className={`navbar-dropdown-menu ${menuClosing ? 'closing' : ''}`}>
               <div style={{ paddingBottom: '12px', borderBottom: '1px solid #e2e8f0', marginBottom: '10px' }}>
                 <div style={{ fontSize: '0.9rem', fontWeight: '700', color: '#0f172a' }}>
                   {currentUser?.name}
@@ -196,7 +199,7 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
                 <button 
                   onClick={() => {
                     setActiveTab('users');
-                    setShowUserMenu(false);
+                    closeUserMenuSmoothly();
                   }}
                   className="btn btn-secondary btn-sm" 
                   style={{ width: '100%', marginTop: '12px', justifyContent: 'center', gap: 6, color: '#4338ca', background: '#f5f3ff', border: '1px solid #ddd6fe' }}
@@ -211,7 +214,7 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
               <button 
                 onClick={() => {
                   setShowChangePasswordModal(true);
-                  setShowUserMenu(false);
+                  closeUserMenuSmoothly();
                 }}
                 className="btn btn-secondary btn-sm" 
                 style={{ width: '100%', marginTop: currentUser?.isSuperAdmin ? '6px' : '12px', justifyContent: 'center', gap: 6, color: '#334155', background: '#f8fafc' }}
@@ -225,7 +228,7 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
               <button 
                 onClick={() => {
                   setShowSyncModal(true);
-                  setShowUserMenu(false);
+                  closeUserMenuSmoothly();
                 }}
                 className="btn btn-secondary btn-sm" 
                 style={{ width: '100%', marginTop: '6px', justifyContent: 'center', gap: 6, color: '#1e40af', background: '#f8fafc' }}
@@ -239,6 +242,7 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
                 onClick={() => {
                   logout();
                   setShowUserMenu(false);
+                  setMenuClosing(false);
                 }}
                 className="btn btn-secondary btn-sm" 
                 style={{ width: '100%', marginTop: '8px', color: '#dc2626' }}

@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth, INACTIVITY_TIMEOUT_MINUTES } from '../context/AuthContext';
 import { testSupabaseConnection } from '../services/supabaseClient';
 import { ShieldCheck, Lock, Mail, Eye, EyeOff, ArrowRight, AlertCircle, Clock } from 'lucide-react';
+import { showToast } from '../utils/toastBus';
 import schoolLogo from '../assets/logo.png';
 import loginIllustration from '../assets/login-illustration.jpg';
 
@@ -13,6 +14,7 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [errorShakeKey, setErrorShakeKey] = useState(0);
   const [connectionState, setConnectionState] = useState('checking'); // 'checking' | 'cloud' | 'local'
 
   useEffect(() => {
@@ -63,8 +65,13 @@ export default function LoginScreen() {
 
     try {
       await loginWithPassword(email, password);
+      showToast('Đăng nhập hệ thống thành công!', 'success', {
+        title: 'Chào mừng trở lại',
+        duration: 2800
+      });
     } catch (err) {
       setErrorMsg(err.message || 'Đăng nhập thất bại. Vui lòng kiểm tra lại email hoặc mật khẩu.');
+      setErrorShakeKey((prev) => prev + 1);
     } finally {
       setLoading(false);
     }
@@ -135,6 +142,8 @@ export default function LoginScreen() {
           {/* Thông báo lỗi nếu nhập sai */}
           {errorMsg && (
             <div
+              key={errorShakeKey}
+              className="error-shake"
               style={{
                 background: '#fef2f2',
                 border: '1px solid #fecaca',

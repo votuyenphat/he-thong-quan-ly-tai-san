@@ -1,5 +1,5 @@
 // src/components/layout/Sidebar.jsx
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import {
   LayoutDashboard,
@@ -19,6 +19,24 @@ import {
 
 export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }) {
   const { permissions, currentUser } = useAuth();
+  const [renderBackdrop, setRenderBackdrop] = useState(false);
+  const [backdropClosing, setBackdropClosing] = useState(false);
+
+  useEffect(() => {
+    if (mobileOpen) {
+      setRenderBackdrop(true);
+      setBackdropClosing(false);
+      return;
+    }
+    if (renderBackdrop) {
+      setBackdropClosing(true);
+      const timer = setTimeout(() => {
+        setRenderBackdrop(false);
+        setBackdropClosing(false);
+      }, 180);
+      return () => clearTimeout(timer);
+    }
+  }, [mobileOpen, renderBackdrop]);
 
   const menuSections = [
     {
@@ -57,8 +75,11 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
 
   return (
     <>
-      {mobileOpen && (
-        <div className="sidebar-backdrop" onClick={onClose} />
+      {renderBackdrop && (
+        <div
+          className={`sidebar-backdrop ${backdropClosing ? 'closing' : ''}`}
+          onClick={onClose}
+        />
       )}
       <aside className={`sidebar no-print ${mobileOpen ? 'mobile-open' : ''}`}>
         {/* Brand area */}
@@ -127,53 +148,36 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
                   return (
                     <button
                       key={item.id}
+                      type="button"
+                      className={`sidebar-nav-btn ${isActive ? 'active' : ''}`}
                       onClick={() => {
                         setActiveTab(item.id);
                         if (onClose) onClose();
                       }}
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      border: 'none',
-                      background: isActive ? 'linear-gradient(135deg, #1e3a8a, #2563eb)' : 'transparent',
-                      color: isActive ? '#ffffff' : '#cbd5e1',
-                      cursor: 'pointer',
-                      fontSize: '0.84rem',
-                      fontWeight: isActive ? 600 : 500,
-                      marginBottom: '3px',
-                      textAlign: 'left',
-                      transition: 'all 180ms ease'
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!isActive) e.currentTarget.style.background = '#1e293b';
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!isActive) e.currentTarget.style.background = 'transparent';
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <Icon size={17} color={isActive ? '#ffffff' : '#94a3b8'} />
-                      <span>{item.label}</span>
-                    </div>
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Icon
+                          size={17}
+                          className="sidebar-nav-icon"
+                          color={isActive ? '#ffffff' : '#94a3b8'}
+                        />
+                        <span>{item.label}</span>
+                      </div>
 
-                    {item.badge && (
-                      <span style={{
-                        background: '#ef4444',
-                        color: '#ffffff',
-                        fontSize: '11px',
-                        fontWeight: 'bold',
-                        padding: '1px 6px',
-                        borderRadius: '10px'
-                      }}>
-                        {item.badge}
-                      </span>
-                    )}
-                  </button>
-                );
+                      {item.badge && (
+                        <span style={{
+                          background: '#ef4444',
+                          color: '#ffffff',
+                          fontSize: '11px',
+                          fontWeight: 'bold',
+                          padding: '1px 6px',
+                          borderRadius: '10px'
+                        }}>
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
               })}
             </div>
           );

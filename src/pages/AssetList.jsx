@@ -54,6 +54,7 @@ import {
 export default function AssetList({ setActiveTab }) {
   const {
     assets,
+    highlightedAssetIds,
     departments,
     deleteAsset,
     assetTypeOptions,
@@ -606,7 +607,10 @@ export default function AssetList({ setActiveTab }) {
                 const displayYear = asset.importYear || asset.purchaseYear || (asset.purchaseDate ? String(asset.purchaseDate).slice(0, 4) : '---');
 
                 return (
-                  <tr key={asset.id}>
+                  <tr
+                    key={asset.id}
+                    className={highlightedAssetIds?.includes(asset.id) ? 'row-flash-highlight' : ''}
+                  >
                     <td style={{ textAlign: 'center', color: '#64748b', fontSize: '0.8rem' }}>
                       {startIndex + index + 1}
                     </td>
@@ -917,14 +921,19 @@ export default function AssetList({ setActiveTab }) {
 
       {/* Delete Confirmation Dialog */}
       {deleteConfirm && (
-        <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999
-        }}>
-          <div style={{
-            background: '#fff', borderRadius: '16px', padding: '32px', maxWidth: '440px', width: '90%',
-            boxShadow: '0 25px 50px rgba(0,0,0,0.25)'
-          }}>
+        <div
+          className="modal-overlay"
+          style={{ zIndex: 9999 }}
+          onClick={() => setDeleteConfirm(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#fff', borderRadius: '16px', padding: '32px', maxWidth: '440px', width: '90%',
+              boxShadow: '0 25px 50px rgba(0,0,0,0.25)',
+              animation: 'modalPop 240ms cubic-bezier(0.16, 1, 0.3, 1)'
+            }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
               <div style={{
                 width: 44, height: 44, borderRadius: '50%', background: '#fef2f2',

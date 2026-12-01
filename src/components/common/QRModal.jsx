@@ -6,6 +6,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import Modal from './Modal';
 import { useAssets } from '../../context/AssetContext';
 import { generateAssetCardImageDataUrl } from '../../utils/assetCardImage';
+import { showToast } from '../../utils/toastBus';
 import { cleanText, removeVietnameseDiacritics } from '../../utils/normalize';
 import {
   SCHOOL_HEADER_TITLE,
@@ -117,10 +118,12 @@ export default function QRModal({ isOpen, onClose, asset }) {
     if (slips.length === 0 || isExportingPdf) return;
     try {
       setIsExportingPdf(true);
-      await exportSlipsToPdf(slips, `${getSafeFileBaseName()}.pdf`);
+      const pdfName = `${getSafeFileBaseName()}.pdf`;
+      await exportSlipsToPdf(slips, pdfName);
+      showToast(`Đã tải xuống phiếu kiểm kê ${pdfName}`, 'success', { title: 'Xuất PDF thành công' });
     } catch (err) {
       console.error('Lỗi xuất PDF phiếu kiểm kê tài sản:', err);
-      alert('Không thể tạo file PDF. Vui lòng thử lại!');
+      showToast('Không thể tạo file PDF. Vui lòng thử lại!', 'error');
     } finally {
       setIsExportingPdf(false);
     }
@@ -132,11 +135,15 @@ export default function QRModal({ isOpen, onClose, asset }) {
   };
 
   const handleExportExcel = () => {
-    exportSlipsToExcel(slips, `${getSafeFileBaseName()}.xls`);
+    const xlsName = `${getSafeFileBaseName()}.xls`;
+    exportSlipsToExcel(slips, xlsName);
+    showToast(`Đã tải xuống phiếu kiểm kê ${xlsName}`, 'success', { title: 'Xuất Excel thành công' });
   };
 
   const handleExportWord = () => {
-    exportSlipsToWord(slips, `${getSafeFileBaseName()}.doc`);
+    const docName = `${getSafeFileBaseName()}.doc`;
+    exportSlipsToWord(slips, docName);
+    showToast(`Đã tải xuống phiếu kiểm kê ${docName}`, 'success', { title: 'Xuất Word thành công' });
   };
 
   const tableExactWidthPx =
@@ -463,6 +470,8 @@ export default function QRModal({ isOpen, onClose, asset }) {
           )}
           <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
             <div
+              key={`${safePage}-${viewMode}-${inventoryYear}-${copyMode}`}
+              className="qr-sheet-stage"
               style={{
                 background: '#ffffff',
                 width: `${sheetExactWidthPx}px`,
@@ -599,6 +608,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                       {/* Bên phải: Mã QR quét hiển thị 1 hình ảnh thông tin tài sản */}
                                       {slip.qrDataUrl && (
                                         <div
+                                          className="qr-thumb-interactive"
                                           onClick={handlePreviewQrImage}
                                           style={{
                                             flexShrink: 0,
@@ -676,12 +686,14 @@ export default function QRModal({ isOpen, onClose, asset }) {
       {/* Hộp xem thử đúng bức ảnh PNG độc lập sẽ hiện ra trên điện thoại khi quét Mã QR */}
       {previewCardImgUrl && (
         <div
+          className="qr-lightbox-overlay"
           onClick={() => setPreviewCardImgUrl('')}
           style={{
             position: 'fixed',
             inset: 0,
             zIndex: 10000,
             backgroundColor: 'rgba(15, 23, 42, 0.85)',
+            backdropFilter: 'blur(4px)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -696,6 +708,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
           <img
             src={previewCardImgUrl}
             alt={`Hình ảnh tài sản ${asset.code}`}
+            className="qr-lightbox-img"
             onClick={(e) => e.stopPropagation()}
             style={{
               maxHeight: '86vh',

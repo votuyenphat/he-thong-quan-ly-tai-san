@@ -2,6 +2,7 @@
 import React, { useState, useMemo } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
+import { useCountUp } from '../hooks/useCountUp';
 import { formatVND } from '../utils/formatters';
 import {
   Chart as ChartJS,
@@ -75,6 +76,15 @@ export default function Dashboard({ setActiveTab }) {
   const liquidatedCount = scopedAssets.filter(a => canonicalStatus(a.status) === 'Đã thanh lý').reduce((sum, a) => sum + (Number(a.quantity) || 1), 0);
 
   const totalValue = scopedAssets.reduce((sum, a) => sum + ((Number(a.cost) || 0) * (Number(a.quantity) || 1)), 0);
+
+  // Hiệu ứng đếm số tăng dần mượt mà (60fps)
+  const animatedTotalAssets = useCountUp(totalAssets, 650);
+  const animatedTotalCodes = useCountUp(totalAssetCodes, 600);
+  const animatedInUse = useCountUp(inUseCount, 680);
+  const animatedInStock = useCountUp(inStockCount, 680);
+  const animatedPendingLiq = useCountUp(pendingLiquidationCount, 680);
+  const animatedLiquidated = useCountUp(liquidatedCount, 680);
+  const animatedTotalValue = useCountUp(totalValue, 800);
 
   // 2. Thống kê theo phòng (so sánh chuẩn hóa)
   const deptStats = useMemo(() => {
@@ -354,7 +364,7 @@ export default function Dashboard({ setActiveTab }) {
             color: '#1e3a8a',
             boxShadow: 'var(--shadow-sm)'
           }}>
-            Tổng nguyên giá: <span style={{ color: '#059669', fontSize: '1rem', fontWeight: 800 }}>{formatVND(totalValue)}</span>
+            Tổng nguyên giá: <span className="kpi-value-number" style={{ color: '#059669', fontSize: '1rem', fontWeight: 800 }}>{formatVND(animatedTotalValue)}</span>
           </div>
         </div>
       </div>
@@ -362,27 +372,37 @@ export default function Dashboard({ setActiveTab }) {
       {/* 1. TỔNG QUAN TÀI SẢN (5 Chỉ số KPI) */}
       <div className="dashboard-grid-kpi">
         {/* Tổng số */}
-        <div className="card" style={{ borderLeft: '4px solid #1e3a8a' }}>
+        <div
+          className="card kpi-card stagger-item"
+          style={{ borderLeft: '4px solid #1e3a8a', '--stagger': 0, '--kpi-accent-soft': 'rgba(30, 58, 138, 0.1)' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Tổng số thiết bị</span>
-            <Boxes size={18} color="#1e3a8a" />
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#eff6ff' }}>
+              <Boxes size={18} color="#1e3a8a" />
+            </span>
           </div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0f172a', marginTop: 8 }}>
-            {totalAssets}
+          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0f172a', marginTop: 8 }}>
+            {animatedTotalAssets.toLocaleString('vi-VN')}
           </div>
           <div style={{ fontSize: '0.75rem', color: '#10b981', marginTop: 4 }}>
-            ● Gồm {totalAssetCodes} danh mục mã TS
+            ● Gồm {animatedTotalCodes.toLocaleString('vi-VN')} danh mục mã TS
           </div>
         </div>
 
         {/* Đang sử dụng */}
-        <div className="card" style={{ borderLeft: '4px solid #10b981' }}>
+        <div
+          className="card kpi-card stagger-item"
+          style={{ borderLeft: '4px solid #10b981', '--stagger': 1, '--kpi-accent-soft': 'rgba(16, 185, 129, 0.12)' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Đang sử dụng</span>
-            <CheckCircle2 size={18} color="#10b981" />
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#dcfce7' }}>
+              <CheckCircle2 size={18} color="#10b981" />
+            </span>
           </div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#10b981', marginTop: 8 }}>
-            {inUseCount}
+          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#10b981', marginTop: 8 }}>
+            {animatedInUse.toLocaleString('vi-VN')}
           </div>
           <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
             Tỉ lệ: {((inUseCount / (totalAssets || 1)) * 100).toFixed(0)}%
@@ -390,13 +410,18 @@ export default function Dashboard({ setActiveTab }) {
         </div>
 
         {/* Trong kho */}
-        <div className="card" style={{ borderLeft: '4px solid #0284c7' }}>
+        <div
+          className="card kpi-card stagger-item"
+          style={{ borderLeft: '4px solid #0284c7', '--stagger': 2, '--kpi-accent-soft': 'rgba(2, 132, 199, 0.12)' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Trong kho</span>
-            <Package size={18} color="#0284c7" />
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#e0f2fe' }}>
+              <Package size={18} color="#0284c7" />
+            </span>
           </div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0284c7', marginTop: 8 }}>
-            {inStockCount}
+          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0284c7', marginTop: 8 }}>
+            {animatedInStock.toLocaleString('vi-VN')}
           </div>
           <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
             Sẵn sàng cấp phát
@@ -404,13 +429,18 @@ export default function Dashboard({ setActiveTab }) {
         </div>
 
         {/* Chờ thanh lý */}
-        <div className="card" style={{ borderLeft: '4px solid #ea580c' }}>
+        <div
+          className="card kpi-card stagger-item"
+          style={{ borderLeft: '4px solid #ea580c', '--stagger': 3, '--kpi-accent-soft': 'rgba(234, 88, 12, 0.12)' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Chờ thanh lý</span>
-            <Clock size={18} color="#ea580c" />
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#ffedd5' }}>
+              <Clock size={18} color="#ea580c" />
+            </span>
           </div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#ea580c', marginTop: 8 }}>
-            {pendingLiquidationCount}
+          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#ea580c', marginTop: 8 }}>
+            {animatedPendingLiq.toLocaleString('vi-VN')}
           </div>
           <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
             Đã có biên bản đề nghị
@@ -418,13 +448,18 @@ export default function Dashboard({ setActiveTab }) {
         </div>
 
         {/* Đã thanh lý */}
-        <div className="card" style={{ borderLeft: '4px solid #64748b' }}>
+        <div
+          className="card kpi-card stagger-item"
+          style={{ borderLeft: '4px solid #64748b', '--stagger': 4, '--kpi-accent-soft': 'rgba(100, 116, 139, 0.12)' }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Đã thanh lý</span>
-            <Archive size={18} color="#64748b" />
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#f1f5f9' }}>
+              <Archive size={18} color="#64748b" />
+            </span>
           </div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#64748b', marginTop: 8 }}>
-            {liquidatedCount}
+          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#64748b', marginTop: 8 }}>
+            {animatedLiquidated.toLocaleString('vi-VN')}
           </div>
           <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
             Đã thu hồi nộp quỹ
@@ -435,7 +470,7 @@ export default function Dashboard({ setActiveTab }) {
       {/* 2. BIỂU ĐỒ 1 & 2 */}
       <div className="dashboard-grid-2">
         {/* Biểu đồ theo phòng */}
-        <div className="card">
+        <div className="card stagger-item" style={{ '--stagger': 5 }}>
           <div style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -615,7 +650,7 @@ export default function Dashboard({ setActiveTab }) {
         </div>
 
         {/* Biểu đồ theo loại */}
-        <div className="card">
+        <div className="card stagger-item" style={{ '--stagger': 6 }}>
           <h3 className="card-title">
             <span>Cơ cấu Tài sản theo Loại</span>
             <Boxes size={18} color="#64748b" />
@@ -638,7 +673,7 @@ export default function Dashboard({ setActiveTab }) {
       {/* 4. BIỂU ĐỒ 3, 4 & 5 */}
       <div className="dashboard-grid-3">
         {/* Biểu đồ theo tình trạng */}
-        <div className="card">
+        <div className="card stagger-item" style={{ '--stagger': 7 }}>
           <h3 className="card-title">Tình trạng Thiết bị</h3>
           <div style={{ height: '240px', display: 'flex', justifyContent: 'center' }}>
             <PolarArea 
@@ -652,7 +687,7 @@ export default function Dashboard({ setActiveTab }) {
         </div>
 
         {/* Biểu đồ tăng/giảm theo năm */}
-        <div className="card">
+        <div className="card stagger-item" style={{ '--stagger': 8 }}>
           <h3 className="card-title">Biến động Tăng/Giảm theo Năm</h3>
           <div style={{ height: '240px' }}>
             <Line 
@@ -667,7 +702,7 @@ export default function Dashboard({ setActiveTab }) {
         </div>
 
         {/* Biểu đồ sắp hết thời gian sử dụng */}
-        <div className="card">
+        <div className="card stagger-item" style={{ '--stagger': 9 }}>
           <h3 className="card-title">Hạn Sử Dụng & Khấu Hao</h3>
           <div style={{ height: '240px' }}>
             <Bar 
@@ -682,7 +717,7 @@ export default function Dashboard({ setActiveTab }) {
         </div>
 
         {/* Biểu đồ Mức độ Đáp ứng Đào tạo */}
-        <div className="card">
+        <div className="card stagger-item" style={{ '--stagger': 10 }}>
           <h3 className="card-title">Mức độ Phù hợp Đào tạo</h3>
           <div style={{ height: '240px', display: 'flex', justifyContent: 'center' }}>
             <Doughnut 
@@ -703,7 +738,7 @@ export default function Dashboard({ setActiveTab }) {
       </div>
 
       {/* 5. BẢNG THỐNG KÊ THEO PHÒNG */}
-      <div className="card">
+      <div className="card stagger-item" style={{ '--stagger': 11 }}>
         <h3 className="card-title">
           <span>Bảng Thống kê Tài sản theo Phòng/Ban</span>
           <button 

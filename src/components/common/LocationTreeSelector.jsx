@@ -6,7 +6,6 @@ import { LEVEL_TYPES, buildEffectiveLocationTree, isAssetAtLocation } from '../.
 import { cleanText } from '../../utils/normalize';
 import {
   ChevronRight,
-  ChevronDown,
   Building,
   Layers,
   MapPin,
@@ -183,7 +182,9 @@ export default function LocationTreeSelector({
                   cursor: 'pointer'
                 }}
               >
-                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                <span className={`tree-chevron ${isExpanded ? 'expanded' : ''}`}>
+                  <ChevronRight size={14} />
+                </span>
               </span>
             ) : (
               <span style={{ width: 20, height: 20, display: 'inline-block' }} />
@@ -267,9 +268,13 @@ export default function LocationTreeSelector({
           </div>
         </div>
 
-        {hasChildren && isExpanded && (
-          <div style={{ borderLeft: '1px dashed #cbd5e1', marginLeft: 10, paddingLeft: 4, marginTop: 2 }}>
-            {node.children.map(child => renderTreeNode(child, fullPath, depth + 1))}
+        {hasChildren && (
+          <div className={`tree-collapse-grid ${isExpanded ? 'expanded' : ''}`} aria-hidden={!isExpanded}>
+            <div className="tree-collapse-inner">
+              <div style={{ borderLeft: '1px dashed #cbd5e1', marginLeft: 10, paddingLeft: 4, marginTop: 2 }}>
+                {node.children.map(child => renderTreeNode(child, fullPath, depth + 1))}
+              </div>
+            </div>
           </div>
         )}
       </div>

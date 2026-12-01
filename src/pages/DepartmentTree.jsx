@@ -182,6 +182,7 @@ export default function DepartmentTree() {
     return (
       <div
         key={dept.id}
+        className={`dept-tree-card ${isSelected ? 'selected' : ''}`}
         onClick={() => setSelectedDeptId(dept.id)}
         style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
@@ -189,11 +190,13 @@ export default function DepartmentTree() {
           background: isSelected ? 'linear-gradient(135deg, #1e3a8a, #2563eb)' : '#f8fafc',
           color: isSelected ? '#ffffff' : '#0f172a',
           border: isSelected ? '1px solid #1e3a8a' : '1px solid #e2e8f0',
-          transition: 'all 150ms'
+          boxShadow: isSelected ? '0 4px 12px rgba(37, 99, 235, 0.25)' : 'none'
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <ChevronRight size={14} color={isSelected ? '#ffffff' : '#94a3b8'} />
+          <span className={`tree-chevron ${isSelected ? 'expanded' : ''}`}>
+            <ChevronRight size={14} color={isSelected ? '#ffffff' : '#94a3b8'} />
+          </span>
           <div>
             <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>{dept.name}</div>
             <div style={{ fontSize: '0.725rem', color: isSelected ? '#cbd5e1' : '#64748b' }}>
@@ -355,7 +358,11 @@ export default function DepartmentTree() {
         </div>
 
         {/* Right: Department Details & Asset List */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}>
+        <div
+          key={activeDept?.id || 'empty-dept'}
+          className="pane-fade-switch"
+          style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}
+        >
           {activeDept ? (
             <>
               <div className="card">

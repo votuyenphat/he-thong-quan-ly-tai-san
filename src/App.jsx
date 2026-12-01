@@ -25,6 +25,7 @@ import UserManagement from './pages/UserManagement';
 import InventorySlipGenerator from './pages/InventorySlipGenerator';
 import AssetPublicProfile from './pages/AssetPublicProfile';
 import ForcePasswordChangeModal from './components/common/ForcePasswordChangeModal';
+import ToastContainer from './components/common/ToastContainer';
 
 const VALID_TABS = new Set([
   'dashboard', 'assets', 'inbound', 'inventory-slips',
@@ -107,7 +108,9 @@ function MainApplication() {
           setActiveTab={setActiveTab}
           onOpenMobileMenu={() => setMobileOpen(true)}
         />
-        {renderActivePage()}
+        <div key={activeTab} className="page-transition-stage">
+          {renderActivePage()}
+        </div>
         <ForcePasswordChangeModal />
       </div>
 
@@ -191,6 +194,7 @@ export default function App() {
     <AuthProvider>
       <AssetProvider>
         <MainApplication />
+        <ToastContainer />
       </AssetProvider>
     </AuthProvider>
   );

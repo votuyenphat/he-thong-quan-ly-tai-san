@@ -17,7 +17,7 @@ import {
 
 import {
   MapPin, Building, Layers, DoorOpen,
-  ChevronRight, ChevronDown, Boxes,
+  ChevronRight, Boxes,
   Plus, Edit2, Trash2, Save, X, AlertTriangle,
   RefreshCw, Search, CheckCircle, Check,
   Globe, Download, Eye, QrCode,
@@ -431,7 +431,7 @@ export default function LocationTree() {
       <div key={normPath || node.id} style={{ marginBottom: depth === 0 ? 6 : 2 }}>
         <div
           style={nodeStyle}
-          className="location-tree-node"
+          className={`location-tree-node ${isSelected ? 'selected' : ''}`}
           onClick={() => handleNodeClick(node, fullPath, depth, hasChildren, levelInfo)}
         >
           {/* Expand toggle */}
@@ -453,7 +453,9 @@ export default function LocationTree() {
                 cursor: 'pointer'
               }}
             >
-              {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              <span className={`tree-chevron ${isExpanded ? 'expanded' : ''}`}>
+                <ChevronRight size={14} />
+              </span>
             </span>
           ) : (
             <span style={{ width: 20, flexShrink: 0 }} />
@@ -684,10 +686,14 @@ export default function LocationTree() {
           </div>
         )}
 
-        {/* Children */}
-        {hasChildren && isExpanded && (
-          <div style={{ paddingLeft: 14, borderLeft: '1px dashed #cbd5e1', marginLeft: 10, marginTop: 2 }}>
-            {node.children.map(child => renderNode(child, depth + 1, fullPath))}
+        {/* Children (Smooth CSS Grid Accordion) */}
+        {hasChildren && (
+          <div className={`tree-collapse-grid ${isExpanded ? 'expanded' : ''}`} aria-hidden={!isExpanded}>
+            <div className="tree-collapse-inner">
+              <div style={{ paddingLeft: 14, borderLeft: '1px dashed #cbd5e1', marginLeft: 10, marginTop: 2 }}>
+                {node.children.map(child => renderNode(child, depth + 1, fullPath))}
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -949,7 +955,11 @@ export default function LocationTree() {
         </div>
 
         {/* Right: Location Details & Assets Table */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+        <div
+          key={selectedLocation?.fullPath || selectedLocation?.type || 'all'}
+          className="pane-fade-switch"
+          style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}
+        >
           {selectedLocation ? (
             <>
               {/* Location Summary Card */}

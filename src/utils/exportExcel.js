@@ -1,5 +1,6 @@
 // src/utils/exportExcel.js
 import * as XLSX from 'xlsx';
+import { showToast } from './toastBus';
 
 export function exportToExcel(data, fileName = 'Bao_Cao_Tai_San.xlsx', sheetName = 'Danh sách') {
   const worksheet = XLSX.utils.json_to_sheet(data);
@@ -11,6 +12,7 @@ export function exportToExcel(data, fileName = 'Bao_Cao_Tai_San.xlsx', sheetName
   worksheet['!cols'] = colWidths;
 
   XLSX.writeFile(workbook, fileName);
+  showToast(`Đã tải xuống tệp "${fileName}"`, 'success', { title: 'Xuất Excel thành công' });
 }
 
 export function exportMultiSheetExcel(sheets, fileName = 'Mau_Nhap_Tai_San_Chuan.xlsx') {
@@ -34,6 +36,7 @@ export function exportMultiSheetExcel(sheets, fileName = 'Mau_Nhap_Tai_San_Chuan
   });
 
   XLSX.writeFile(workbook, fileName);
+  showToast(`Đã tải xuống biểu mẫu "${fileName}"`, 'success', { title: 'Tải file Excel thành công' });
 }
 
 export function parseExcelFile(file) {

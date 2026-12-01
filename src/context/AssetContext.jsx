@@ -38,6 +38,7 @@ import {
   pushDataToSupabase,
   subscribeToSupabaseRealtime
 } from '../services/supabaseSync';
+import { showToast } from '../utils/toastBus';
 
 const AssetContext = createContext();
 
@@ -45,6 +46,18 @@ const DATA_VERSION = 'v4-training-ready'; // Bump this to reset all stored data
 
 export function AssetProvider({ children }) {
   const { currentUser, isSuperAdmin } = useAuth();
+  const [highlightedAssetIds, setHighlightedAssetIds] = useState([]);
+  const highlightTimerRef = useRef(null);
+
+  const flashAssetHighlight = useCallback((ids = []) => {
+    const validIds = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+    if (validIds.length === 0) return;
+    setHighlightedAssetIds(validIds);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedAssetIds([]);
+    }, 2400);
+  }, []);
 
   // One-time migration: clear old mock data when version changes
   React.useEffect(() => {
@@ -805,6 +818,8 @@ export function AssetProvider({ children }) {
     const asset = sanitizeAsset(rawAsset);
 
     setAssets(prev => [asset, ...prev]);
+    flashAssetHighlight([asset.id]);
+    showToast(`Đã thêm "${asset.name}" (${asset.code})`, 'success', { title: 'Nhập tài sản thành công' });
     addAuditLog('Nhập tài sản mới', `${asset.name} (${asset.code})`, `Nguyên giá: ${asset.cost} đ, Phòng ban: ${asset.departmentName}`);
     return asset;
   };
@@ -958,6 +973,8 @@ export function AssetProvider({ children }) {
     });
 
     setAssets(prev => [...newAssets, ...prev]);
+    flashAssetHighlight(newAssets.map(a => a.id));
+    showToast(`Đã nhập thành công ${newAssets.length} tài sản từ tệp Excel`, 'success', { title: 'Nhập Excel hoàn tất' });
 
     // 3. Tự động đồng bộ các cấp vị trí từ cột "Vị trí cụ thể" vào Cây Vị Trí (4 cấp) (Chỉ Super Admin)
     if (isSuperAdmin) {
@@ -987,6 +1004,8 @@ export function AssetProvider({ children }) {
       }
       return a;
     }));
+    flashAssetHighlight([id]);
+    showToast('Đã lưu thông tin cập nhật tài sản', 'success', { title: 'Cập nhật thành công' });
     addAuditLog('Cập nhật tài sản', `ID: ${id}`, `Người thực hiện: ${currentUser?.name}`);
   };
 
@@ -996,6 +1015,7 @@ export function AssetProvider({ children }) {
     const asset = assets.find(a => a.id === id);
     if (!asset) return;
     setAssets(prev => prev.filter(a => a.id !== id));
+    showToast(`Đã xóa "${asset.name}" (${asset.code}) khỏi danh mục`, 'info', { title: 'Đã xóa tài sản' });
     addAuditLog('Xóa tài sản', `${asset.name} (${asset.code})`, `Người thực hiện: ${currentUser?.name}`);
   };
 
@@ -1004,6 +1024,7 @@ export function AssetProvider({ children }) {
     if (!assetIds || assetIds.length === 0) return;
     const idSet = new Set(assetIds);
     setAssets(prev => prev.filter(a => !idSet.has(a.id)));
+    showToast(`Đã xóa ${assetIds.length} tài sản được chọn`, 'info', { title: 'Xóa hàng loạt' });
     addAuditLog('Xóa hàng loạt tài sản', `${assetIds.length} tài sản`, logReason || `Người thực hiện: ${currentUser?.name || 'Người dùng'}`);
   };
 
@@ -1049,6 +1070,7 @@ export function AssetProvider({ children }) {
     };
 
     setTransfers(prev => [newTransfer, ...prev]);
+    showToast(`Đã tạo phiếu điều chuyển ${newTransfer.code}`, 'success', { title: 'Lập phiếu điều chuyển' });
     addAuditLog('Tạo phiếu điều chuyển', newTransfer.code, `Điều chuyển tài sản: ${newTransfer.assetName}`);
     return newTransfer;
   };
@@ -1102,6 +1124,8 @@ export function AssetProvider({ children }) {
       return a;
     }));
 
+    flashAssetHighlight(Array.from(targetIds));
+    showToast(`Đã phê duyệt phiếu ${targetTransfer.code} & cập nhật vị trí`, 'success', { title: 'Phê duyệt điều chuyển' });
     addAuditLog('Phê duyệt điều chuyển', targetTransfer.code, `Tự động cập nhật vị trí mới cho: ${targetTransfer.assetName}`);
   };
 
@@ -1199,6 +1223,8 @@ export function AssetProvider({ children }) {
       return a;
     }));
 
+    flashAssetHighlight(Array.from(targetIds));
+    showToast(`Đã thu hồi tài sản theo phiếu ${newRecall.code}`, 'success', { title: 'Thu hồi về kho' });
     addAuditLog('Thu hồi tài sản', newRecall.code, `Thu hồi tài sản ${newRecall.assetName} về Kho Tổng`);
     return newRecall;
   };
@@ -1292,6 +1318,8 @@ export function AssetProvider({ children }) {
       return a;
     }));
 
+    flashAssetHighlight(Array.from(targetIds));
+    showToast(`Đã lập đề nghị thanh lý ${newLq.code}`, 'warning', { title: 'Chờ phê duyệt thanh lý' });
     addAuditLog('Đề nghị thanh lý', newLq.code, `Lập đề nghị thanh lý: ${newLq.assetName}`);
   };
 
@@ -1311,6 +1339,7 @@ export function AssetProvider({ children }) {
       return l;
     }));
 
+    showToast(`Đã phê duyệt đề nghị thanh lý ${targetLq.code}`, 'success', { title: 'Phê duyệt thanh lý' });
     addAuditLog('Phê duyệt thanh lý', targetLq.code, `Phê duyệt cho phép tiến hành thanh lý: ${targetLq.assetName}`);
   };
 
@@ -1359,6 +1388,8 @@ export function AssetProvider({ children }) {
       return a;
     }));
 
+    flashAssetHighlight(Array.from(targetIds));
+    showToast(`Đã hoàn tất thanh lý theo phiếu ${targetLq.code}`, 'success', { title: 'Hoàn tất thanh lý' });
     addAuditLog('Hoàn tất thanh lý', targetLq.code, `Tài sản ${targetLq.assetName} chính thức chuyển sang trạng thái Đã thanh lý`);
   };
 
@@ -1591,6 +1622,7 @@ export function AssetProvider({ children }) {
 
     const nextTree = deduplicateAndMergeLocationTree(insertIntoTree(fullTree, ''));
     setLocations(nextTree);
+    showToast(`Đã thêm vị trí "${newNode.name}" vào sơ đồ địa lý`, 'success', { title: 'Thêm vị trí mới' });
     addAuditLog('Thêm vị trí', newNode.name, `Thêm vị trí mới vào cây địa lý`);
     return newNode;
   };
@@ -1749,6 +1781,7 @@ export function AssetProvider({ children }) {
       ...deptData
     };
     setDepartments(prev => [...prev, newDept]);
+    showToast(`Đã tạo đơn vị "${newDept.name}" (${newDept.code})`, 'success', { title: 'Thêm phòng/ban' });
     addAuditLog('Thêm phòng ban', newDept.name, `Tạo phòng ban mới: ${newDept.code}`);
     return newDept;
   };
@@ -1756,6 +1789,7 @@ export function AssetProvider({ children }) {
   const updateDepartment = (id, updatedData) => {
     if (!isSuperAdmin) return;
     setDepartments(prev => prev.map(d => d.id === id ? { ...d, ...updatedData } : d));
+    showToast(`Đã cập nhật thông tin "${updatedData.name || id}"`, 'success', { title: 'Cập nhật phòng/ban' });
     addAuditLog('Cập nhật phòng ban', updatedData.name || id, `Chỉnh sửa thông tin phòng ban`);
   };
 
@@ -1763,12 +1797,14 @@ export function AssetProvider({ children }) {
     if (!isSuperAdmin) return;
     const dept = departments.find(d => d.id === id);
     setDepartments(prev => prev.filter(d => d.id !== id));
+    showToast(`Đã xóa phòng/ban "${dept?.name || id}"`, 'info', { title: 'Đã xóa phòng/ban' });
     addAuditLog('Xóa phòng ban', dept?.name || id, `Xóa phòng ban khỏi hệ thống`);
   };
 
   return (
     <AssetContext.Provider value={{
       assets,
+      highlightedAssetIds,
       departments,
       locations,
       setLocations,

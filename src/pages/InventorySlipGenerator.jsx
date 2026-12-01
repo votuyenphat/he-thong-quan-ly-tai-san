@@ -820,6 +820,8 @@ export default function InventorySlipGenerator() {
               return (
             <div
               id="inventory-slips-preview-sheet"
+              key={`${safePage}-${viewMode}-${slips.length}`}
+              className="qr-sheet-stage"
               style={{
                 background: '#ffffff',
                 width: `${sheetExactWidthPx}px`,
@@ -955,6 +957,7 @@ export default function InventorySlipGenerator() {
                                       {/* Bên phải: Mã QR quét hiển thị 1 hình ảnh thông tin tài sản */}
                                       {slip.qrDataUrl && (
                                         <div
+                                          className="qr-thumb-interactive"
                                           onClick={() => slip.asset && handlePreviewQrImage(slip.asset)}
                                           style={{
                                             flexShrink: 0,
@@ -1035,6 +1038,7 @@ export default function InventorySlipGenerator() {
       {/* Hộp xem thử đúng bức ảnh PNG độc lập sẽ hiện ra trên điện thoại khi quét Mã QR */}
       {previewCardImgUrl && (
         <div
+          className="qr-lightbox-overlay"
           onClick={() => {
             setPreviewCardImgUrl('');
             setPreviewCardCode('');
@@ -1044,6 +1048,7 @@ export default function InventorySlipGenerator() {
             inset: 0,
             zIndex: 1500,
             backgroundColor: 'rgba(15, 23, 42, 0.85)',
+            backdropFilter: 'blur(4px)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -1058,6 +1063,7 @@ export default function InventorySlipGenerator() {
           <img
             src={previewCardImgUrl}
             alt={`Hình ảnh tài sản ${previewCardCode}`}
+            className="qr-lightbox-img"
             onClick={(e) => e.stopPropagation()}
             style={{
               maxHeight: '86vh',
