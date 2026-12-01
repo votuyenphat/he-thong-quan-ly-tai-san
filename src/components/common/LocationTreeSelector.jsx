@@ -1,20 +1,23 @@
 // src/components/common/LocationTreeSelector.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { useAssets } from '../../context/AssetContext';
 import { useAuth } from '../../context/AuthContext';
-import { LEVEL_TYPES, buildEffectiveLocationTree, isAssetAtLocation } from '../../utils/locationTreeHelper';
+import {
+  LEVEL_TYPES,
+  buildEffectiveLocationTree,
+  buildLocationAssetIndex,
+  normalizeLocationPath,
+  parseLocationParts
+} from '../../utils/locationTreeHelper';
 import { cleanText } from '../../utils/normalize';
 import {
   ChevronRight,
-  Building,
-  Layers,
   MapPin,
   DoorOpen,
   Search,
   Check,
   FolderTree,
-  X,
-  ExternalLink
+  X
 } from 'lucide-react';
 
 export default function LocationTreeSelector({
@@ -36,6 +39,12 @@ export default function LocationTreeSelector({
     return buildEffectiveLocationTree(locations, assets);
   }, [locations, assets]);
 
+  // Chỉ mục đếm tài sản O(N) duy nhất khi mở cây chọn vị trí (tra cứu mỗi node O(1))
+  const countsByPath = useMemo(() => {
+    if (!isOpen) return new Map();
+    return buildLocationAssetIndex(assets).countsByPath;
+  }, [isOpen, assets]);
+
   // Tài khoản phòng ban chỉ được chọn từ cây vị trí 4 cấp có sẵn (không tự gõ tạo nhánh mới)
   const restrictToExistingTree = !permissions?.canManageLocations && effectiveTree.length > 0;
 
@@ -43,7 +52,7 @@ export default function LocationTreeSelector({
   const handleToggleOpen = () => {
     if (!isOpen) {
       if (value && value.trim()) {
-        const parts = cleanText(value).split(/\s*>\s*/).map(p => cleanText(p).toLowerCase()).filter(Boolean);
+        const parts = parseLocationParts(value).map(p => p.toLowerCase());
         const initialExpanded = {};
         let cur = '';
         for (let i = 0; i < parts.length; i++) {
@@ -58,18 +67,13 @@ export default function LocationTreeSelector({
     setIsOpen(prev => !prev);
   };
 
-  const toggleNode = (node, fullPath, hasChildren, e) => {
-    if (e) e.stopPropagation();
-    handleSelectNode(node, fullPath, hasChildren);
-  };
-
   const expandAll = () => {
     const all = {};
     const traverse = (nodes, parentPath = '') => {
       nodes.forEach(n => {
         const fp = parentPath ? `${parentPath} > ${n.name}` : n.name;
-        all[cleanText(fp).toLowerCase()] = true;
-        if (n.children) traverse(n.children, fp);
+        all[normalizeLocationPath(fp)] = true;
+        if (n.children && n.children.length > 0) traverse(n.children, fp);
       });
     };
     traverse(effectiveTree, '');
@@ -81,60 +85,72 @@ export default function LocationTreeSelector({
   };
 
   // Khi chọn mục: chọn vị trí và CHỈ MỞ ĐÚNG NHÁNH ĐÓ, đóng tất cả nhánh khác
-  const handleSelectNode = (node, fullPath, hasChildren) => {
+  const handleSelectNode = useCallback((node, fullPath, hasChildren) => {
     onChange(fullPath);
 
-    const normPath = cleanText(fullPath).toLowerCase();
-    const parts = normPath.split(/\s*>\s*/).filter(Boolean);
-    const isCurrentlyExpanded = !!expanded[normPath];
+    const normPath = normalizeLocationPath(fullPath);
+    const parts = normPath.split(' > ').filter(Boolean);
 
-    if (hasChildren && isCurrentlyExpanded) {
-      // Nếu bấm lại vào node đang mở: chỉ đóng node này, giữ các cấp cha
+    setExpanded(prev => {
+      const isCurrentlyExpanded = !!prev[normPath];
       const nextExpanded = {};
       let cur = '';
-      for (let i = 0; i < parts.length - 1; i++) {
+      const limit = hasChildren && isCurrentlyExpanded ? parts.length - 1 : parts.length;
+      for (let i = 0; i < limit; i++) {
         cur = cur ? `${cur} > ${parts[i]}` : parts[i];
         nextExpanded[cur] = true;
       }
-      setExpanded(nextExpanded);
-    } else {
-      // Mở đúng các node trên đường dẫn được chọn, tất cả các nhánh khác (như Khu B khi chọn Khu A) đều đóng hoàn toàn
-      const nextExpanded = {};
-      let cur = '';
-      for (let i = 0; i < parts.length; i++) {
-        cur = cur ? `${cur} > ${parts[i]}` : parts[i];
-        nextExpanded[cur] = true;
-      }
-      setExpanded(nextExpanded);
-    }
-  };
+      return nextExpanded;
+    });
+  }, [onChange]);
 
-  // Lọc tìm kiếm trên cây
-  const matchesSearch = (node, fullPath) => {
-    if (!searchTerm.trim()) return true;
+  // Tính sẵn tập các đường dẫn khớp từ khóa tìm kiếm trong 1 lượt duyệt cây (O(M))
+  const matchedPathsSet = useMemo(() => {
     const q = cleanText(searchTerm).toLowerCase();
-    if (cleanText(node.name).toLowerCase().includes(q)) return true;
-    if (cleanText(fullPath).toLowerCase().includes(q)) return true;
-    if (node.children && node.children.some(c => matchesSearch(c, `${fullPath} > ${c.name}`))) {
-      return true;
-    }
-    return false;
-  };
+    if (!q) return null;
 
-  // Đếm số tài sản tại vị trí
-  const getNodeAssetCount = (fullPath, nodeName) => {
-    return (assets || []).filter(a => isAssetAtLocation(a.locationPath, fullPath, nodeName)).length;
-  };
+    const visibleSet = new Set();
+    const visit = (node, parentPath) => {
+      const fullPath = parentPath ? `${parentPath} > ${node.name}` : node.name;
+      const normPath = normalizeLocationPath(fullPath);
+      const selfMatches =
+        node.name.toLowerCase().includes(q) ||
+        normPath.includes(q);
+
+      let childMatches = false;
+      if (Array.isArray(node.children)) {
+        for (let i = 0; i < node.children.length; i++) {
+          if (visit(node.children[i], fullPath)) {
+            childMatches = true;
+          }
+        }
+      }
+
+      if (selfMatches || childMatches) {
+        visibleSet.add(normPath);
+        return true;
+      }
+      return false;
+    };
+
+    for (let i = 0; i < effectiveTree.length; i++) {
+      visit(effectiveTree[i], '');
+    }
+    return visibleSet;
+  }, [effectiveTree, searchTerm]);
+
+  const normalizedSelectedValue = useMemo(() => normalizeLocationPath(value), [value]);
+  const hasSearchFilter = Boolean(matchedPathsSet);
 
   const renderTreeNode = (node, parentPath = '', depth = 0) => {
     const fullPath = parentPath ? `${parentPath} > ${node.name}` : node.name;
-    if (!matchesSearch(node, fullPath)) return null;
+    const normPath = normalizeLocationPath(fullPath);
+    if (matchedPathsSet && !matchedPathsSet.has(normPath)) return null;
 
-    const normPath = cleanText(fullPath).toLowerCase();
     const hasChildren = Array.isArray(node.children) && node.children.length > 0;
-    const isExpanded = !!expanded[normPath] || searchTerm.trim().length > 0;
-    const isSelected = cleanText(value).toLowerCase() === normPath;
-    const assetCount = getNodeAssetCount(fullPath, node.name);
+    const isExpanded = Boolean(expanded[normPath]) || hasSearchFilter;
+    const isSelected = normalizedSelectedValue === normPath;
+    const assetCount = countsByPath.get(normPath) || 0;
 
     const levelConfig = LEVEL_TYPES[depth] || LEVEL_TYPES[3];
     const IconComponent = levelConfig.icon || DoorOpen;
@@ -158,7 +174,7 @@ export default function LocationTreeSelector({
               ? '1px solid #1d4ed8'
               : '1px solid transparent',
             boxShadow: isSelected ? '0 2px 6px rgba(37, 99, 235, 0.25)' : 'none',
-            transition: 'all 0.15s ease'
+            transition: 'background-color 0.15s ease, border-color 0.15s ease'
           }}
           onMouseEnter={(e) => {
             if (!isSelected) e.currentTarget.style.background = '#f8fafc';
@@ -170,7 +186,10 @@ export default function LocationTreeSelector({
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, overflow: 'hidden' }}>
             {hasChildren ? (
               <span
-                onClick={(e) => toggleNode(node, fullPath, hasChildren, e)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSelectNode(node, fullPath, hasChildren);
+                }}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -268,13 +287,9 @@ export default function LocationTreeSelector({
           </div>
         </div>
 
-        {hasChildren && (
-          <div className={`tree-collapse-grid ${isExpanded ? 'expanded' : ''}`} aria-hidden={!isExpanded}>
-            <div className="tree-collapse-inner">
-              <div style={{ borderLeft: '1px dashed #cbd5e1', marginLeft: 10, paddingLeft: 4, marginTop: 2 }}>
-                {node.children.map(child => renderTreeNode(child, fullPath, depth + 1))}
-              </div>
-            </div>
+        {hasChildren && isExpanded && (
+          <div style={{ borderLeft: '1px dashed #cbd5e1', marginLeft: 10, paddingLeft: 4, marginTop: 2 }}>
+            {node.children.map(child => renderTreeNode(child, fullPath, depth + 1))}
           </div>
         )}
       </div>

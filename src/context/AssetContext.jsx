@@ -1,5 +1,5 @@
 // src/context/AssetContext.jsx
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   INITIAL_ASSETS,
   INITIAL_DEPARTMENTS,
@@ -13,7 +13,6 @@ import {
 import { useAuth } from './AuthContext';
 import {
   cleanText,
-  removeVietnameseDiacritics,
   canonicalStatus,
   canonicalCondition,
   sanitizeAsset,
@@ -184,7 +183,7 @@ export function AssetProvider({ children }) {
   // Sync back to localStorage
   useEffect(() => { localStorage.setItem('qlts_assets', JSON.stringify(assets)); }, [assets]);
   useEffect(() => { localStorage.setItem('qlts_departments', JSON.stringify(departments)); }, [departments]);
-  useEffect(() => { localStorage.setItem('qlts_locations', JSON.stringify(deduplicateAndMergeLocationTree(locations))); }, [locations]);
+  useEffect(() => { localStorage.setItem('qlts_locations', JSON.stringify(locations)); }, [locations]);
   useEffect(() => { localStorage.setItem('qlts_transfers', JSON.stringify(transfers)); }, [transfers]);
   useEffect(() => { localStorage.setItem('qlts_recalls', JSON.stringify(recalls)); }, [recalls]);
   useEffect(() => { localStorage.setItem('qlts_liquidations', JSON.stringify(liquidations)); }, [liquidations]);
@@ -828,54 +827,7 @@ export function AssetProvider({ children }) {
   const syncLocationsFromAssets = (customAssets = null) => {
     if (!isSuperAdmin) return locations;
     const list = customAssets || assets;
-    const LEVEL_TYPES = [
-      { type: 'CAMPUS', label: 'Cơ sở' },
-      { type: 'AREA', label: 'Khu/Tòa' },
-      { type: 'FLOOR', label: 'Tầng' },
-      { type: 'ROOM', label: 'Phòng' }
-    ];
-
-    const rootNodes = deduplicateAndMergeLocationTree(locations || []);
-
-    list.forEach(asset => {
-      if (!asset.locationPath || !asset.locationPath.trim()) return;
-
-      const rawPath = cleanText(asset.locationPath);
-      let parts = rawPath.split(/\s*>\s*/).map(p => cleanText(p)).filter(Boolean);
-      if (parts.length === 0) {
-        parts = rawPath.split(/\s*;\s*/).map(p => cleanText(p)).filter(Boolean);
-      }
-      if (parts.length === 0) return;
-
-      let currentLevelNodes = rootNodes;
-      let currentPath = '';
-
-      parts.forEach((partName, idx) => {
-        const cleanPart = cleanText(partName);
-        if (!cleanPart) return;
-        currentPath = currentPath ? `${currentPath} > ${cleanPart}` : cleanPart;
-        const key = cleanPart.toLowerCase();
-        let node = currentLevelNodes.find(n => cleanText(n.name).toLowerCase() === key);
-
-        if (!node) {
-          const depth = Math.min(idx, 3);
-          node = {
-            id: `loc-${removeVietnameseDiacritics(currentPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`,
-            name: cleanPart,
-            code: cleanPart.slice(0, 10).toUpperCase(),
-            type: LEVEL_TYPES[depth]?.type || 'ROOM',
-            children: []
-          };
-          currentLevelNodes.push(node);
-        } else {
-          if (!Array.isArray(node.children)) node.children = [];
-        }
-
-        currentLevelNodes = node.children;
-      });
-    });
-
-    const finalTree = deduplicateAndMergeLocationTree(rootNodes);
+    const finalTree = buildEffectiveLocationTree(locations, list);
     setLocations(finalTree);
     addAuditLog('Đồng bộ vị trí', 'Cây địa lý', `Đồng bộ cây vị trí địa lý từ danh mục ${list.length} tài sản`);
     return finalTree;
@@ -1715,47 +1667,46 @@ export function AssetProvider({ children }) {
     addAuditLog('Kiểm kê tài sản', asset ? asset.name : assetId, `Ghi nhận kết quả: ${recordData.statusResult}`);
   };
 
-  // Smart Alerts Calculation
-  const alerts = {
-    wrongLocation: assets.filter(a => canonicalStatus(a.status) === 'Đang sử dụng' && canonicalCondition(a.condition) === 'Khá' && a.id === 'as-012'), // flagged or evaluated
-    missing: assets.filter(a => canonicalStatus(a.status) === 'Mất'),
-    pendingLiquidation: assets.filter(a => canonicalStatus(a.status) === 'Chờ thanh lý'),
-    expiringSoon: assets.filter(a => {
-      // Nếu không điền thời gian sử dụng (hoặc null, rỗng, <=0) => xem như Vô hạn, KHÔNG CẢNH BÁO
-      if (!a.lifespanYears || Number(a.lifespanYears) <= 0) return false;
-      const rawYear = a.purchaseYear || a.importYear || (a.purchaseDate ? new Date(a.purchaseDate).getFullYear() : null);
-      if (!rawYear) return false;
-      const purchaseYear = Number(rawYear);
-      if (isNaN(purchaseYear)) return false;
-      const expireYear = purchaseYear + Number(a.lifespanYears);
-      const currentYear = new Date().getFullYear();
-      return expireYear <= currentYear + 1 && canonicalStatus(a.status) !== 'Đã thanh lý';
-    }),
-    obsoleteTraining: assets.filter(a => {
-      if (canonicalStatus(a.status) === 'Đã thanh lý') return false;
-      const suit = a.trainingSuitability || '';
-      if (suit === 'Lạc hậu / Không phù hợp đào tạo' || a.isObsoleteForTraining === true) return true;
-      if (canonicalCondition(a.condition) === 'Không sử dụng được') return true;
-      // Nếu đã hết hạn sử dụng và tình trạng là Hỏng nặng
-      if (a.lifespanYears && Number(a.lifespanYears) > 0) {
+  // Smart Alerts Calculation (Memoized để không quét lại danh sách tài sản khi đổi trạng thái đồng bộ nền)
+  const alerts = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    return {
+      wrongLocation: assets.filter(a => canonicalStatus(a.status) === 'Đang sử dụng' && canonicalCondition(a.condition) === 'Khá' && a.id === 'as-012'),
+      missing: assets.filter(a => canonicalStatus(a.status) === 'Mất'),
+      pendingLiquidation: assets.filter(a => canonicalStatus(a.status) === 'Chờ thanh lý'),
+      expiringSoon: assets.filter(a => {
+        // Nếu không điền thời gian sử dụng (hoặc null, rỗng, <=0) => xem như Vô hạn, KHÔNG CẢNH BÁO
+        if (!a.lifespanYears || Number(a.lifespanYears) <= 0) return false;
         const rawYear = a.purchaseYear || a.importYear || (a.purchaseDate ? new Date(a.purchaseDate).getFullYear() : null);
-        if (rawYear) {
-          const currentYear = new Date().getFullYear();
-          if (Number(rawYear) + Number(a.lifespanYears) < currentYear && canonicalCondition(a.condition) === 'Hỏng nặng') {
+        if (!rawYear) return false;
+        const purchaseYear = Number(rawYear);
+        if (isNaN(purchaseYear)) return false;
+        const expireYear = purchaseYear + Number(a.lifespanYears);
+        return expireYear <= currentYear + 1 && canonicalStatus(a.status) !== 'Đã thanh lý';
+      }),
+      obsoleteTraining: assets.filter(a => {
+        if (canonicalStatus(a.status) === 'Đã thanh lý') return false;
+        const suit = a.trainingSuitability || '';
+        if (suit === 'Lạc hậu / Không phù hợp đào tạo' || a.isObsoleteForTraining === true) return true;
+        if (canonicalCondition(a.condition) === 'Không sử dụng được') return true;
+        // Nếu đã hết hạn sử dụng và tình trạng là Hỏng nặng
+        if (a.lifespanYears && Number(a.lifespanYears) > 0) {
+          const rawYear = a.purchaseYear || a.importYear || (a.purchaseDate ? new Date(a.purchaseDate).getFullYear() : null);
+          if (rawYear && Number(rawYear) + Number(a.lifespanYears) < currentYear && canonicalCondition(a.condition) === 'Hỏng nặng') {
             return true;
           }
         }
-      }
-      return false;
-    }),
-    damagedNeedsRepair: assets.filter(a => {
-      if (canonicalStatus(a.status) === 'Đã thanh lý' || canonicalStatus(a.status) === 'Chờ thanh lý') return false;
-      const cond = canonicalCondition(a.condition);
-      if (cond === 'Hỏng nặng' || cond === 'Hỏng nhẹ') return true;
-      if (a.maintenanceStatus === 'Hỏng chờ sửa chữa' || a.maintenanceStatus === 'Cần bảo trì') return true;
-      return false;
-    })
-  };
+        return false;
+      }),
+      damagedNeedsRepair: assets.filter(a => {
+        if (canonicalStatus(a.status) === 'Đã thanh lý' || canonicalStatus(a.status) === 'Chờ thanh lý') return false;
+        const cond = canonicalCondition(a.condition);
+        if (cond === 'Hỏng nặng' || cond === 'Hỏng nhẹ') return true;
+        if (a.maintenanceStatus === 'Hỏng chờ sửa chữa' || a.maintenanceStatus === 'Cần bảo trì') return true;
+        return false;
+      })
+    };
+  }, [assets]);
 
 
   // Xóa toàn bộ dữ liệu để nhập mới từ đầu
@@ -1922,7 +1873,9 @@ export function AssetProvider({ children }) {
               matchedOldFullPath,
               computedNewFullPath
             );
-            return nextPath !== asset.locationPath ? { ...asset, locationPath: nextPath } : asset;
+            return nextPath !== asset.locationPath
+              ? sanitizeAsset({ ...asset, locationPath: nextPath })
+              : asset;
           })
         );
       }
@@ -1994,7 +1947,7 @@ export function AssetProvider({ children }) {
       setAssets(prevAssets =>
         prevAssets.map(asset => {
           if (asset?.locationPath && isAssetAtLocation(asset.locationPath, deletedFullPath, delName)) {
-            return { ...asset, locationPath: fallbackParentPath };
+            return sanitizeAsset({ ...asset, locationPath: fallbackParentPath });
           }
           return asset;
         })

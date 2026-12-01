@@ -1,6 +1,35 @@
 // src/utils/normalize.js
 // Xử lý chuẩn hóa chuỗi tiếng Việt (Unicode NFC vs NFD), loại bỏ ký tự ẩn, khoảng trắng không ngắt (NBSP)
 
+const SPECIAL_SPACES_RE = /[\u00A0\u1680\u180E\u2000-\u200B\u202F\u205F\u3000\uFEFF]/g;
+const MULTI_SPACES_RE = /\s+/g;
+const DIACRITICS_RE = /[\u0300-\u036f]/g;
+
+// Tái sử dụng Intl.Collator dùng chung thay vì khởi tạo lại ở mỗi phép localeCompare trong sort
+const VI_COLLATOR_NUMERIC = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
+const VI_COLLATOR_ALPHA = new Intl.Collator('vi', { sensitivity: 'base' });
+
+const CANONICAL_STATUS_SET = new Set([
+  'Đang sử dụng',
+  'Trong kho',
+  'Điều chuyển',
+  'Chờ thanh lý',
+  'Đã thanh lý',
+  'Đã thu hồi',
+  'Mất'
+]);
+
+const CANONICAL_CONDITION_SET = new Set([
+  'Tốt',
+  'Khá',
+  'Hỏng nhẹ',
+  'Hỏng nặng',
+  'Không sử dụng được'
+]);
+
+// Cache tham chiếu các object tài sản đã qua sanitizeAsset để bỏ qua chuẩn hóa lặp lại O(1)
+const SANITIZED_ASSET_CACHE = new WeakSet();
+
 /**
  * Chuẩn hóa chuỗi văn bản:
  * 1. Chuyển Unicode NFD (tổ hợp) -> Unicode NFC (dựng sẵn)
@@ -8,12 +37,13 @@
  * 3. Loại bỏ khoảng trắng thừa ở đầu, cuối và giữa chuỗi
  */
 export function cleanText(str) {
-  if (str === null || str === undefined) return '';
-  return String(str)
+  if (str === null || str === undefined || str === '') return '';
+  const raw = typeof str === 'string' ? str : String(str);
+  return raw
     .normalize('NFC')
-    .replace(/[\u00A0\u1680\u180E\u2000-\u200B\u202F\u205F\u3000\uFEFF]/g, ' ')
+    .replace(SPECIAL_SPACES_RE, ' ')
     .trim()
-    .replace(/\s+/g, ' ');
+    .replace(MULTI_SPACES_RE, ' ');
 }
 
 /**
@@ -23,7 +53,7 @@ export function removeVietnameseDiacritics(str) {
   if (!str) return '';
   return cleanText(str)
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(DIACRITICS_RE, '')
     .replace(/đ/g, 'd')
     .replace(/Đ/g, 'D');
 }
@@ -48,7 +78,11 @@ export function isEqualNormalized(a, b) {
  */
 export function canonicalStatus(raw) {
   if (!raw) return '';
+  if (typeof raw === 'string' && CANONICAL_STATUS_SET.has(raw)) return raw;
+
   const cleaned = cleanText(raw);
+  if (CANONICAL_STATUS_SET.has(cleaned)) return cleaned;
+
   const lower = cleaned.toLowerCase();
   const noDau = removeVietnameseDiacritics(lower);
 
@@ -87,7 +121,11 @@ export function canonicalStatus(raw) {
  */
 export function canonicalCondition(raw) {
   if (!raw) return '';
+  if (typeof raw === 'string' && CANONICAL_CONDITION_SET.has(raw)) return raw;
+
   const cleaned = cleanText(raw);
+  if (CANONICAL_CONDITION_SET.has(cleaned)) return cleaned;
+
   const lower = cleaned.toLowerCase();
   const noDau = removeVietnameseDiacritics(lower);
 
@@ -115,6 +153,7 @@ export function canonicalCondition(raw) {
  */
 export function resolveValidYear(val) {
   if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'number' && Number.isInteger(val) && val >= 1900 && val <= 2100) return val;
   const match = String(val).match(/\b(19\d{2}|20\d{2}|2100)\b/);
   if (match) return Number(match[1]);
   const n = Number(val);
@@ -127,7 +166,8 @@ export function resolveValidYear(val) {
  * - Nếu Năm xuất kho chưa nhập / để trống / "Chưa xuất" -> tự động lấy theo Năm nhập kho
  */
 export function sanitizeAsset(asset) {
-  if (!asset) return asset;
+  if (!asset || typeof asset !== 'object') return asset;
+  if (SANITIZED_ASSET_CACHE.has(asset)) return asset;
 
   const resolvedImportYear =
     resolveValidYear(asset.importYear) ||
@@ -138,7 +178,7 @@ export function sanitizeAsset(asset) {
   const explicitExportYear = resolveValidYear(asset.exportYear);
   const resolvedExportYear = explicitExportYear || resolvedImportYear || null;
 
-  return {
+  const sanitized = {
     ...asset,
     code: cleanText(asset.code),
     name: cleanText(asset.name),
@@ -161,6 +201,9 @@ export function sanitizeAsset(asset) {
     obsoleteReason: cleanText(asset.obsoleteReason),
     maintenanceStatus: cleanText(asset.maintenanceStatus) || 'Bình thường'
   };
+
+  SANITIZED_ASSET_CACHE.add(sanitized);
+  return sanitized;
 }
 
 /**
@@ -227,17 +270,42 @@ export function isKhoaDepartment(name = '') {
  */
 export function sortDepartments(departments, assets = []) {
   if (!Array.isArray(departments)) return [];
-  return [...departments].sort((a, b) => {
-    const groupA = isKhoaDepartment(a.name) ? 1 : 0;
-    const groupB = isKhoaDepartment(b.name) ? 1 : 0;
-    if (groupA !== groupB) return groupA - groupB;
+  if (departments.length <= 1) return [...departments];
 
-    const countA = getDepartmentAssetCount(a, assets);
-    const countB = getDepartmentAssetCount(b, assets);
-    if (countB !== countA) return countB - countA;
+  // Chuẩn hóa thông tin phòng ban của tài sản 1 lần duy nhất O(N)
+  const assetDeptPairs = Array.isArray(assets)
+    ? assets.map(a => ({
+        id: cleanText(a?.departmentId).toLowerCase(),
+        name: cleanText(a?.departmentName).toLowerCase()
+      }))
+    : [];
 
-    return cleanText(a.name).localeCompare(cleanText(b.name), 'vi', { sensitivity: 'base' });
+  const decorated = departments.map(dept => {
+    const cleanName = cleanText(dept?.name);
+    const deptIdClean = cleanText(dept?.id).toLowerCase();
+    const deptNameClean = cleanName.toLowerCase();
+    let count = 0;
+    for (let i = 0; i < assetDeptPairs.length; i++) {
+      const pair = assetDeptPairs[i];
+      if ((deptIdClean && pair.id === deptIdClean) || (deptNameClean && pair.name === deptNameClean)) {
+        count++;
+      }
+    }
+    return {
+      dept,
+      cleanName,
+      group: isKhoaDepartment(cleanName) ? 1 : 0,
+      count
+    };
   });
+
+  decorated.sort((a, b) => {
+    if (a.group !== b.group) return a.group - b.group;
+    if (b.count !== a.count) return b.count - a.count;
+    return VI_COLLATOR_ALPHA.compare(a.cleanName, b.cleanName);
+  });
+
+  return decorated.map(item => item.dept);
 }
 
 /**
@@ -283,7 +351,7 @@ function getAreaSortKey(name = '') {
 export function compareAreaNodes(a, b) {
   const keyA = getAreaSortKey(a.name);
   const keyB = getAreaSortKey(b.name);
-  return keyA.localeCompare(keyB, 'vi', { numeric: true, sensitivity: 'base' });
+  return VI_COLLATOR_NUMERIC.compare(keyA, keyB);
 }
 
 /**
@@ -324,7 +392,7 @@ export function compareFloorNodes(a, b) {
   const rankA = getFloorSortKey(a.name);
   const rankB = getFloorSortKey(b.name);
   if (rankA !== rankB) return rankA - rankB;
-  return cleanText(a.name).localeCompare(cleanText(b.name), 'vi', { numeric: true, sensitivity: 'base' });
+  return VI_COLLATOR_NUMERIC.compare(cleanText(a.name), cleanText(b.name));
 }
 
 /**
@@ -360,11 +428,11 @@ export function compareRoomNodes(a, b) {
 
   // Cùng nhóm phòng số: sắp xếp số tự nhiên (101 < 102, 2 < 10)
   if (rankA < 3) {
-    return cleanText(a.name).localeCompare(cleanText(b.name), 'vi', { numeric: true, sensitivity: 'base' });
+    return VI_COLLATOR_NUMERIC.compare(cleanText(a.name), cleanText(b.name));
   }
 
   // Cùng nhóm phòng chữ: sắp xếp theo bảng chữ cái tiếng Việt
-  return cleanText(a.name).localeCompare(cleanText(b.name), 'vi', { sensitivity: 'base' });
+  return VI_COLLATOR_ALPHA.compare(cleanText(a.name), cleanText(b.name));
 }
 
 /**
@@ -385,25 +453,38 @@ export function sortLocationNodes(nodes, parentPath = '') {
 
   // 1. Cấp Tầng (Floors)
   if (hasFloorNodes) {
-    return [...nodes].sort(compareFloorNodes);
+    return nodes
+      .map(n => ({ n, rank: getFloorSortKey(n.name), clean: cleanText(n.name) }))
+      .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : VI_COLLATOR_NUMERIC.compare(a.clean, b.clean)))
+      .map(item => item.n);
   }
 
   // 2. Cấp Phòng (Rooms): Nếu cha là tầng, hoặc có type là ROOM, hoặc dưới bất kỳ cấp cha nào mà không phải Area/Floor
   if (isParentFloor || hasRoomTypes || (!hasAreaNodes && !hasFloorNodes && pathSegments.length > 0)) {
-    return [...nodes].sort(compareRoomNodes);
+    return nodes
+      .map(n => ({ n, rank: getRoomSortRank(n.name), clean: cleanText(n.name) }))
+      .sort((a, b) => {
+        if (a.rank !== b.rank) return a.rank - b.rank;
+        return a.rank < 3
+          ? VI_COLLATOR_NUMERIC.compare(a.clean, b.clean)
+          : VI_COLLATOR_ALPHA.compare(a.clean, b.clean);
+      })
+      .map(item => item.n);
   }
 
   // 3. Cấp Khu / Tòa / Bãi xe
-  if (hasAreaNodes || pathSegments.length === 1) {
-    return [...nodes].sort(compareAreaNodes);
+  if (hasAreaNodes || pathSegments.length === 1 || nodes.some(n => isBaiXeLocation(n.name))) {
+    return nodes
+      .map(n => ({ n, key: getAreaSortKey(n.name) }))
+      .sort((a, b) => VI_COLLATOR_NUMERIC.compare(a.key, b.key))
+      .map(item => item.n);
   }
 
-  // 4. Cấp Cơ sở hoặc fallback có Bãi xe
-  if (nodes.some(n => isBaiXeLocation(n.name))) {
-    return [...nodes].sort(compareAreaNodes);
-  }
-
-  return [...nodes].sort((a, b) => cleanText(a.name).localeCompare(cleanText(b.name), 'vi', { numeric: true, sensitivity: 'base' }));
+  // 4. Cấp Cơ sở hoặc mặc định
+  return nodes
+    .map(n => ({ n, clean: cleanText(n.name) }))
+    .sort((a, b) => VI_COLLATOR_NUMERIC.compare(a.clean, b.clean))
+    .map(item => item.n);
 }
 
 /**
@@ -414,45 +495,44 @@ export function sortLocationNodes(nodes, parentPath = '') {
  * - Tự động sắp xếp các node ở mọi cấp (Bãi xe dưới Khu D, phòng số trước phòng chữ...)
  */
 export function deduplicateAndMergeLocationTree(nodes, parentPath = '') {
-  if (!Array.isArray(nodes)) return [];
+  if (!Array.isArray(nodes) || nodes.length === 0) return [];
   const map = new Map();
 
-  nodes.forEach(rawNode => {
-    if (!rawNode || !rawNode.name) return;
+  for (let i = 0; i < nodes.length; i++) {
+    const rawNode = nodes[i];
+    if (!rawNode || !rawNode.name) continue;
     const normName = cleanText(rawNode.name);
-    if (!normName) return;
+    if (!normName) continue;
     const currentPath = parentPath ? `${parentPath} > ${normName}` : normName;
     const key = normName.toLowerCase();
-    const safeId = `loc-${removeVietnameseDiacritics(currentPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
 
-    if (!map.has(key)) {
-      map.set(key, {
+    let existing = map.get(key);
+    if (!existing) {
+      const safeId = `loc-${removeVietnameseDiacritics(currentPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+      existing = {
         ...rawNode,
         id: safeId,
         name: normName,
         code: cleanText(rawNode.code),
         children: Array.isArray(rawNode.children) ? [...rawNode.children] : []
-      });
+      };
+      map.set(key, existing);
     } else {
-      const existing = map.get(key);
       if (!existing.code && rawNode.code) existing.code = cleanText(rawNode.code);
       if (Array.isArray(rawNode.children) && rawNode.children.length > 0) {
-        existing.children = [...existing.children, ...rawNode.children];
+        existing.children.push(...rawNode.children);
       }
     }
-  });
+  }
 
   const merged = Array.from(map.values());
-  merged.forEach(node => {
-    const currentPath = parentPath ? `${parentPath} > ${node.name}` : node.name;
+  for (let i = 0; i < merged.length; i++) {
+    const node = merged[i];
     if (node.children && node.children.length > 0) {
+      const currentPath = parentPath ? `${parentPath} > ${node.name}` : node.name;
       node.children = deduplicateAndMergeLocationTree(node.children, currentPath);
     }
-  });
+  }
 
-  // Tự động sắp xếp cây vị trí theo chuẩn logic:
-  // - Bãi xe nằm ở vị trí phía dưới Khu D
-  // - Phòng trong tầng: phòng số trước, phòng chữ sau
   return sortLocationNodes(merged, parentPath);
 }
-
