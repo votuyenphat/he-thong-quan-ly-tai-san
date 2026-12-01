@@ -1,6 +1,7 @@
 // src/components/common/LocationTreeSelector.jsx
 import React, { useState, useMemo } from 'react';
 import { useAssets } from '../../context/AssetContext';
+import { useAuth } from '../../context/AuthContext';
 import { LEVEL_TYPES, buildEffectiveLocationTree, isAssetAtLocation } from '../../utils/locationTreeHelper';
 import { cleanText } from '../../utils/normalize';
 import {
@@ -22,9 +23,11 @@ export default function LocationTreeSelector({
   onChange,
   placeholder = 'VD: Cơ sở 1 > Khu B > Tầng 2 > Giảng đường B2.01',
   required = false,
-  label = 'Vị trí phòng ốc mới chi tiết (*)'
+  label = 'Vị trí phòng ốc mới chi tiết (*)',
+  marginBottom = 16
 }) {
   const { locations, assets } = useAssets();
+  const { permissions } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [expanded, setExpanded] = useState({});
@@ -33,6 +36,9 @@ export default function LocationTreeSelector({
   const effectiveTree = useMemo(() => {
     return buildEffectiveLocationTree(locations, assets);
   }, [locations, assets]);
+
+  // Tài khoản phòng ban chỉ được chọn từ cây vị trí 4 cấp có sẵn (không tự gõ tạo nhánh mới)
+  const restrictToExistingTree = !permissions?.canManageLocations && effectiveTree.length > 0;
 
   // Khi mở cây vị trí: chỉ mở rộng đường dẫn đến vị trí đang chọn (nếu có), không bung hết tất cả
   const handleToggleOpen = () => {
@@ -271,8 +277,8 @@ export default function LocationTreeSelector({
   };
 
   return (
-    <div className="form-group" style={{ marginBottom: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+    <div className="form-group" style={{ marginBottom }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 6, flexWrap: 'wrap' }}>
         <label className="form-label" style={{ marginBottom: 0 }}>
           {label}
         </label>
@@ -281,8 +287,8 @@ export default function LocationTreeSelector({
           onClick={handleToggleOpen}
           className="btn btn-secondary btn-sm"
           style={{
-            fontSize: '0.8rem',
-            padding: '4px 10px',
+            fontSize: '0.78rem',
+            padding: '3px 10px',
             display: 'inline-flex',
             alignItems: 'center',
             gap: 6,
@@ -292,24 +298,34 @@ export default function LocationTreeSelector({
           }}
         >
           <FolderTree size={14} color={isOpen ? '#2563eb' : '#64748b'} />
-          {isOpen ? 'Ẩn Cây Vị Trí' : '📂 Xem Cây Vị Trí Địa Lý Thực Tế'}
+          {isOpen ? 'Ẩn Cây Vị Trí' : '📂 Chọn từ Cây Vị Trí (4 Cấp)'}
         </button>
       </div>
 
-      {/* Input hiển thị & cho phép nhập/chỉnh sửa */}
+      {/* Input hiển thị & cho phép nhập (Super Admin) hoặc bấm chọn từ cây 4 cấp (Phòng/Ban) */}
       <div style={{ position: 'relative' }}>
         <input
           type="text"
           className="form-input"
-          placeholder={placeholder}
+          placeholder={restrictToExistingTree ? 'Bấm để chọn vị trí có sẵn trên Cây Vị Trí (4 Cấp)...' : placeholder}
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onClick={() => {
+            if (restrictToExistingTree && !isOpen) {
+              handleToggleOpen();
+            }
+          }}
+          onChange={(e) => {
+            if (!restrictToExistingTree) {
+              onChange(e.target.value);
+            }
+          }}
           required={required}
           style={{
             borderColor: value ? '#3b82f6' : undefined,
             background: value ? '#f8fafc' : '#ffffff',
             paddingRight: value ? 36 : 12,
-            fontWeight: value ? 600 : 400
+            fontWeight: value ? 600 : 400,
+            cursor: restrictToExistingTree ? 'pointer' : 'text'
           }}
         />
         {value && (

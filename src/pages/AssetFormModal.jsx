@@ -3,31 +3,16 @@
 import React, { useState } from 'react';
 import Modal from '../components/common/Modal';
 import ManageOptionsModal from '../components/common/ManageOptionsModal';
+import LocationTreeSelector from '../components/common/LocationTreeSelector';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { Save } from 'lucide-react';
 import { formatVND } from '../utils/formatters';
 import { canonicalStatus, canonicalCondition, cleanText } from '../utils/normalize';
 
-export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }) {
-  const { updateAsset, departments, assetTypeOptions, conditionOptions, statusOptions, assets, locations } = useAssets();
-  const { currentUser } = useAuth();
-
-  const locationSuggestions = React.useMemo(() => {
-    const set = new Set();
-    (assets || []).forEach(a => {
-      if (a.locationPath && a.locationPath.trim()) set.add(a.locationPath.trim());
-    });
-    const collectPaths = (nodes, parentPath = '') => {
-      nodes.forEach(n => {
-        const p = parentPath ? `${parentPath} > ${n.name}` : n.name;
-        set.add(p);
-        if (n.children && n.children.length > 0) collectPaths(n.children, p);
-      });
-    };
-    collectPaths(locations || []);
-    return Array.from(set);
-  }, [assets, locations]);
+export default function AssetFormModal({ isOpen, onClose, asset }) {
+  const { updateAsset, departments, assetTypeOptions, conditionOptions, statusOptions } = useAssets();
+  const { permissions } = useAuth();
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [optionsTab, setOptionsTab] = useState('types');
@@ -109,7 +94,7 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
 
     const lifespanVal = formData.lifespanYears === '' ? null : Number(formData.lifespanYears);
     const impYear = Number(formData.importYear) || new Date().getFullYear();
-    const expYear = formData.exportYear ? Number(formData.exportYear) : null;
+    const expYear = formData.exportYear ? Number(formData.exportYear) : impYear;
 
     updateAsset(asset.id, {
       ...formData,
@@ -269,7 +254,7 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
               type="number"
               min={1990}
               max={2100}
-              placeholder="Để trống nếu chưa xuất"
+              placeholder="Để trống = lấy theo năm nhập kho"
               value={formData.exportYear}
               onChange={e => setFormData(p => ({ ...p, exportYear: e.target.value }))}
             />
@@ -298,27 +283,26 @@ export default function AssetFormModal({ isOpen, onClose, asset, mode = 'edit' }
               className="form-select"
               value={formData.departmentId}
               onChange={handleDeptChange}
+              disabled={!permissions?.isSuperAdmin}
+              title={!permissions?.isSuperAdmin ? 'Không thể tự ý đổi phòng/ban quản lý (vui lòng dùng chức năng Đề xuất Điều chuyển tài sản)' : ''}
             >
               <option value="">-- Chọn phòng ban --</option>
+              {!permissions?.isSuperAdmin && formData.departmentId && !departments.some(d => d.id === formData.departmentId) && (
+                <option value={formData.departmentId}>{formData.departmentName || formData.departmentId}</option>
+              )}
               {departments.map(d => (
                 <option key={d.id} value={d.id}>{d.name}</option>
               ))}
             </select>
           </div>
           <div>
-            <label className="form-label">Vị trí cụ thể</label>
-            <input
-              className="form-input"
+            <LocationTreeSelector
+              label="Vị trí cụ thể"
               value={formData.locationPath}
-              onChange={e => setFormData(p => ({ ...p, locationPath: e.target.value }))}
+              onChange={(val) => setFormData(p => ({ ...p, locationPath: val }))}
               placeholder="VD: Cơ sở 1 > Khu A > Tầng 1 > Phòng 101"
-              list="edit-location-list"
+              marginBottom={0}
             />
-            <datalist id="edit-location-list">
-              {locationSuggestions.map(loc => (
-                <option key={loc} value={loc} />
-              ))}
-            </datalist>
           </div>
         </div>
 

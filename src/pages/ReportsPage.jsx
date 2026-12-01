@@ -1,25 +1,22 @@
 // src/pages/ReportsPage.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { useAssets } from '../context/AssetContext';
+import { useAuth } from '../context/AuthContext';
 import { exportToExcel } from '../utils/exportExcel';
 import { printElement } from '../utils/printHelpers';
 import { formatVND, formatDate } from '../utils/formatters';
+import { cleanText } from '../utils/normalize';
 import {
   FileSpreadsheet,
   Printer,
   FileText,
-  Filter,
-  CheckCircle,
   Building,
-  Calendar,
-  Layers,
   Inbox,
   DollarSign,
-  TrendingUp,
   AlertCircle,
   RotateCcw,
   Eye,
-  Search
+  Lock
 } from 'lucide-react';
 
 export default function ReportsPage() {
@@ -31,8 +28,29 @@ export default function ReportsPage() {
     liquidations = [],
     inventorySessions = []
   } = useAssets();
+  const { currentUser, permissions } = useAuth();
+  const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
 
-  const [selectedReportType, setSelectedReportType] = useState('1'); // 1 to 12
+  // Xác định phòng/ban được phân quyền cho tài khoản quản lý phòng ban
+  const authorizedDept = useMemo(() => {
+    if (isSuperAdmin) return null;
+    const uId = cleanText(currentUser?.departmentId).toLowerCase();
+    const uName = cleanText(currentUser?.departmentName || currentUser?.department).toLowerCase();
+    const matched = departments.find(
+      d =>
+        (uId && cleanText(d.id).toLowerCase() === uId) ||
+        (uName && cleanText(d.name).toLowerCase() === uName)
+    );
+    return {
+      id: matched?.id || currentUser?.departmentId || '',
+      name: matched?.name || currentUser?.departmentName || currentUser?.department || '',
+      code: matched?.code || ''
+    };
+  }, [isSuperAdmin, currentUser, departments]);
+
+  const effectiveUserDeptName = authorizedDept?.name || '';
+
+  const [selectedReportType, setSelectedReportType] = useState('1'); // 1 to 13
   const [selectedDept, setSelectedDept] = useState('ALL');
   // Trạng thái đã lọc yêu cầu hay chưa (khi chưa lọc -> không hiện bảng xem trước)
   const [appliedCriteria, setAppliedCriteria] = useState(null);
@@ -40,18 +58,42 @@ export default function ReportsPage() {
   const handleViewReport = () => {
     setAppliedCriteria({
       reportType: selectedReportType,
-      dept: selectedDept
+      dept: isSuperAdmin ? selectedDept : effectiveUserDeptName
     });
   };
 
   const handleResetFilter = () => {
     setSelectedReportType('1');
-    setSelectedDept('ALL');
+    setSelectedDept(isSuperAdmin ? 'ALL' : effectiveUserDeptName);
     setAppliedCriteria(null);
   };
 
-  // Danh sách các phòng ban tự động tổng hợp từ danh mục phòng ban và từ danh sách tài sản
+  // Kiểm tra 1 bản ghi có thuộc phạm vi phòng/ban đang xét hay không
+  const matchesTargetDept = useCallback((itemDeptId, itemDeptName, targetDept) => {
+    if (!isSuperAdmin) {
+      const authId = cleanText(authorizedDept?.id).toLowerCase();
+      const authName = cleanText(authorizedDept?.name).toLowerCase();
+      if (!authId && !authName) return false;
+      const normId = cleanText(itemDeptId).toLowerCase();
+      const normName = cleanText(itemDeptName).toLowerCase();
+      return Boolean(
+        (authId && (normId === authId || normName === authId)) ||
+        (authName && (normName === authName || normId === authName))
+      );
+    }
+    if (!targetDept || targetDept === 'ALL') return true;
+    const normTarget = cleanText(targetDept).toLowerCase();
+    return (
+      cleanText(itemDeptId).toLowerCase() === normTarget ||
+      cleanText(itemDeptName).toLowerCase() === normTarget
+    );
+  }, [isSuperAdmin, authorizedDept]);
+
+  // Danh sách các phòng ban tự động tổng hợp (Super Admin: toàn trường; Phòng/ban: chỉ phòng được phân quyền)
   const availableDepts = useMemo(() => {
+    if (!isSuperAdmin) {
+      return effectiveUserDeptName ? [effectiveUserDeptName] : [];
+    }
     const deptSet = new Set();
     departments.forEach(d => {
       if (d && d.name) deptSet.add(d.name);
@@ -60,13 +102,15 @@ export default function ReportsPage() {
       if (a && a.departmentName) deptSet.add(a.departmentName);
     });
     return Array.from(deptSet);
-  }, [departments, assets]);
+  }, [isSuperAdmin, effectiveUserDeptName, departments, assets]);
 
-  const reportDefinitions = [
+  const reportDefinitions = useMemo(() => [
     {
       id: '1',
-      name: '1. Báo cáo tài sản toàn trường',
-      desc: 'Bảng tổng hợp danh mục toàn bộ tài sản cố định trong toàn trường',
+      name: isSuperAdmin ? '1. Báo cáo tài sản toàn trường' : '1. Báo cáo tổng hợp tài sản phòng/ban',
+      desc: isSuperAdmin
+        ? 'Bảng tổng hợp danh mục toàn bộ tài sản cố định trong toàn trường'
+        : `Bảng tổng hợp danh mục toàn bộ tài sản cố định thuộc ${effectiveUserDeptName || 'phòng/ban được phân quyền'}`,
       headers: ['Mã tài sản', 'Tên tài sản', 'Phòng/Ban', 'Vị trí chi tiết', 'Người sử dụng', 'Tình trạng', 'Trạng thái', 'Nguyên giá']
     },
     {
@@ -141,23 +185,27 @@ export default function ReportsPage() {
       desc: 'Danh mục trang thiết bị cũ, công nghệ lạc hậu hoặc hư hỏng không đáp ứng tiêu chuẩn giảng dạy cần thay thế/nâng cấp',
       headers: ['Mã thiết bị', 'Tên thiết bị', 'Phòng/Ban phụ trách', 'Vị trí', 'Cấu hình kỹ thuật', 'Tình trạng', 'Đánh giá đào tạo & Lý do', 'Nguyên giá']
     }
-  ];
+  ], [isSuperAdmin, effectiveUserDeptName]);
 
   const activeReportType = appliedCriteria ? appliedCriteria.reportType : selectedReportType;
-  const activeDept = appliedCriteria ? appliedCriteria.dept : selectedDept;
+  const activeDept = isSuperAdmin
+    ? (appliedCriteria ? appliedCriteria.dept : selectedDept)
+    : effectiveUserDeptName;
   const currentDef = reportDefinitions.find(r => r.id === activeReportType) || reportDefinitions[0];
-  const isFilterChanged = appliedCriteria !== null && (appliedCriteria.reportType !== selectedReportType || appliedCriteria.dept !== selectedDept);
+  const isFilterChanged =
+    appliedCriteria !== null &&
+    (appliedCriteria.reportType !== selectedReportType ||
+      (isSuperAdmin && appliedCriteria.dept !== selectedDept));
 
   // Dynamic Data Generator based on Report Type (chỉ tính toán khi đã bấm Xem báo cáo)
   const reportData = useMemo(() => {
     if (!appliedCriteria) return [];
-    let filteredAssets = assets;
-    if (activeDept !== 'ALL') {
-      filteredAssets = assets.filter(a => a.departmentName === activeDept || a.departmentId === activeDept);
-    }
+    const filteredAssets = assets.filter(a =>
+      matchesTargetDept(a?.departmentId, a?.departmentName, activeDept)
+    );
 
     switch (activeReportType) {
-      case '1': // Toàn trường
+      case '1': // Tổng hợp tài sản
         return filteredAssets.map((a, i) => ({
           stt: i + 1,
           c1: a.code || '---',
@@ -170,9 +218,8 @@ export default function ReportsPage() {
           num: (Number(a.cost) || 0) * (Number(a.quantity) || 1)
         }));
 
-      case '2': { // Theo phòng
-        // Danh sách phòng ban kết hợp từ departments và assets
-        const deptList = departments.length > 0
+      case '2': { // Theo phòng/ban (chỉ hiển thị đúng phòng/ban trong phạm vi quyền)
+        const rawDeptList = departments.length > 0
           ? departments
           : availableDepts.map((name, idx) => ({
               id: `dept-auto-${idx}`,
@@ -183,8 +230,16 @@ export default function ReportsPage() {
               location: '---'
             }));
 
+        const deptList = rawDeptList.filter(d =>
+          matchesTargetDept(d?.id, d?.name, activeDept)
+        );
+
         return deptList.map((d, i) => {
-          const dAssets = assets.filter(a => a.departmentId === d.id || a.departmentName === d.name);
+          const dAssets = filteredAssets.filter(
+            a =>
+              (d.id && cleanText(a.departmentId).toLowerCase() === cleanText(d.id).toLowerCase()) ||
+              (d.name && cleanText(a.departmentName).toLowerCase() === cleanText(d.name).toLowerCase())
+          );
           const totalQty = dAssets.reduce((sum, a) => sum + (Number(a.quantity) || 1), 0);
           const totalVal = dAssets.reduce((sum, a) => sum + ((Number(a.cost) || 0) * (Number(a.quantity) || 1)), 0);
           return {
@@ -228,23 +283,27 @@ export default function ReportsPage() {
         }));
 
       case '5': // Nhập tài sản
-        return filteredAssets.map((a, i) => ({
-          stt: i + 1,
-          c1: a.code || '---',
-          c2: a.name || '---',
-          c3: a.type || 'Thiết bị',
-          c4: a.importYear || a.purchaseYear || (a.importDate ? String(a.importDate).slice(0, 4) : '---'),
-          c5: a.exportYear || '---',
-          c6: a.departmentName || '---',
-          c7: a.status || 'Mới',
-          num: Number(a.cost) || 0
-        }));
+        return filteredAssets.map((a, i) => {
+          const impY = a.importYear || a.purchaseYear || (a.importDate ? String(a.importDate).slice(0, 4) : '---');
+          return {
+            stt: i + 1,
+            c1: a.code || '---',
+            c2: a.name || '---',
+            c3: a.type || 'Thiết bị',
+            c4: impY,
+            c5: a.exportYear || impY,
+            c6: a.departmentName || '---',
+            c7: a.status || 'Mới',
+            num: Number(a.cost) || 0
+          };
+        });
 
       case '6': { // Điều chuyển
-        let list = transfers;
-        if (selectedDept !== 'ALL') {
-          list = transfers.filter(t => t.fromDepartmentName === selectedDept || t.toDepartmentName === selectedDept);
-        }
+        const list = transfers.filter(t =>
+          matchesTargetDept(t?.fromDepartmentId, t?.fromDepartmentName, activeDept) ||
+          matchesTargetDept(t?.toDepartmentId, t?.toDepartmentName, activeDept) ||
+          (Array.isArray(t?.items) && t.items.some(it => matchesTargetDept(it?.departmentId, it?.departmentName, activeDept)))
+        );
         return list.map((t, i) => ({
           stt: i + 1,
           c1: t.code || `DC-${i + 1}`,
@@ -259,15 +318,15 @@ export default function ReportsPage() {
       }
 
       case '7': { // Thu hồi
-        let list = recalls;
-        if (selectedDept !== 'ALL') {
-          list = recalls.filter(r => r.departmentName === selectedDept);
-        }
+        const list = recalls.filter(r =>
+          matchesTargetDept(r?.departmentId || r?.fromDepartmentId, r?.departmentName || r?.fromDepartmentName, activeDept) ||
+          (Array.isArray(r?.items) && r.items.some(it => matchesTargetDept(it?.departmentId, it?.departmentName, activeDept)))
+        );
         return list.map((r, i) => ({
           stt: i + 1,
           c1: r.code || `TH-${i + 1}`,
           c2: r.assetName || r.assetCode || 'Tài sản',
-          c3: r.departmentName || '---',
+          c3: r.departmentName || r.fromDepartmentName || '---',
           c4: r.sender || '---',
           c5: Array.isArray(r.accessories) && r.accessories.length > 0 ? r.accessories.join(', ') : 'Đầy đủ',
           c6: r.condition || 'Bình thường',
@@ -277,10 +336,17 @@ export default function ReportsPage() {
       }
 
       case '8': { // Thanh lý
-        let list = liquidations;
-        if (selectedDept !== 'ALL') {
-          list = liquidations.filter(l => l.departmentName === selectedDept);
-        }
+        const list = liquidations.filter(l => {
+          if (matchesTargetDept(l?.departmentId, l?.departmentName, activeDept)) return true;
+          if (Array.isArray(l?.items) && l.items.some(it => matchesTargetDept(it?.departmentId, it?.departmentName, activeDept))) {
+            return true;
+          }
+          const linkedAsset = assets.find(a => a.id === l?.assetId || (l?.assetCode && a.code === l.assetCode));
+          if (linkedAsset && matchesTargetDept(linkedAsset.departmentId, linkedAsset.departmentName, activeDept)) {
+            return true;
+          }
+          return false;
+        });
         return list.map((l, i) => ({
           stt: i + 1,
           c1: l.code || `TL-${i + 1}`,
@@ -343,16 +409,42 @@ export default function ReportsPage() {
         }));
 
       case '12': { // Kiểm kê
-        return (inventorySessions || []).map((s, i) => {
-          const checkedCount = Object.keys(s.records || {}).length;
+        if (isSuperAdmin && activeDept === 'ALL') {
+          return (inventorySessions || []).map((s, i) => {
+            const checkedCount = Object.keys(s.records || {}).length;
+            return {
+              stt: i + 1,
+              c1: s.code || `KK-${s.year || 2026}`,
+              c2: s.name || `Đợt kiểm kê năm ${s.year || 2026}`,
+              c3: `Năm ${s.year || 2026}`,
+              c4: s.scope || 'Toàn trường',
+              c5: s.head || 'Ban kiểm kê',
+              c6: `${checkedCount} tài sản đã kiểm`,
+              c7: s.status || 'Hoàn thành',
+              num: 0
+            };
+          });
+        }
+
+        const scopedAssetIds = new Set(filteredAssets.map(a => a.id));
+        const normTarget = cleanText(activeDept).toLowerCase();
+        const scopedSessions = (inventorySessions || []).filter(s => {
+          const scopeStr = cleanText(s?.scope).toLowerCase();
+          if (!scopeStr || scopeStr === 'toàn trường' || scopeStr === 'all') return true;
+          if (normTarget && scopeStr.includes(normTarget)) return true;
+          return Object.keys(s?.records || {}).some(aid => scopedAssetIds.has(aid));
+        });
+
+        return scopedSessions.map((s, i) => {
+          const checkedCount = Object.keys(s.records || {}).filter(aid => scopedAssetIds.has(aid)).length;
           return {
             stt: i + 1,
             c1: s.code || `KK-${s.year || 2026}`,
             c2: s.name || `Đợt kiểm kê năm ${s.year || 2026}`,
             c3: `Năm ${s.year || 2026}`,
-            c4: s.scope || 'Toàn trường',
+            c4: activeDept || 'Phòng/Ban phụ trách',
             c5: s.head || 'Ban kiểm kê',
-            c6: `${checkedCount} tài sản đã kiểm`,
+            c6: `${checkedCount} / ${filteredAssets.length} tài sản phòng đã kiểm`,
             c7: s.status || 'Hoàn thành',
             num: 0
           };
@@ -382,7 +474,7 @@ export default function ReportsPage() {
       default:
         return [];
     }
-  }, [assets, departments, transfers, recalls, liquidations, inventorySessions, activeReportType, activeDept, availableDepts, appliedCriteria]);
+  }, [assets, departments, transfers, recalls, liquidations, inventorySessions, activeReportType, activeDept, availableDepts, appliedCriteria, isSuperAdmin, matchesTargetDept]);
 
   // Tổng giá trị tính toán
   const totalReportValue = useMemo(() => {
@@ -390,6 +482,10 @@ export default function ReportsPage() {
   }, [reportData]);
 
   const handleExportExcel = () => {
+    if (!permissions?.canExportExcel) {
+      alert('Tài khoản của bạn chưa được bật quyền Xuất báo cáo Excel trong Ma trận phân quyền!');
+      return;
+    }
     if (!appliedCriteria || reportData.length === 0) {
       alert('Vui lòng nhấn "Xem báo cáo" để tải dữ liệu trước khi xuất Excel!');
       return;
@@ -426,24 +522,30 @@ export default function ReportsPage() {
         <div>
           <h2 className="page-title">
             <FileSpreadsheet size={26} color="#1e3a8a" />
-            Trung Tâm Báo Cáo & Xuất Dữ Liệu
+            {isSuperAdmin
+              ? 'Trung Tâm Báo Cáo & Xuất Dữ Liệu'
+              : `Báo Cáo Tài Sản - ${effectiveUserDeptName || 'Phòng/Ban'}`}
           </h2>
           <p className="page-subtitle">
-            Cung cấp 12 mẫu báo cáo nghiệp vụ quản lý tài sản chuẩn, hỗ trợ xuất Excel và in/xuất PDF chuẩn A4
+            {isSuperAdmin
+              ? 'Cung cấp 13 mẫu báo cáo nghiệp vụ quản lý tài sản chuẩn, hỗ trợ xuất Excel và in/xuất PDF chuẩn A4'
+              : `Báo cáo nghiệp vụ quản lý tài sản trong phạm vi phòng/ban được phân quyền: ${effectiveUserDeptName || 'Chưa gán'}`}
           </p>
         </div>
 
         <div style={{ display: 'flex', gap: 10 }}>
-          <button 
-            className="btn btn-secondary" 
-            onClick={handleExportExcel}
-            disabled={!appliedCriteria || reportData.length === 0}
-            style={{ opacity: !appliedCriteria || reportData.length === 0 ? 0.5 : 1 }}
-            title={!appliedCriteria ? 'Vui lòng xem báo cáo trước khi xuất' : 'Xuất danh sách ra Excel'}
-          >
-            <FileSpreadsheet size={16} />
-            Xuất Excel {appliedCriteria ? `(${reportData.length})` : ''}
-          </button>
+          {permissions?.canExportExcel && (
+            <button 
+              className="btn btn-secondary" 
+              onClick={handleExportExcel}
+              disabled={!appliedCriteria || reportData.length === 0}
+              style={{ opacity: !appliedCriteria || reportData.length === 0 ? 0.5 : 1 }}
+              title={!appliedCriteria ? 'Vui lòng xem báo cáo trước khi xuất' : 'Xuất danh sách ra Excel'}
+            >
+              <FileSpreadsheet size={16} />
+              Xuất Excel {appliedCriteria ? `(${reportData.length})` : ''}
+            </button>
+          )}
           <button 
             className="btn btn-primary" 
             onClick={handlePrintReport}
@@ -461,7 +563,7 @@ export default function ReportsPage() {
       <div className="card" style={{ marginBottom: 20, padding: '18px 22px' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 16, alignItems: 'flex-end' }}>
           <div>
-            <label className="form-label">Chọn 1 trong 12 mẫu báo cáo nghiệp vụ (*):</label>
+            <label className="form-label">Chọn 1 trong 13 mẫu báo cáo nghiệp vụ (*):</label>
             <select
               className="form-select"
               style={{ fontWeight: 600 }}
@@ -480,19 +582,39 @@ export default function ReportsPage() {
           </div>
 
           <div>
-            <label className="form-label">Lọc theo Phòng/Ban:</label>
+            <label className="form-label">
+              {isSuperAdmin ? 'Lọc theo Phòng/Ban:' : 'Phạm vi Phòng/Ban được phân quyền:'}
+            </label>
             <select
               className="form-select"
-              value={selectedDept}
-              onChange={(e) => setSelectedDept(e.target.value)}
+              value={isSuperAdmin ? selectedDept : effectiveUserDeptName}
+              onChange={(e) => {
+                if (isSuperAdmin) setSelectedDept(e.target.value);
+              }}
+              disabled={!isSuperAdmin}
+              style={!isSuperAdmin ? { fontWeight: 700, color: '#1e3a8a', backgroundColor: '#eff6ff', borderColor: '#93c5fd' } : undefined}
+              title={!isSuperAdmin ? `Tài khoản chỉ được phép báo cáo phòng/ban: ${effectiveUserDeptName}` : undefined}
             >
-              <option value="ALL">-- Toàn trường (Tất cả đơn vị) --</option>
-              {availableDepts.map((name, idx) => (
-                <option key={idx} value={name}>{name}</option>
-              ))}
+              {isSuperAdmin ? (
+                <>
+                  <option value="ALL">-- Toàn trường (Tất cả đơn vị) --</option>
+                  {availableDepts.map((name, idx) => (
+                    <option key={idx} value={name}>{name}</option>
+                  ))}
+                </>
+              ) : (
+                <option value={effectiveUserDeptName}>
+                  {effectiveUserDeptName || 'Chưa gán phòng/ban'}
+                </option>
+              )}
             </select>
-            <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
-              Lọc danh sách theo từng đơn vị cụ thể hoặc xem toàn bộ
+            <div style={{ fontSize: '0.75rem', color: isSuperAdmin ? '#64748b' : '#1e40af', marginTop: 4, display: 'flex', alignItems: 'center', gap: 5 }}>
+              {!isSuperAdmin && <Lock size={12} />}
+              <span>
+                {isSuperAdmin
+                  ? 'Lọc danh sách theo từng đơn vị cụ thể hoặc xem toàn bộ'
+                  : 'Chỉ báo cáo trong phạm vi phòng/ban được phân quyền'}
+              </span>
             </div>
           </div>
 
@@ -593,7 +715,7 @@ export default function ReportsPage() {
               <div>
                 <div style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600 }}>PHẠM VI ĐANG XEM</div>
                 <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#334155' }}>
-                  {activeDept === 'ALL' ? 'Toàn trường (Tất cả)' : activeDept}
+                  {isSuperAdmin && activeDept === 'ALL' ? 'Toàn trường (Tất cả)' : (activeDept || 'Chưa gán phòng/ban')}
                 </div>
               </div>
             </div>
@@ -632,9 +754,11 @@ export default function ReportsPage() {
                           Chưa có dữ liệu cho mẫu báo cáo này
                         </div>
                         <div style={{ fontSize: '0.85rem', maxWidth: 500, margin: '0 auto', lineHeight: 1.5 }}>
-                          {activeDept !== 'ALL'
-                            ? `Không tìm thấy bản ghi nào thuộc phòng/ban "${activeDept}". Hãy chọn lại "-- Toàn trường --" và nhấn Xem báo cáo.`
-                            : 'Hệ thống chưa có bản ghi nào phù hợp. Bạn có thể thêm tài sản mới hoặc tạo các phiếu nghiệp vụ tương ứng.'}
+                          {!isSuperAdmin
+                            ? `Phòng/ban "${activeDept || 'được phân quyền'}" hiện chưa có bản ghi nào thuộc mẫu báo cáo này.`
+                            : activeDept !== 'ALL'
+                              ? `Không tìm thấy bản ghi nào thuộc phòng/ban "${activeDept}". Hãy chọn lại "-- Toàn trường --" và nhấn Xem báo cáo.`
+                              : 'Hệ thống chưa có bản ghi nào phù hợp. Bạn có thể thêm tài sản mới hoặc tạo các phiếu nghiệp vụ tương ứng.'}
                         </div>
                       </td>
                     </tr>
@@ -669,7 +793,7 @@ export default function ReportsPage() {
             <div className="header-left">
               <strong>BỘ GIÁO DỤC VÀ ĐÀO TẠO</strong><br />
               <strong>TRƯỜNG ĐẠI HỌC</strong><br />
-              Phòng Hành chính - Quản trị
+              {!isSuperAdmin && effectiveUserDeptName ? effectiveUserDeptName : 'Phòng Hành chính - Quản trị'}
             </div>
             <div className="header-right">
               <strong>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</strong><br />
@@ -680,7 +804,7 @@ export default function ReportsPage() {
 
           <div className="title">{currentDef.name.toUpperCase()}</div>
           <p style={{ textAlign: 'center', fontStyle: 'italic', marginBottom: '20px' }}>
-            Phạm vi: {selectedDept === 'ALL' ? 'Toàn trường' : selectedDept}
+            Phạm vi: {isSuperAdmin && activeDept === 'ALL' ? 'Toàn trường' : activeDept}
           </p>
 
           <table>
@@ -717,7 +841,7 @@ export default function ReportsPage() {
               <strong>NGƯỜI LẬP BIỂU</strong><br />
               <em>(Ký, ghi rõ họ tên)</em>
               <div className="sig-space"></div>
-              <strong>Võ Tuyên Phát</strong>
+              <strong>{currentUser?.name || 'Võ Tuyên Phát'}</strong>
             </div>
             <div className="sig-block">
               <strong>KẾ TOÁN TRƯỞNG</strong><br />

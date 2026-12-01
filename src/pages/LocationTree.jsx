@@ -54,7 +54,18 @@ export default function LocationTree() {
     deleteLocation,
     syncLocationsFromAssets
   } = useAssets();
-  const { permissions } = useAuth();
+  const { currentUser, permissions } = useAuth();
+  const canEditLocations = Boolean(permissions?.canManageLocations);
+
+  const isOwnDeptAsset = React.useCallback((asset) => {
+    if (permissions?.isSuperAdmin) return true;
+    const uDeptId = cleanText(currentUser?.departmentId).toLowerCase();
+    const uDeptName = cleanText(currentUser?.departmentName || currentUser?.department).toLowerCase();
+    return Boolean(
+      (uDeptId && asset?.departmentId && cleanText(asset.departmentId).toLowerCase() === uDeptId) ||
+      (uDeptName && asset?.departmentName && cleanText(asset.departmentName).toLowerCase() === uDeptName)
+    );
+  }, [permissions?.isSuperAdmin, currentUser]);
 
   // Selected location state: null | { type: 'ALL' | 'UNASSIGNED' | 'NODE', id, name, fullPath, depth, label }
   const [selectedLocation, setSelectedLocation] = useState({
@@ -144,15 +155,16 @@ export default function LocationTree() {
     return buildEffectiveLocationTree(locations, assets);
   }, [locations, assets]);
 
-  // Auto-heal locations state if it contains duplicated nodes from prior sessions
+  // Auto-heal locations state if it contains duplicated nodes from prior sessions (chỉ thực hiện khi có quyền quản lý vị trí)
   React.useEffect(() => {
+    if (!canEditLocations) return;
     if (Array.isArray(locations) && locations.length > 0) {
       const deduplicated = deduplicateAndMergeLocationTree(locations);
       if (JSON.stringify(deduplicated) !== JSON.stringify(locations)) {
         if (setLocations) setLocations(deduplicated);
       }
     }
-  }, [locations, setLocations]);
+  }, [locations, setLocations, canEditLocations]);
 
   // Statistics: Unassigned vs Assigned assets
   const unassignedCount = useMemo(() => {
@@ -224,8 +236,9 @@ export default function LocationTree() {
 
   // Handle Sync locations from assets
   const handleSyncFromAssets = () => {
+    if (!canEditLocations) return;
     if (syncLocationsFromAssets) {
-      const synced = syncLocationsFromAssets(assets);
+      syncLocationsFromAssets(assets);
       setNotification(`Đã đồng bộ thành công cấu trúc vị trí từ ${assets.length} tài sản!`);
     } else if (setLocations) {
       const newTree = buildEffectiveLocationTree(locations, assets);
@@ -237,6 +250,7 @@ export default function LocationTree() {
 
   // Node CRUD handlers
   const handleSaveEdit = () => {
+    if (!canEditLocations) return;
     if (!editingNode || !editingNode.name.trim()) return;
     const newName = cleanText(editingNode.name);
     const newCode = cleanText(editingNode.code);
@@ -300,6 +314,7 @@ export default function LocationTree() {
   };
 
   const handleAddSubmit = () => {
+    if (!canEditLocations) return;
     if (!addForm.name.trim()) return;
     const depth = addingTo.depth + 1;
     const levelInfo = LEVEL_TYPES[depth] || LEVEL_TYPES[3];
@@ -318,6 +333,7 @@ export default function LocationTree() {
   };
 
   const handleDeleteConfirm = () => {
+    if (!canEditLocations) return;
     if (deleteConfirm) {
       const targetId = typeof deleteConfirm === 'object' ? deleteConfirm.id : deleteConfirm;
       const targetFullPath = typeof deleteConfirm === 'object' ? deleteConfirm.fullPath : '';
@@ -342,9 +358,15 @@ export default function LocationTree() {
     }
   };
 
-  // Export current location assets to Excel
+  const exportableLocationAssets = useMemo(() => {
+    if (permissions?.isSuperAdmin) return filteredAssets;
+    return filteredAssets.filter(isOwnDeptAsset);
+  }, [filteredAssets, permissions?.isSuperAdmin, isOwnDeptAsset]);
+
+  // Export current location assets to Excel (phòng/ban chỉ xuất tài sản thuộc phòng được phân quyền)
   const handleExportLocationExcel = () => {
-    const exportRows = filteredAssets.map((a, idx) => ({
+    if (!permissions?.canExportExcel || exportableLocationAssets.length === 0) return;
+    const exportRows = exportableLocationAssets.map((a, idx) => ({
       'STT': idx + 1,
       'Mã tài sản': a.code,
       'Tên tài sản': a.name,
@@ -547,7 +569,7 @@ export default function LocationTree() {
           )}
 
           {/* Action buttons */}
-          {!isEditing && permissions?.canManageAssets && (
+          {!isEditing && canEditLocations && (
             <div style={{ display: 'flex', gap: 2, flexShrink: 0 }} onClick={e => e.stopPropagation()}>
               {depth < 3 && (
                 <button
@@ -686,29 +708,47 @@ export default function LocationTree() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleSyncFromAssets}
-            style={{ color: '#059669', borderColor: '#a7f3d0' }}
-            title="Quét toàn bộ vị trí từ danh sách tài sản hiện có vào cây địa lý"
-          >
-            <RefreshCw size={16} />
-            Đồng bộ từ tài sản ({assetsWithLocationCount} TS)
-          </button>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          {canEditLocations ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleSyncFromAssets}
+                style={{ color: '#059669', borderColor: '#a7f3d0' }}
+                title="Quét toàn bộ vị trí từ danh sách tài sản hiện có vào cây địa lý"
+              >
+                <RefreshCw size={16} />
+                Đồng bộ từ tài sản ({assetsWithLocationCount} TS)
+              </button>
 
-          {permissions?.canManageAssets && (
-            <button
-              className="btn btn-primary"
-              onClick={() => {
-                setAddingTo({ parentId: null, depth: -1 });
-                setAddForm({ name: '', code: '' });
-              }}
-            >
-              <Plus size={16} />
-              Thêm Cơ sở mới
-            </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  setAddingTo({ parentId: null, depth: -1 });
+                  setAddForm({ name: '', code: '' });
+                }}
+              >
+                <Plus size={16} />
+                Thêm Cơ sở mới
+              </button>
+            </>
+          ) : (
+            <span style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              background: '#eff6ff',
+              color: '#1e40af',
+              border: '1px solid #bfdbfe',
+              padding: '7px 14px',
+              borderRadius: '999px',
+              fontSize: '0.8rem',
+              fontWeight: 700
+            }}>
+              <Eye size={15} />
+              Cây 4 cấp: Chỉ được xem (Không được chỉnh sửa)
+            </span>
           )}
         </div>
       </div>
@@ -895,9 +935,11 @@ export default function LocationTree() {
             <div style={{ textAlign: 'center', padding: '30px 10px', color: '#94a3b8', fontSize: '0.85rem' }}>
               <MapPin size={32} style={{ opacity: 0.4, marginBottom: 8 }} />
               <div>Chưa có dữ liệu vị trí nào.</div>
-              <div style={{ fontSize: '0.75rem', marginTop: 4 }}>
-                Nhấn <strong>"Thêm Cơ sở mới"</strong> hoặc <strong>"Đồng bộ từ tài sản"</strong>.
-              </div>
+              {canEditLocations && (
+                <div style={{ fontSize: '0.75rem', marginTop: 4 }}>
+                  Nhấn <strong>"Thêm Cơ sở mới"</strong> hoặc <strong>"Đồng bộ từ tài sản"</strong>.
+                </div>
+              )}
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -1029,16 +1071,22 @@ export default function LocationTree() {
                     </select>
 
                     {/* Export Excel button */}
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      style={{ height: 32, padding: '0 10px', fontSize: '0.8rem' }}
-                      onClick={handleExportLocationExcel}
-                      title="Xuất bảng Excel tài sản vị trí này"
-                    >
-                      <Download size={14} />
-                      Xuất Excel
-                    </button>
+                    {permissions?.canExportExcel && exportableLocationAssets.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ height: 32, padding: '0 10px', fontSize: '0.8rem' }}
+                        onClick={handleExportLocationExcel}
+                        title={
+                          permissions?.isSuperAdmin
+                            ? 'Xuất bảng Excel tài sản vị trí này'
+                            : `Xuất Excel tài sản thuộc ${currentUser?.departmentName || 'phòng/ban được phân quyền'} tại vị trí này`
+                        }
+                      >
+                        <Download size={14} />
+                        {permissions?.isSuperAdmin ? 'Xuất Excel' : `Xuất Excel phòng (${exportableLocationAssets.length})`}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1107,13 +1155,15 @@ export default function LocationTree() {
                                 >
                                   <Eye size={14} />
                                 </button>
-                                <button
-                                  className="btn-icon"
-                                  onClick={() => setQrAsset(asset)}
-                                  title="In tem mã QR"
-                                >
-                                  <QrCode size={14} />
-                                </button>
+                                {permissions?.canPrintQR && isOwnDeptAsset(asset) && (
+                                  <button
+                                    className="btn-icon"
+                                    onClick={() => setQrAsset(asset)}
+                                    title="In tem mã QR"
+                                  >
+                                    <QrCode size={14} />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>

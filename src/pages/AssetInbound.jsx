@@ -5,14 +5,17 @@ import { useAuth } from '../context/AuthContext';
 import { generateAssetCode, formatVND } from '../utils/formatters';
 import { exportMultiSheetExcel, parseExcelFile } from '../utils/exportExcel';
 import ManageOptionsModal from '../components/common/ManageOptionsModal';
+import LocationTreeSelector from '../components/common/LocationTreeSelector';
 import {
   PlusCircle,
   Upload,
   Download,
   CheckCircle,
-  Sliders
+  Sliders,
+  Shield
 } from 'lucide-react';
-import { cleanText, canonicalStatus, canonicalCondition } from '../utils/normalize';
+import { cleanText, canonicalStatus, canonicalCondition, sortDepartments } from '../utils/normalize';
+import { buildEffectiveLocationTree } from '../utils/locationTreeHelper';
 
 
 export default function AssetInbound({ setActiveTab }) {
@@ -26,23 +29,25 @@ export default function AssetInbound({ setActiveTab }) {
     conditionOptions,
     statusOptions
   } = useAssets();
-  const { currentUser } = useAuth();
+  const { currentUser, permissions } = useAuth();
 
-  const locationSuggestions = React.useMemo(() => {
-    const set = new Set();
-    assets.forEach(a => {
-      if (a.locationPath && a.locationPath.trim()) set.add(a.locationPath.trim());
-    });
-    const collectPaths = (nodes, parentPath = '') => {
-      nodes.forEach(n => {
-        const p = parentPath ? `${parentPath} > ${n.name}` : n.name;
-        set.add(p);
-        if (n.children && n.children.length > 0) collectPaths(n.children, p);
-      });
-    };
-    collectPaths(locations || []);
-    return Array.from(set);
-  }, [assets, locations]);
+  const assignedUserDept = React.useMemo(() => {
+    if (permissions?.isSuperAdmin) return null;
+    const uDeptId = cleanText(currentUser?.departmentId).toLowerCase();
+    const uDeptName = cleanText(currentUser?.departmentName || currentUser?.department).toLowerCase();
+    return (
+      departments.find(
+        d =>
+          (uDeptId && cleanText(d.id).toLowerCase() === uDeptId) ||
+          (uDeptName && cleanText(d.name).toLowerCase() === uDeptName)
+      ) || null
+    );
+  }, [permissions?.isSuperAdmin, currentUser, departments]);
+
+  const effectiveLocationTree = React.useMemo(
+    () => buildEffectiveLocationTree(locations, assets),
+    [locations, assets]
+  );
 
   const [isOptionsModalOpen, setIsOptionsModalOpen] = useState(false);
   const [optionsModalTab, setOptionsModalTab] = useState('types');
@@ -53,6 +58,14 @@ export default function AssetInbound({ setActiveTab }) {
   };
 
   // Form State
+  const initialDept = !permissions?.isSuperAdmin
+    ? (assignedUserDept || {
+        id: currentUser?.departmentId || '',
+        name: currentUser?.departmentName || '',
+        manager: currentUser?.name || ''
+      })
+    : departments[0];
+
   const [formData, setFormData] = useState({
     name: '',
     type: assetTypeOptions[0] || 'Thiết bị CNTT',
@@ -63,10 +76,10 @@ export default function AssetInbound({ setActiveTab }) {
     exportYear: '',
     cost: '',
     lifespanYears: '', // để trống = vô hạn
-    departmentId: departments[0]?.id || '',
-    departmentName: departments[0]?.name || '',
+    departmentId: initialDept?.id || '',
+    departmentName: initialDept?.name || '',
     locationPath: '',
-    responsiblePerson: '',
+    responsiblePerson: initialDept?.manager || '',
     currentUser: '',
     condition: conditionOptions[0] || 'Tốt',
     status: statusOptions[0] || 'Đang sử dụng',
@@ -77,6 +90,25 @@ export default function AssetInbound({ setActiveTab }) {
     obsoleteReason: '',
     maintenanceStatus: 'Bình thường'
   });
+
+  // Giữ cố định phòng ban theo quyền được phân công đối với tài khoản quản lý phòng ban
+  React.useEffect(() => {
+    if (!permissions?.isSuperAdmin) {
+      const targetId = assignedUserDept?.id || currentUser?.departmentId || '';
+      const targetName = assignedUserDept?.name || currentUser?.departmentName || '';
+      if (targetId || targetName) {
+        setFormData(prev => {
+          if (prev.departmentId === targetId && prev.departmentName === targetName) return prev;
+          return {
+            ...prev,
+            departmentId: targetId,
+            departmentName: targetName,
+            responsiblePerson: prev.responsiblePerson || assignedUserDept?.manager || ''
+          };
+        });
+      }
+    }
+  }, [permissions?.isSuperAdmin, assignedUserDept, currentUser]);
 
   const [notification, setNotification] = useState(null);
   const [isImporting, setIsImporting] = useState(false);
@@ -97,11 +129,18 @@ export default function AssetInbound({ setActiveTab }) {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!formData.name.trim()) return;
+    if (
+      !formData.name.trim() ||
+      !formData.locationPath.trim() ||
+      !formData.responsiblePerson.trim() ||
+      !formData.currentUser.trim()
+    ) {
+      return;
+    }
 
     const newCode = generateAssetCode('TS', assets);
     const impYear = Number(formData.importYear) || new Date().getFullYear();
-    const expYear = formData.exportYear ? Number(formData.exportYear) : null;
+    const expYear = formData.exportYear ? Number(formData.exportYear) : impYear;
     const lifespanVal = formData.lifespanYears === '' ? null : (Number(formData.lifespanYears) || null);
 
     const newAsset = {
@@ -117,8 +156,9 @@ export default function AssetInbound({ setActiveTab }) {
       purchaseDate: `${impYear}-01-01`,
       importDate: `${impYear}-01-01`,
       qrValue: newCode,
-      responsiblePerson: formData.responsiblePerson || currentUser?.name,
-      currentUser: formData.currentUser || formData.responsiblePerson || currentUser?.name
+      locationPath: formData.locationPath.trim(),
+      responsiblePerson: formData.responsiblePerson.trim() || currentUser?.name || '',
+      currentUser: formData.currentUser.trim() || formData.responsiblePerson.trim() || currentUser?.name || ''
     };
 
     addAsset(newAsset);
@@ -142,341 +182,343 @@ export default function AssetInbound({ setActiveTab }) {
     }, 4000);
   };
 
-  // Download Comprehensive Multi-sheet Excel Template
+  // Download Comprehensive Multi-sheet Excel Template (No pre-filled sample rows, synced with latest software)
   const handleDownloadSample = () => {
-    const defaultDept = departments[0]?.name || 'Phòng Hành chính - Quản trị';
-    const itDept = departments.find(d => d.name.includes('CNTT') || d.name.includes('Thông tin'))?.name || defaultDept;
-    const labDept = departments.find(d => d.name.includes('Điện') || d.name.includes('Thí nghiệm'))?.name || defaultDept;
-
-    // Sheet 1: DanhSach_NhapTaiSan (Full 19 fields matching the form)
-    const sampleRows = [
-      {
-        'Mã tài sản': 'TS-2026-0001',
-        'Tên tài sản (*)': 'Máy tính để bàn Dell OptiPlex 7010 MT',
-        'Loại tài sản (*)': assetTypeOptions[0] || 'Thiết bị CNTT',
-        'Nhãn hiệu / Hãng SX': 'Dell',
-        'Số lượng (*)': 5,
-        'Đơn vị tính (*)': 'Bộ',
-        'Đơn giá (VNĐ) (*)': 16500000,
-        'Thành tiền (VNĐ)': 82500000,
-        'Năm nhập kho (*)': 2026,
-        'Năm xuất kho': '',
-        'Thời gian SD (Năm)': 5,
-        'Nguồn kinh phí (*)': 'Ngân sách Nhà nước cấp',
-        'Phòng ban tiếp nhận (*)': itDept,
-        'Vị trí cụ thể': 'Cơ sở 1 > Khu B > Tầng 2 > Phòng Lab CNTT 201',
-        'Người chịu trách nhiệm': departments.find(d => d.name === itDept)?.manager || 'TS. Trần Minh Tuấn',
-        'Người sử dụng trực tiếp': 'Nguyễn Văn Hùng',
-        'Tình trạng ban đầu (*)': conditionOptions[0] || 'Tốt',
-        'Trạng thái ban đầu (*)': statusOptions[0] || 'Đang sử dụng',
-        'Ghi chú thêm': 'Bộ máy tính gồm case Intel Core i5, RAM 16GB, SSD 512GB, màn hình Dell 24 inch, chuột và bàn phím'
-      },
-      {
-        'Mã tài sản': 'TS-2026-0002',
-        'Tên tài sản (*)': 'Máy in laser đa năng HP LaserJet Pro M404dn',
-        'Loại tài sản (*)': assetTypeOptions.find(t => t.includes('Văn phòng')) || assetTypeOptions[0] || 'Thiết bị Văn phòng',
-        'Nhãn hiệu / Hãng SX': 'HP',
-        'Số lượng (*)': 1,
-        'Đơn vị tính (*)': 'Cái',
-        'Đơn giá (VNĐ) (*)': 8500000,
-        'Thành tiền (VNĐ)': 8500000,
-        'Năm nhập kho (*)': 2026,
-        'Năm xuất kho': '',
-        'Thời gian SD (Năm)': 4,
-        'Nguồn kinh phí (*)': 'Nguồn thu sự nghiệp',
-        'Phòng ban tiếp nhận (*)': defaultDept,
-        'Vị trí cụ thể': 'Cơ sở 1 > Khu A > Tầng 1 > Phòng Văn thư A1.02',
-        'Người chịu trách nhiệm': departments.find(d => d.name === defaultDept)?.manager || 'ThS. Lê Hoàng Long',
-        'Người sử dụng trực tiếp': 'Nguyễn Thị Hoa',
-        'Tình trạng ban đầu (*)': conditionOptions[0] || 'Tốt',
-        'Trạng thái ban đầu (*)': statusOptions[0] || 'Đang sử dụng',
-        'Ghi chú thêm': 'In 2 mặt tự động, hỗ trợ in qua mạng LAN'
-      },
-      {
-        'Mã tài sản': 'TS-2026-0003',
-        'Tên tài sản (*)': 'Máy chiếu kỹ thuật số tương tác Panasonic PT-VX430',
-        'Loại tài sản (*)': assetTypeOptions.find(t => t.includes('Giảng dạy')) || assetTypeOptions[0] || 'Thiết bị Giảng dạy',
-        'Nhãn hiệu / Hãng SX': 'Panasonic',
-        'Số lượng (*)': 2,
-        'Đơn vị tính (*)': 'Bộ',
-        'Đơn giá (VNĐ) (*)': 22500000,
-        'Thành tiền (VNĐ)': 45000000,
-        'Năm nhập kho (*)': 2025,
-        'Năm xuất kho': '',
-        'Thời gian SD (Năm)': 6,
-        'Nguồn kinh phí (*)': 'Tài trợ / Viện trợ dự án',
-        'Phòng ban tiếp nhận (*)': defaultDept,
-        'Vị trí cụ thể': 'Cơ sở 1 > Khu A > Tầng 3 > Giảng đường A3.01',
-        'Người chịu trách nhiệm': departments.find(d => d.name === defaultDept)?.manager || 'ThS. Lê Hoàng Long',
-        'Người sử dụng trực tiếp': 'Giảng viên phụ trách giảng đường',
-        'Tình trạng ban đầu (*)': conditionOptions[0] || 'Tốt',
-        'Trạng thái ban đầu (*)': statusOptions[0] || 'Đang sử dụng',
-        'Ghi chú thêm': 'Kèm màn chiếu điện 120 inch điều khiển từ xa và giá treo trần'
-      },
-      {
-        'Mã tài sản': 'TS-2026-0004',
-        'Tên tài sản (*)': 'Bộ bàn ghế phòng họp cao cấp Hòa Phát (1 bàn 4m + 12 ghế da)',
-        'Loại tài sản (*)': assetTypeOptions.find(t => t.includes('Bàn ghế') || t.includes('Nội thất')) || assetTypeOptions[0] || 'Bàn ghế & Nội thất',
-        'Nhãn hiệu / Hãng SX': 'Hòa Phát',
-        'Số lượng (*)': 1,
-        'Đơn vị tính (*)': 'Bộ',
-        'Đơn giá (VNĐ) (*)': 36000000,
-        'Thành tiền (VNĐ)': 36000000,
-        'Năm nhập kho (*)': 2024,
-        'Năm xuất kho': '',
-        'Thời gian SD (Năm)': '', // Để trống = vô hạn
-        'Nguồn kinh phí (*)': 'Ngân sách Nhà nước cấp',
-        'Phòng ban tiếp nhận (*)': defaultDept,
-        'Vị trí cụ thể': 'Cơ sở 1 > Khu A > Tầng 3 > Phòng Họp Hội đồng',
-        'Người chịu trách nhiệm': departments.find(d => d.name === defaultDept)?.manager || 'ThS. Lê Hoàng Long',
-        'Người sử dụng trực tiếp': 'Ban Giám hiệu & Các đơn vị',
-        'Tình trạng ban đầu (*)': conditionOptions[0] || 'Tốt',
-        'Trạng thái ban đầu (*)': statusOptions[0] || 'Đang sử dụng',
-        'Ghi chú thêm': 'Để trống cột Thời gian SD (Năm) đồng nghĩa với thời hạn sử dụng vô hạn (không tính khấu hao & không cảnh báo)'
-      },
-      {
-        'Mã tài sản': '', // Minh họa để trống mã tài sản
-        'Tên tài sản (*)': 'Thiết bị đo dao động số đa kênh Tektronix TBS1102B-EDU',
-        'Loại tài sản (*)': assetTypeOptions.find(t => t.includes('Thí nghiệm') || t.includes('Xưởng')) || assetTypeOptions[0] || 'Thiết bị Thí nghiệm',
-        'Nhãn hiệu / Hãng SX': 'Tektronix',
-        'Số lượng (*)': 3,
-        'Đơn vị tính (*)': 'Cái',
-        'Đơn giá (VNĐ) (*)': 19500000,
-        'Thành tiền (VNĐ)': 58500000,
-        'Năm nhập kho (*)': 2026,
-        'Năm xuất kho': '',
-        'Thời gian SD (Năm)': 8,
-        'Nguồn kinh phí (*)': 'Ngân sách Nhà nước cấp',
-        'Phòng ban tiếp nhận (*)': labDept,
-        'Vị trí cụ thể': 'Cơ sở 1 > Khu C > Tầng 1 > Phòng Thí nghiệm 102',
-        'Người chịu trách nhiệm': departments.find(d => d.name === labDept)?.manager || 'Thủ kho',
-        'Người sử dụng trực tiếp': 'Chưa bàn giao',
-        'Tình trạng ban đầu (*)': conditionOptions[0] || 'Tốt',
-        'Trạng thái ban đầu (*)': 'Trong kho',
-        'Ghi chú thêm': 'Để trống cột Mã tài sản thì hệ thống sẽ tự động sinh mã dạng TS-YYYY-XXXX khi import'
-      }
+    // Sheet 1: DanhSach_NhapTaiSan — Chỉ giữ dòng tiêu đề cột, không để sẵn dữ liệu ví dụ mẫu
+    const templateHeaders = [
+      'Mã tài sản',
+      'Tên tài sản (*)',
+      'Loại tài sản (*)',
+      'Nhãn hiệu / Hãng SX',
+      'Số lượng (*)',
+      'Đơn vị tính (*)',
+      'Đơn giá (VNĐ) (*)',
+      'Thành tiền (VNĐ)',
+      'Năm nhập kho (*)',
+      'Năm xuất kho',
+      'Thời gian SD (Năm)',
+      'Nguồn kinh phí (*)',
+      'Phòng ban tiếp nhận (*)',
+      'Vị trí cụ thể (*)',
+      'Người chịu trách nhiệm (*)',
+      'Người sử dụng trực tiếp (*)',
+      'Tình trạng ban đầu (*)',
+      'Trạng thái ban đầu (*)',
+      'Mức độ phù hợp đào tạo',
+      'Tình trạng bảo trì ban đầu',
+      'Thông số kỹ thuật / Cấu hình',
+      'Lý do không phù hợp đào tạo',
+      'Ghi chú thêm'
     ];
 
-    // Sheet 2: HuongDan_NhapLieu
+    // Sheet 2: HuongDan_NhapLieu — Hướng dẫn nhập chuẩn theo phiên bản phần mềm mới nhất
     const instructionsRows = [
       {
         'STT': 1,
-        'Tên cột trong file': 'Mã tài sản',
-        'Bắt buộc?': 'Tùy chọn',
-        'Định dạng dữ liệu': 'Văn bản (Chuỗi)',
-        'Quy tắc & Gợi ý nhập': 'Để trống để hệ thống TỰ ĐỘNG sinh mã dạng TS-YYYY-XXXX. Nếu đơn vị có mã định danh riêng thì nhập mã tại đây.',
-        'Ví dụ mẫu': 'TS-2026-0001 (hoặc để trống)'
+        'Tên cột trên mẫu nhập': 'Mã tài sản',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Văn bản (Chuỗi)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Để trống để phần mềm TỰ ĐỘNG sinh mã định danh duy nhất theo chuẩn TS-YYYY-XXXX (gắn trực tiếp với Mã QR trên Tem Kiểm Kê Tài Sản). Nếu đơn vị đã có mã tài sản riêng thì nhập tại cột này.'
       },
       {
         'STT': 2,
-        'Tên cột trong file': 'Tên tài sản (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Tên đầy đủ của tài sản, thiết bị hoặc tài sản cố định cần quản lý.',
-        'Ví dụ mẫu': 'Máy tính để bàn Dell OptiPlex 7010'
+        'Tên cột trên mẫu nhập': 'Tên tài sản (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Văn bản',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Nhập tên đầy đủ, chính xác của tài sản, máy móc hoặc trang thiết bị. Phần mềm tự động chuẩn hóa tiếng Việt Unicode dựng sẵn (NFC) và hiển thị trực tiếp trên Danh mục tài sản & Tem Kiểm Kê.'
       },
       {
         'STT': 3,
-        'Tên cột trong file': 'Loại tài sản (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Chọn đúng một trong các loại tài sản chuẩn của hệ thống (xem Sheet DanhMuc_ThamChieu).',
-        'Ví dụ mẫu': 'Thiết bị CNTT, Thiết bị Văn phòng...'
+        'Tên cột trên mẫu nhập': 'Loại tài sản (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Theo DanhMuc_ThamChieu',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Nhập đúng một trong các Loại tài sản hợp lệ tại sheet DanhMuc_ThamChieu (có thể thêm/sửa loại mới tại nút "Tùy chỉnh danh mục" trên màn hình Nhập tài sản mới).'
       },
       {
         'STT': 4,
-        'Tên cột trong file': 'Nhãn hiệu / Hãng SX',
-        'Bắt buộc?': 'Tùy chọn',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Hãng sản xuất, nhà sản xuất hoặc xuất xứ của tài sản.',
-        'Ví dụ mẫu': 'Dell, HP, Panasonic, Canon, Hòa Phát...'
+        'Tên cột trên mẫu nhập': 'Nhãn hiệu / Hãng SX',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Văn bản',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Nhập tên thương hiệu, hãng sản xuất hoặc nước sản xuất của tài sản (nếu có).'
       },
       {
         'STT': 5,
-        'Tên cột trong file': 'Số lượng (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Số nguyên (> 0)',
-        'Quy tắc & Gợi ý nhập': 'Số lượng bàn giao/nhập kho. Nếu để trống hệ thống sẽ tự động gán là 1.',
-        'Ví dụ mẫu': '1, 5, 10'
+        'Tên cột trên mẫu nhập': 'Số lượng (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Số nguyên dương (>= 1)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Số lượng thực tế bàn giao / nhập kho. Dùng để tính tổng giá trị tài sản, kiểm soát số lượng khi Điều chuyển / Thu hồi / Thanh lý theo lô và in đúng số lượng Tem Kiểm Kê.'
       },
       {
         'STT': 6,
-        'Tên cột trong file': 'Đơn vị tính (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Đơn vị đo lường của tài sản.',
-        'Ví dụ mẫu': 'Cái, Bộ, Chiếc, Thiết bị, Hệ thống'
+        'Tên cột trên mẫu nhập': 'Đơn vị tính (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Văn bản (Theo DanhMuc_ThamChieu)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Đơn vị đo lường của tài sản (tham khảo cột "Đơn vị tính thông dụng (*)" tại sheet DanhMuc_ThamChieu).'
       },
       {
         'STT': 7,
-        'Tên cột trong file': 'Đơn giá (VNĐ) (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Số (VNĐ)',
-        'Quy tắc & Gợi ý nhập': 'Nguyên giá / giá mua vào của 1 đơn vị tài sản. Không ghi kèm chữ đ.',
-        'Ví dụ mẫu': '16500000'
+        'Tên cột trên mẫu nhập': 'Đơn giá (VNĐ) (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Số không âm (VNĐ)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Nguyên giá mua vào của 01 đơn vị tài sản bằng VNĐ. Chỉ nhập chữ số, không ghi kèm ký hiệu tiền tệ (nhập 0 đối với tài sản viện trợ/tiếp nhận chưa xác định nguyên giá).'
       },
       {
         'STT': 8,
-        'Tên cột trong file': 'Thành tiền (VNĐ)',
-        'Bắt buộc?': 'Tùy chọn (Tự tính)',
-        'Định dạng dữ liệu': 'Số (VNĐ)',
-        'Quy tắc & Gợi ý nhập': 'Tổng kinh phí mua sắm = Số lượng * Đơn giá. Có thể để trống hệ thống tự tính.',
-        'Ví dụ mẫu': '82500000'
+        'Tên cột trên mẫu nhập': 'Thành tiền (VNĐ)',
+        'Bắt buộc nhập': 'Tùy chọn (Tự tính)',
+        'Kiểu / Cú pháp dữ liệu': 'Số (VNĐ)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Tổng giá trị = Số lượng × Đơn giá. Có thể để trống, phần mềm sẽ tự động tính toán chính xác khi lưu và lên báo cáo.'
       },
       {
         'STT': 9,
-        'Tên cột trong file': 'Năm nhập kho (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Năm (4 chữ số)',
-        'Quy tắc & Gợi ý nhập': 'Năm tiếp nhận / đưa tài sản vào sử dụng. Mặc định nếu trống là năm hiện tại.',
-        'Ví dụ mẫu': '2026'
+        'Tên cột trên mẫu nhập': 'Năm nhập kho (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Năm 4 chữ số (1990 - 2100)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Năm mua sắm / tiếp nhận đưa tài sản vào quản lý. Phục vụ lọc tài sản theo năm nhập, hiển thị thời điểm kiểm kê và tổng hợp Báo cáo biến động tài sản.'
       },
       {
         'STT': 10,
-        'Tên cột trong file': 'Năm xuất kho',
-        'Bắt buộc?': 'Tùy chọn',
-        'Định dạng dữ liệu': 'Năm (4 chữ số)',
-        'Quy tắc & Gợi ý nhập': 'Để trống nếu tài sản đang sử dụng bình thường trong đơn vị.',
-        'Ví dụ mẫu': 'Để trống hoặc 2028'
+        'Tên cột trên mẫu nhập': 'Năm xuất kho',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Năm 4 chữ số (hoặc để trống)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Năm xuất kho bàn giao tài sản đưa vào sử dụng. Nếu để trống (chưa nhập), phần mềm TỰ ĐỘNG lấy theo dữ liệu của cột Năm nhập kho.'
       },
       {
         'STT': 11,
-        'Tên cột trong file': 'Thời gian SD (Năm)',
-        'Bắt buộc?': 'Tùy chọn',
-        'Định dạng dữ liệu': 'Số năm (nguyên)',
-        'Quy tắc & Gợi ý nhập': 'Tuổi thọ sử dụng dự kiến. ĐỂ TRỐNG = Sử dụng vô hạn (không tính khấu hao & không cảnh báo).',
-        'Ví dụ mẫu': '5 (hoặc để trống nếu vô hạn)'
+        'Tên cột trên mẫu nhập': 'Thời gian SD (Năm)',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Số nguyên dương (hoặc để trống)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Số năm sử dụng dự kiến của tài sản. ĐỂ TRỐNG = Hạn sử dụng vô hạn (hiển thị "Vô hạn (Không giới hạn)" trên hồ sơ chi tiết và bộ lọc Hạn SD vô hạn).'
       },
       {
         'STT': 12,
-        'Tên cột trong file': 'Nguồn kinh phí (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Nguồn cấp kinh phí mua sắm theo quy định tài chính.',
-        'Ví dụ mẫu': 'Ngân sách Nhà nước cấp, Nguồn thu sự nghiệp...'
+        'Tên cột trên mẫu nhập': 'Nguồn kinh phí (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Theo DanhMuc_ThamChieu',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Nguồn vốn hình thành tài sản theo quy định tài chính (chọn theo cột "Nguồn kinh phí hợp lệ (*)" tại sheet DanhMuc_ThamChieu hoặc ghi rõ tên nguồn dự án).'
       },
       {
         'STT': 13,
-        'Tên cột trong file': 'Phòng ban tiếp nhận (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Tên phòng ban, khoa, phòng thí nghiệm quản lý tài sản (khớp theo danh mục đơn vị).',
-        'Ví dụ mẫu': 'Phòng Hành chính - Quản trị, Khoa CNTT...'
+        'Tên cột trên mẫu nhập': 'Phòng ban tiếp nhận (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Theo DanhMuc_ThamChieu',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Tên Phòng / Ban / Khoa / Trung tâm quản lý tài sản (tham khảo sheet DanhMuc_ThamChieu). Nếu nhập đơn vị chưa có sẵn, phần mềm TỰ ĐỘNG tạo đơn vị mới vào Cây Phòng/Ban, phân quyền theo đơn vị và tự viết tắt mã bộ phận trên Tem Kiểm Kê.'
       },
       {
         'STT': 14,
-        'Tên cột trong file': 'Vị trí cụ thể',
-        'Bắt buộc?': 'Tùy chọn',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Vị trí lắp đặt chi tiết theo cây định vị hoặc tên phòng làm việc.',
-        'Ví dụ mẫu': 'Cơ sở 1 > Khu A > Tầng 2 > Phòng A2.01'
+        'Tên cột trên mẫu nhập': 'Vị trí cụ thể (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Cơ sở > Khu/Tòa > Tầng > Phòng',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Nhập đường dẫn vị trí phân cấp 4 cấp ngăn cách bởi dấu ">" (tham khảo cột "Vị trí hiện có - Chuẩn 4 cấp (*)" tại sheet DanhMuc_ThamChieu). Phần mềm TỰ ĐỘNG đồng bộ vào Cây Vị Trí (4 Cấp) và tự động tách Cơ sở (cấp 1) cùng Mã phòng (cấp cuối) để in lên Tem Kiểm Kê Tài Sản.'
       },
       {
         'STT': 15,
-        'Tên cột trong file': 'Người chịu trách nhiệm',
-        'Bắt buộc?': 'Tùy chọn',
-        'Định dạng dữ liệu': 'Họ và tên',
-        'Quy tắc & Gợi ý nhập': 'Họ tên cán bộ quản lý / trưởng bộ phận phụ trách tài sản.',
-        'Ví dụ mẫu': 'ThS. Lê Hoàng Long'
+        'Tên cột trên mẫu nhập': 'Người chịu trách nhiệm (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Họ và tên',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Họ và tên Trưởng đơn vị / Cán bộ chịu trách nhiệm quản lý tài sản tại Phòng/Khoa tiếp nhận (tham khảo cột "Người chịu trách nhiệm (Theo ĐV)" tại sheet DanhMuc_ThamChieu).'
       },
       {
         'STT': 16,
-        'Tên cột trong file': 'Người sử dụng trực tiếp',
-        'Bắt buộc?': 'Tùy chọn',
-        'Định dạng dữ liệu': 'Họ và tên',
-        'Quy tắc & Gợi ý nhập': 'Họ tên cán bộ, giảng viên, nhân viên trực tiếp sử dụng tài sản hàng ngày.',
-        'Ví dụ mẫu': 'Nguyễn Thị Hoa, Chưa bàn giao...'
+        'Tên cột trên mẫu nhập': 'Người sử dụng trực tiếp (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Họ và tên (hoặc bộ phận vận hành)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Họ và tên cán bộ, giảng viên, kỹ thuật viên trực tiếp quản lý / sử dụng hàng ngày (trường hợp tài sản nhập lưu kho chưa giao cá nhân cụ thể thì ghi "Kho Quản lý" hoặc "Chưa bàn giao").'
       },
       {
         'STT': 17,
-        'Tên cột trong file': 'Tình trạng ban đầu (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Hiện trạng kỹ thuật ban đầu của tài sản khi nhập vào hệ thống.',
-        'Ví dụ mẫu': 'Tốt, Khá, Hỏng nhẹ...'
+        'Tên cột trên mẫu nhập': 'Tình trạng ban đầu (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Theo DanhMuc_ThamChieu',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Hiện trạng kỹ thuật thực tế của tài sản (chọn theo cột "Tình trạng hợp lệ (*)" tại sheet DanhMuc_ThamChieu; phần mềm tự chuẩn hóa và đồng bộ màu nhãn).'
       },
       {
         'STT': 18,
-        'Tên cột trong file': 'Trạng thái ban đầu (*)',
-        'Bắt buộc?': 'BẮT BUỘC',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Trạng thái theo dõi vòng đời tài sản.',
-        'Ví dụ mẫu': 'Đang sử dụng, Trong kho, Chờ thanh lý...'
+        'Tên cột trên mẫu nhập': 'Trạng thái ban đầu (*)',
+        'Bắt buộc nhập': 'BẮT BUỘC (*)',
+        'Kiểu / Cú pháp dữ liệu': 'Theo DanhMuc_ThamChieu',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Trạng thái quản lý vòng đời tài sản (chọn theo cột "Trạng thái hợp lệ (*)" tại sheet DanhMuc_ThamChieu).'
       },
       {
         'STT': 19,
-        'Tên cột trong file': 'Ghi chú thêm',
-        'Bắt buộc?': 'Tùy chọn',
-        'Định dạng dữ liệu': 'Văn bản',
-        'Quy tắc & Gợi ý nhập': 'Ghi chú thêm về cấu hình máy, phụ kiện, hợp đồng, số hóa đơn, thông số kỹ thuật...',
-        'Ví dụ mẫu': 'Kèm màn hình 24 inch, chuột và bàn phím'
+        'Tên cột trên mẫu nhập': 'Mức độ phù hợp đào tạo',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Theo DanhMuc_ThamChieu',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Đánh giá mức độ đáp ứng giảng dạy / thực hành (xem sheet DanhMuc_ThamChieu). Nếu để trống, phần mềm mặc định gán "Phù hợp đào tạo".'
+      },
+      {
+        'STT': 20,
+        'Tên cột trên mẫu nhập': 'Tình trạng bảo trì ban đầu',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Theo DanhMuc_ThamChieu',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Trạng thái bảo dưỡng / sửa chữa kỹ thuật (xem sheet DanhMuc_ThamChieu). Nếu để trống, phần mềm mặc định gán "Bình thường".'
+      },
+      {
+        'STT': 21,
+        'Tên cột trên mẫu nhập': 'Thông số kỹ thuật / Cấu hình',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Văn bản',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Mô tả chi tiết cấu hình máy, công suất, thông số kỹ thuật phục vụ tra cứu Hồ sơ tài sản khi quét QR và tổng hợp Báo cáo thiết bị đào tạo.'
+      },
+      {
+        'STT': 22,
+        'Tên cột trên mẫu nhập': 'Lý do không phù hợp đào tạo',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Văn bản',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Chỉ nhập khi cột "Mức độ phù hợp đào tạo" chọn "Lạc hậu / Không phù hợp đào tạo" để thuyết minh lý do trên Báo cáo đề xuất nâng cấp / thanh lý.'
+      },
+      {
+        'STT': 23,
+        'Tên cột trên mẫu nhập': 'Ghi chú thêm',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Văn bản',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Ghi chú phụ kiện đi kèm, số hóa đơn/hợp đồng, thời hạn bảo hành hoặc các lưu ý quản lý khác.'
+      },
+      {
+        'STT': 'LƯU Ý 1',
+        'Tên cột trên mẫu nhập': 'Quy tắc nhập dữ liệu',
+        'Bắt buộc nhập': 'QUAN TRỌNG',
+        'Kiểu / Cú pháp dữ liệu': 'Nhập từ Dòng 2',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Sheet DanhSach_NhapTaiSan đã được để trống sẵn hoàn toàn (không có dòng dữ liệu mẫu). Vui lòng giữ nguyên tiêu đề Dòng 1 và nhập danh sách tài sản thực tế bắt đầu từ Dòng 2.'
+      },
+      {
+        'STT': 'LƯU Ý 2',
+        'Tên cột trên mẫu nhập': 'Kiểm tra cột bắt buộc (*)',
+        'Bắt buộc nhập': 'QUAN TRỌNG',
+        'Kiểu / Cú pháp dữ liệu': '13 cột có dấu (*)',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Tất cả 13 cột có ký hiệu (*) — bao gồm cả Vị trí cụ thể (*), Người chịu trách nhiệm (*), Người sử dụng trực tiếp (*) — bắt buộc phải điền đầy đủ. Nếu thiếu, phần mềm sẽ thông báo chính xác số dòng và tên cột cần bổ sung.'
+      },
+      {
+        'STT': 'LƯU Ý 3',
+        'Tên cột trên mẫu nhập': 'Đồng bộ Cây Vị Trí & Tem QR',
+        'Bắt buộc nhập': 'TỰ ĐỘNG',
+        'Kiểu / Cú pháp dữ liệu': '4 cấp địa lý & QR',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Khi import thành công, hệ thống tự động cập nhật Cây Phòng/Ban, Cây Vị Trí (4 Cấp), đồng bộ dữ liệu thời gian thực và sẵn sàng in Tem Kiểm Kê Tài Sản chuẩn A4 (24 tem/trang kèm Mã QR).'
       }
     ];
 
-    // Sheet 3: DanhMuc_ThamChieu
-    const fundingSources = [
+    // Sheet 3: DanhMuc_ThamChieu — Tổng hợp trực tiếp từ danh mục thực tế đang cấu hình trên phần mềm mới nhất
+    const defaultFundingSources = [
       'Ngân sách Nhà nước cấp',
       'Nguồn thu sự nghiệp',
+      'Kinh phí chi thường xuyên',
       'Tài trợ / Viện trợ dự án',
       'Khác'
     ];
+    const fundingSources = Array.from(
+      new Set([
+        ...defaultFundingSources,
+        ...assets.map(a => cleanText(a.fundingSource)).filter(Boolean)
+      ])
+    );
+
+    const defaultUnits = ['Cái', 'Bộ', 'Chiếc', 'Máy', 'Thiết bị', 'Hệ thống', 'Quyển', 'm2'];
+    const unitOptions = Array.from(
+      new Set([
+        ...defaultUnits,
+        ...assets.map(a => cleanText(a.unit)).filter(Boolean)
+      ])
+    );
+
+    const trainingSuitabilityOptions = [
+      'Phù hợp đào tạo',
+      'Cần nâng cấp',
+      'Lạc hậu / Không phù hợp đào tạo'
+    ];
+
+    const maintenanceStatusOptions = [
+      'Bình thường',
+      'Cần bảo dưỡng định kỳ',
+      'Hỏng chờ sửa chữa',
+      'Hỏng không thể sửa'
+    ];
+
+    const sortedDepts = sortDepartments(departments, assets);
+
+    const leafLocationPaths = [];
+    const collectLeafLocations = (nodes, parentPath = '') => {
+      (nodes || []).forEach(node => {
+        const fullPath = parentPath ? `${parentPath} > ${node.name}` : node.name;
+        if (!node.children || node.children.length === 0) {
+          leafLocationPaths.push(fullPath);
+        } else {
+          collectLeafLocations(node.children, fullPath);
+        }
+      });
+    };
+    collectLeafLocations(effectiveLocationTree);
 
     const maxLen = Math.max(
+      1,
       assetTypeOptions.length,
+      unitOptions.length,
+      fundingSources.length,
+      sortedDepts.length,
+      leafLocationPaths.length,
       conditionOptions.length,
       statusOptions.length,
-      departments.length,
-      fundingSources.length
+      trainingSuitabilityOptions.length,
+      maintenanceStatusOptions.length
     );
 
     const referenceRows = [];
     for (let i = 0; i < maxLen; i++) {
+      const dept = sortedDepts[i];
       referenceRows.push({
         'STT': i + 1,
-        'Loại tài sản hợp lệ': assetTypeOptions[i] || '',
-        'Tình trạng hợp lệ': conditionOptions[i] || '',
-        'Trạng thái hợp lệ': statusOptions[i] || '',
-        'Nguồn kinh phí hợp lệ': fundingSources[i] || '',
-        'Phòng ban hiện có': departments[i]?.name || ''
+        'Loại tài sản hợp lệ (*)': assetTypeOptions[i] || '',
+        'Đơn vị tính thông dụng (*)': unitOptions[i] || '',
+        'Nguồn kinh phí hợp lệ (*)': fundingSources[i] || '',
+        'Phòng ban / Đơn vị hiện có (*)': dept?.name || '',
+        'Người chịu trách nhiệm (Theo ĐV)': dept ? (cleanText(dept.manager) || cleanText(dept.assetManager) || '') : '',
+        'Vị trí hiện có - Chuẩn 4 cấp (*)': leafLocationPaths[i] || '',
+        'Tình trạng hợp lệ (*)': conditionOptions[i] || '',
+        'Trạng thái hợp lệ (*)': statusOptions[i] || '',
+        'Mức độ phù hợp đào tạo': trainingSuitabilityOptions[i] || '',
+        'Tình trạng bảo trì ban đầu': maintenanceStatusOptions[i] || ''
       });
     }
 
     exportMultiSheetExcel([
       {
         name: 'DanhSach_NhapTaiSan',
-        data: sampleRows,
+        headers: templateHeaders,
+        data: [],
         colWidths: [
-          { wch: 18 }, // Mã TS
-          { wch: 42 }, // Tên TS
-          { wch: 24 }, // Loại TS
-          { wch: 22 }, // Nhãn hiệu
-          { wch: 14 }, // SL
-          { wch: 14 }, // ĐVT
-          { wch: 20 }, // Đơn giá
-          { wch: 20 }, // Thành tiền
-          { wch: 16 }, // Năm nhập
-          { wch: 15 }, // Năm xuất
-          { wch: 20 }, // Thời gian SD
-          { wch: 26 }, // Nguồn kinh phí
-          { wch: 32 }, // Phòng ban
-          { wch: 42 }, // Vị trí
-          { wch: 26 }, // Người chịu trách nhiệm
-          { wch: 26 }, // Người sử dụng
-          { wch: 22 }, // Tình trạng
-          { wch: 22 }, // Trạng thái
-          { wch: 50 }  // Ghi chú
+          { wch: 18 }, // Mã tài sản
+          { wch: 38 }, // Tên tài sản (*)
+          { wch: 24 }, // Loại tài sản (*)
+          { wch: 22 }, // Nhãn hiệu / Hãng SX
+          { wch: 15 }, // Số lượng (*)
+          { wch: 18 }, // Đơn vị tính (*)
+          { wch: 20 }, // Đơn giá (VNĐ) (*)
+          { wch: 20 }, // Thành tiền (VNĐ)
+          { wch: 18 }, // Năm nhập kho (*)
+          { wch: 16 }, // Năm xuất kho
+          { wch: 20 }, // Thời gian SD (Năm)
+          { wch: 26 }, // Nguồn kinh phí (*)
+          { wch: 32 }, // Phòng ban tiếp nhận (*)
+          { wch: 44 }, // Vị trí cụ thể (*)
+          { wch: 28 }, // Người chịu trách nhiệm (*)
+          { wch: 28 }, // Người sử dụng trực tiếp (*)
+          { wch: 24 }, // Tình trạng ban đầu (*)
+          { wch: 24 }, // Trạng thái ban đầu (*)
+          { wch: 28 }, // Mức độ phù hợp đào tạo
+          { wch: 26 }, // Tình trạng bảo trì ban đầu
+          { wch: 36 }, // Thông số kỹ thuật / Cấu hình
+          { wch: 34 }, // Lý do không phù hợp đào tạo
+          { wch: 42 }  // Ghi chú thêm
         ]
       },
       {
         name: 'HuongDan_NhapLieu',
         data: instructionsRows,
         colWidths: [
-          { wch: 6 },
-          { wch: 28 },
+          { wch: 10 },
+          { wch: 32 },
           { wch: 20 },
-          { wch: 22 },
-          { wch: 70 },
-          { wch: 40 }
+          { wch: 34 },
+          { wch: 95 }
         ]
       },
       {
@@ -484,11 +526,16 @@ export default function AssetInbound({ setActiveTab }) {
         data: referenceRows,
         colWidths: [
           { wch: 6 },
+          { wch: 26 },
+          { wch: 24 },
           { wch: 28 },
-          { wch: 22 },
-          { wch: 22 },
+          { wch: 34 },
           { wch: 28 },
-          { wch: 36 }
+          { wch: 48 },
+          { wch: 24 },
+          { wch: 24 },
+          { wch: 30 },
+          { wch: 26 }
         ]
       }
     ], 'Mau_Nhap_Tai_San_Chuan.xlsx');
@@ -527,115 +574,228 @@ export default function AssetInbound({ setActiveTab }) {
       const jsonList = await parseExcelFile(file);
 
       if (!jsonList || jsonList.length === 0) {
-        alert('Tập tin Excel trống hoặc không có dòng dữ liệu hợp lệ.');
+        alert('Tập tin Excel chưa có dòng dữ liệu nào. Vui lòng nhập thông tin tài sản từ dòng 2 tại sheet DanhSach_NhapTaiSan!');
         setIsImporting(false);
         return;
       }
 
-      // Filter out empty rows (where neither name nor code is filled)
-      const validRows = jsonList.filter(row => {
-        const name = extractVal(row, ['Tên tài sản (*)', 'Tên tài sản', 'Tên TS', 'Tên', 'name']);
-        const code = extractVal(row, ['Mã tài sản', 'Mã tài sản (*)', 'Mã TS', 'Mã', 'code']);
-        return Boolean(name || code);
-      });
+      // Lọc bỏ các dòng trống hoàn toàn (giữ nguyên số thứ tự dòng thực tế trên Excel = index + 2)
+      const nonEmptyRows = jsonList
+        .map((row, idx) => ({ row, excelRow: idx + 2 }))
+        .filter(({ row }) =>
+          Object.values(row).some(val => val !== undefined && val !== null && String(val).trim() !== '')
+        );
 
-      if (validRows.length === 0) {
-        alert('Tập tin Excel không có dòng dữ liệu tài sản hợp lệ nào để nhập.');
+      if (nonEmptyRows.length === 0) {
+        alert('Tập tin Excel không có dòng dữ liệu tài sản nào để nhập. Vui lòng nhập dữ liệu bắt đầu từ dòng 2!');
         setIsImporting(false);
         return;
       }
 
-      const formatted = validRows.map((row, idx) => {
-        const userCode = extractVal(row, ['Mã tài sản', 'Mã tài sản (*)', 'Mã TS', 'Mã', 'code']);
-        const generatedCode = userCode || `TS-${new Date().getFullYear()}-${String(assets.length + idx + 1).padStart(4, '0')}`;
+      const parseValidYear = (raw) => {
+        if (!raw) return null;
+        const match = String(raw).match(/\b(19\d{2}|20\d{2})\b/);
+        if (match) return Number(match[1]);
+        const n = Number(raw);
+        if (!isNaN(n) && n >= 1990 && n <= 2100) return Math.floor(n);
+        return null;
+      };
+
+      // Kiểm tra đầy đủ 13 trường thông tin bắt buộc (*) trên từng dòng
+      const rowErrors = [];
+      const parsedRows = nonEmptyRows.map(({ row, excelRow }) => {
+        const missingFields = [];
+
+        const rawName = cleanText(extractVal(row, ['Tên tài sản (*)', 'Tên tài sản', 'Tên TS', 'Tên', 'name']));
+        if (!rawName) missingFields.push('Tên tài sản (*)');
+
+        const rawType = cleanText(extractVal(row, ['Loại tài sản (*)', 'Loại tài sản', 'Loại TS', 'Nhóm tài sản', 'type']));
+        if (!rawType) missingFields.push('Loại tài sản (*)');
+
+        const rawQty = extractVal(row, ['Số lượng (*)', 'Số lượng', 'SL', 'quantity']);
+        const parsedQty = Number(rawQty);
+        if (!rawQty || isNaN(parsedQty) || parsedQty <= 0) {
+          missingFields.push('Số lượng (*)');
+        }
+
+        const rawUnit = cleanText(extractVal(row, ['Đơn vị tính (*)', 'Đơn vị tính', 'ĐVT', 'Đơn vị', 'unit']));
+        if (!rawUnit) missingFields.push('Đơn vị tính (*)');
+
+        const rawCost = extractVal(row, ['Đơn giá (VNĐ) (*)', 'Đơn giá (VNĐ)', 'Đơn giá', 'Nguyên giá (VNĐ) (*)', 'Nguyên giá (VNĐ)', 'Nguyên giá', 'Giá mua', 'cost']);
+        const cleanCostStr = rawCost !== '' ? String(rawCost).replace(/[.,\sđ₫VNĐvnd]/gi, '') : '';
+        const parsedCost = cleanCostStr !== '' ? Number(cleanCostStr) : NaN;
+        if (rawCost === '' || cleanCostStr === '' || isNaN(parsedCost) || parsedCost < 0) {
+          missingFields.push('Đơn giá (VNĐ) (*)');
+        }
 
         const rawYear = extractVal(row, ['Năm nhập kho (*)', 'Năm nhập (*)', 'Năm nhập kho', 'Năm nhập', 'Năm mua', 'Ngày nhập', 'importYear']);
-        let impYear = new Date().getFullYear();
-        if (rawYear) {
-          const match = String(rawYear).match(/\b(19\d{2}|20\d{2})\b/);
-          if (match) {
-            impYear = Number(match[1]);
-          } else {
-            const n = Number(rawYear);
-            if (!isNaN(n) && n >= 1990 && n <= 2100) impYear = n;
-          }
+        const parsedImpYear = parseValidYear(rawYear);
+        if (!parsedImpYear) {
+          missingFields.push('Năm nhập kho (*)');
         }
+
+        const rawFunding = cleanText(extractVal(row, ['Nguồn kinh phí (*)', 'Nguồn kinh phí', 'Nguồn vốn', 'fundingSource']));
+        if (!rawFunding) missingFields.push('Nguồn kinh phí (*)');
+
+        const rawDept = cleanText(extractVal(row, ['Phòng ban tiếp nhận (*)', 'Phòng ban (*)', 'Phòng ban tiếp nhận', 'Phòng ban', 'Phòng/Ban tiếp nhận', 'Phòng/Ban', 'Đơn vị quản lý', 'Đơn vị', 'department']));
+        if (!rawDept) missingFields.push('Phòng ban tiếp nhận (*)');
+
+        const rawLocation = cleanText(extractVal(row, ['Vị trí cụ thể (*)', 'Vị trí cụ thể', 'Vị trí lắp đặt (*)', 'Vị trí lắp đặt', 'Vị trí (*)', 'Vị trí', 'Địa điểm', 'location']));
+        if (!rawLocation) missingFields.push('Vị trí cụ thể (*)');
+
+        const rawResponsible = cleanText(extractVal(row, ['Người chịu trách nhiệm (*)', 'Người chịu trách nhiệm', 'Người chịu trách nhiệm chính (*)', 'Người chịu trách nhiệm chính', 'Người quản lý', 'responsiblePerson']));
+        if (!rawResponsible) missingFields.push('Người chịu trách nhiệm (*)');
+
+        const rawCurrentUser = cleanText(extractVal(row, ['Người sử dụng trực tiếp (*)', 'Người sử dụng trực tiếp', 'Người sử dụng (*)', 'Người sử dụng', 'currentUser']));
+        if (!rawCurrentUser) missingFields.push('Người sử dụng trực tiếp (*)');
+
+        const rawCondition = cleanText(extractVal(row, ['Tình trạng ban đầu (*)', 'Tình trạng (*)', 'Tình trạng ban đầu', 'Tình trạng', 'condition']));
+        if (!rawCondition) missingFields.push('Tình trạng ban đầu (*)');
+
+        const rawStatus = cleanText(extractVal(row, ['Trạng thái ban đầu (*)', 'Trạng thái (*)', 'Trạng thái ban đầu', 'Trạng thái', 'status']));
+        if (!rawStatus) missingFields.push('Trạng thái ban đầu (*)');
+
+        if (missingFields.length > 0) {
+          rowErrors.push(`- Dòng ${excelRow}: Thiếu/chưa hợp lệ [${missingFields.join(', ')}]`);
+        }
+
+        return {
+          row,
+          rawName,
+          rawType,
+          quantity: Math.max(1, Math.floor(parsedQty) || 1),
+          rawUnit,
+          cost: parsedCost || 0,
+          impYear: parsedImpYear || new Date().getFullYear(),
+          rawFunding,
+          rawDept,
+          rawLocation,
+          rawResponsible,
+          rawCurrentUser,
+          rawCondition,
+          rawStatus
+        };
+      });
+
+      if (rowErrors.length > 0) {
+        const previewErrors = rowErrors.slice(0, 10).join('\n');
+        const moreText = rowErrors.length > 10 ? `\n... và ${rowErrors.length - 10} dòng khác.` : '';
+        alert(
+          `Không thể nhập file Excel do thiếu thông tin bắt buộc (*):\n\n${previewErrors}${moreText}\n\nVui lòng điền đầy đủ tất cả các cột có dấu (*) rồi tải lên lại!`
+        );
+        setIsImporting(false);
+        return;
+      }
+
+      const currentYear = new Date().getFullYear();
+      const yearPrefix = `TS-${currentYear}-`;
+      const usedCodes = new Set(assets.map(a => cleanText(a.code).toUpperCase()).filter(Boolean));
+      let nextSeq = 1;
+      assets.forEach(a => {
+        if (a.code && a.code.startsWith(yearPrefix)) {
+          const n = parseInt(a.code.replace(yearPrefix, ''), 10);
+          if (!isNaN(n) && n >= nextSeq) nextSeq = n + 1;
+        }
+      });
+
+      const formatted = parsedRows.map((item) => {
+        const { row } = item;
+        const userCode = cleanText(extractVal(row, ['Mã tài sản', 'Mã tài sản (*)', 'Mã TS', 'Mã', 'code']));
+        let generatedCode = userCode;
+        if (!generatedCode) {
+          let candidate = `${yearPrefix}${String(nextSeq).padStart(4, '0')}`;
+          while (usedCodes.has(candidate.toUpperCase())) {
+            nextSeq += 1;
+            candidate = `${yearPrefix}${String(nextSeq).padStart(4, '0')}`;
+          }
+          generatedCode = candidate;
+          nextSeq += 1;
+        }
+        usedCodes.add(generatedCode.toUpperCase());
 
         const rawExp = extractVal(row, ['Năm xuất kho', 'Năm xuất', 'exportYear']);
-        let expYear = null;
-        if (rawExp) {
-          const match = String(rawExp).match(/\b(19\d{2}|20\d{2})\b/);
-          if (match) {
-            expYear = Number(match[1]);
-          } else {
-            const n = Number(rawExp);
-            if (!isNaN(n) && n >= 1990 && n <= 2100) expYear = n;
-          }
-        }
+        const expYear = parseValidYear(rawExp) || item.impYear;
 
         const lifespanRaw = extractVal(row, ['Thời gian SD (Năm)', 'Thời gian sử dụng (Năm)', 'Hạn SD (Năm)', 'Thời gian sử dụng', 'Khấu hao (năm)', 'lifespanYears']);
-        const lifespanVal = (lifespanRaw !== '' && !isNaN(Number(lifespanRaw)))
+        const lifespanVal = (lifespanRaw !== '' && !isNaN(Number(lifespanRaw)) && Number(lifespanRaw) > 0)
           ? Number(lifespanRaw)
           : null;
 
-        const rawCost = extractVal(row, ['Đơn giá (VNĐ) (*)', 'Đơn giá (VNĐ)', 'Đơn giá', 'Nguyên giá (VNĐ) (*)', 'Nguyên giá (VNĐ)', 'Nguyên giá', 'Giá mua', 'cost']);
-        const cleanCost = typeof rawCost === 'string' ? rawCost.replace(/[.,\sđVNĐvnd]/g, '') : rawCost;
-        const cost = Number(cleanCost) || 0;
-
-        const rawQty = extractVal(row, ['Số lượng (*)', 'Số lượng', 'SL', 'quantity']);
-        const quantity = Math.max(1, Number(rawQty) || 1);
-
-        const deptName = extractVal(row, ['Phòng ban tiếp nhận (*)', 'Phòng ban (*)', 'Phòng ban tiếp nhận', 'Phòng ban', 'Phòng/Ban tiếp nhận', 'Phòng/Ban', 'Đơn vị quản lý', 'Đơn vị', 'department']) || (departments[0]?.name || 'Phòng Hành chính - Quản trị');
-        const matchedDept = departments.find(d => 
-          d.name.trim().toLowerCase() === deptName.trim().toLowerCase() ||
-          d.id.trim().toLowerCase() === deptName.trim().toLowerCase()
+        const matchedDept = departments.find(d =>
+          cleanText(d.name).toLowerCase() === item.rawDept.toLowerCase() ||
+          cleanText(d.id).toLowerCase() === item.rawDept.toLowerCase()
         );
-        const departmentId = matchedDept ? matchedDept.id : (departments[0]?.id || 'pb-hcqt');
-        const finalDeptName = matchedDept ? matchedDept.name : deptName;
+        const departmentId = matchedDept ? matchedDept.id : '';
+        const finalDeptName = matchedDept ? matchedDept.name : item.rawDept;
 
-        const fundingSource = extractVal(row, ['Nguồn kinh phí (*)', 'Nguồn kinh phí', 'Nguồn vốn', 'fundingSource']) || 'Ngân sách Nhà nước cấp';
-
-        const responsiblePerson = extractVal(row, ['Người chịu trách nhiệm', 'Người chịu trách nhiệm chính', 'Người quản lý', 'responsiblePerson']) || (matchedDept?.manager || currentUser?.name || 'Thủ kho');
-
-        const userPerson = extractVal(row, ['Người sử dụng trực tiếp', 'Người sử dụng', 'currentUser']) || responsiblePerson || 'Chưa bàn giao';
-
-        const rawName = extractVal(row, ['Tên tài sản (*)', 'Tên tài sản', 'Tên TS', 'Tên', 'name']);
-        const name = cleanText(rawName) || 'Tài sản nhập Excel';
-        const rawType = extractVal(row, ['Loại tài sản (*)', 'Loại tài sản', 'Loại TS', 'Nhóm tài sản', 'type']);
-        const type = cleanText(rawType) || assetTypeOptions[0] || 'Thiết bị CNTT';
         const brand = cleanText(extractVal(row, ['Nhãn hiệu / Hãng SX', 'Nhãn hiệu', 'Hãng sản xuất', 'Hãng SX', 'Thương hiệu', 'brand']));
-        const unit = cleanText(extractVal(row, ['Đơn vị tính (*)', 'Đơn vị tính', 'ĐVT', 'Đơn vị', 'unit'])) || 'Cái';
-        const locationPath = cleanText(extractVal(row, ['Vị trí cụ thể', 'Vị trí lắp đặt', 'Vị trí', 'Địa điểm', 'location'])) || 'Cơ sở 1 > Khu A > Tầng 1 > Kho Tổng CS1';
-        const rawCondition = extractVal(row, ['Tình trạng ban đầu (*)', 'Tình trạng (*)', 'Tình trạng ban đầu', 'Tình trạng', 'condition']);
-        const condition = canonicalCondition(rawCondition) || conditionOptions[0] || 'Tốt';
-        const rawStatus = extractVal(row, ['Trạng thái ban đầu (*)', 'Trạng thái (*)', 'Trạng thái ban đầu', 'Trạng thái', 'status']);
-        const status = canonicalStatus(rawStatus) || statusOptions[0] || 'Đang sử dụng';
-        const notes = cleanText(extractVal(row, ['Ghi chú thêm', 'Ghi chú', 'notes'])) || 'Nhập từ file Excel';
+        const condition = canonicalCondition(item.rawCondition) || item.rawCondition;
+        const status = canonicalStatus(item.rawStatus) || item.rawStatus;
+
+        const rawSuitability = cleanText(extractVal(row, ['Mức độ phù hợp đào tạo', 'Đánh giá đào tạo', 'Phù hợp đào tạo', 'trainingSuitability']));
+        let trainingSuitability = 'Phù hợp đào tạo';
+        if (rawSuitability) {
+          const sLower = rawSuitability.toLowerCase();
+          if (sLower.includes('lạc hậu') || sLower.includes('không phù hợp')) {
+            trainingSuitability = 'Lạc hậu / Không phù hợp đào tạo';
+          } else if (sLower.includes('nâng cấp')) {
+            trainingSuitability = 'Cần nâng cấp';
+          } else if (sLower.includes('phù hợp')) {
+            trainingSuitability = 'Phù hợp đào tạo';
+          } else {
+            trainingSuitability = rawSuitability;
+          }
+        }
+
+        const rawMaintenance = cleanText(extractVal(row, ['Tình trạng bảo trì ban đầu', 'Tình trạng bảo trì', 'Bảo trì', 'maintenanceStatus']));
+        let maintenanceStatus = 'Bình thường';
+        if (rawMaintenance) {
+          const mLower = rawMaintenance.toLowerCase();
+          if (mLower.includes('không thể sửa')) {
+            maintenanceStatus = 'Hỏng không thể sửa';
+          } else if (mLower.includes('chờ sửa')) {
+            maintenanceStatus = 'Hỏng chờ sửa chữa';
+          } else if (mLower.includes('bảo dưỡng')) {
+            maintenanceStatus = 'Cần bảo dưỡng định kỳ';
+          } else if (mLower.includes('bình thường')) {
+            maintenanceStatus = 'Bình thường';
+          } else {
+            maintenanceStatus = rawMaintenance;
+          }
+        }
+
+        const technicalSpecs = cleanText(extractVal(row, ['Thông số kỹ thuật / Cấu hình', 'Thông số kỹ thuật', 'Cấu hình kỹ thuật', 'Cấu hình', 'technicalSpecs']));
+        const obsoleteReason = cleanText(extractVal(row, ['Lý do không phù hợp đào tạo', 'Lý do lạc hậu', 'Lý do không phù hợp', 'obsoleteReason']));
+        const notes = cleanText(extractVal(row, ['Ghi chú thêm', 'Ghi chú', 'notes']));
 
         return {
-          code: cleanText(generatedCode),
-          name,
-          type,
+          code: generatedCode,
+          name: item.rawName,
+          type: item.rawType,
           brand,
-          quantity,
-          unit,
-          importYear: impYear,
-          purchaseYear: impYear,
+          quantity: item.quantity,
+          unit: item.rawUnit,
+          importYear: item.impYear,
+          purchaseYear: item.impYear,
           exportYear: expYear,
-          purchaseDate: `${impYear}-01-01`,
-          importDate: `${impYear}-01-01`,
-          cost,
+          purchaseDate: `${item.impYear}-01-01`,
+          importDate: `${item.impYear}-01-01`,
+          cost: item.cost,
           lifespanYears: lifespanVal,
-          fundingSource: cleanText(fundingSource),
+          fundingSource: item.rawFunding,
           departmentId: cleanText(departmentId),
           departmentName: cleanText(finalDeptName),
-          locationPath,
-          responsiblePerson: cleanText(responsiblePerson),
-          currentUser: cleanText(userPerson),
+          locationPath: item.rawLocation,
+          responsiblePerson: item.rawResponsible,
+          currentUser: item.rawCurrentUser,
           condition,
           status,
+          trainingSuitability,
+          maintenanceStatus,
+          technicalSpecs,
+          obsoleteReason,
           notes,
-          qrValue: cleanText(generatedCode)
+          qrValue: generatedCode
         };
       });
 
@@ -653,6 +813,24 @@ export default function AssetInbound({ setActiveTab }) {
     }
   };
 
+
+  if (!permissions?.canCreateAsset) {
+    return (
+      <div className="page-body" style={{ textAlign: 'center', padding: '60px 20px' }}>
+        <div style={{
+          width: 64, height: 64, borderRadius: '50%', background: '#fee2e2',
+          color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          margin: '0 auto 16px'
+        }}>
+          <Shield size={32} />
+        </div>
+        <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>Chưa Được Cấp Quyền Nhập Tài Sản</h2>
+        <p style={{ color: '#64748b', maxWidth: 460, margin: '8px auto 0' }}>
+          Tài khoản của bạn chưa được bật quyền <strong>Thêm tài sản mới / Nhập Excel</strong> trong Ma trận phân quyền.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="page-body">
@@ -863,13 +1041,13 @@ export default function AssetInbound({ setActiveTab }) {
               </div>
 
               <div className="form-group">
-                <label className="form-label">Năm xuất kho (nếu có)</label>
+                <label className="form-label">Năm xuất kho</label>
                 <input
                   type="number"
                   className="form-input"
                   min="1990"
                   max="2100"
-                  placeholder="Để trống nếu chưa xuất"
+                  placeholder="Để trống = lấy theo năm nhập kho"
                   value={formData.exportYear}
                   onChange={(e) => setFormData({ ...formData, exportYear: e.target.value })}
                 />
@@ -920,7 +1098,12 @@ export default function AssetInbound({ setActiveTab }) {
                   className="form-select"
                   value={formData.departmentId}
                   onChange={handleDeptChange}
+                  disabled={!permissions?.isSuperAdmin}
+                  title={!permissions?.isSuperAdmin ? `Cố định theo phòng/ban được phân quyền: ${formData.departmentName}` : ''}
                 >
+                  {!permissions?.isSuperAdmin && !departments.some(d => d.id === formData.departmentId) && formData.departmentName && (
+                    <option value={formData.departmentId}>{formData.departmentName}</option>
+                  )}
                   {departments.map(d => (
                     <option key={d.id} value={d.id}>{d.name}</option>
                   ))}
@@ -928,41 +1111,37 @@ export default function AssetInbound({ setActiveTab }) {
               </div>
 
               <div className="form-group">
-                <label className="form-label">Vị trí lắp đặt cụ thể</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="VD: Cơ sở 1 > Khu C > Tầng 4 > Lab C4.02"
+                <LocationTreeSelector
+                  label="Vị trí cụ thể (*)"
                   value={formData.locationPath}
-                  onChange={(e) => setFormData({ ...formData, locationPath: e.target.value })}
-                  list="inbound-location-list"
+                  onChange={(val) => setFormData({ ...formData, locationPath: val })}
+                  placeholder="VD: Cơ sở 1 > Khu C > Tầng 4 > Lab C4.02"
+                  required
+                  marginBottom={0}
                 />
-                <datalist id="inbound-location-list">
-                  {locationSuggestions.map(loc => (
-                    <option key={loc} value={loc} />
-                  ))}
-                </datalist>
               </div>
 
               <div className="form-group">
-                <label className="form-label">Người chịu trách nhiệm chính</label>
+                <label className="form-label">Người chịu trách nhiệm (*)</label>
                 <input
                   type="text"
                   className="form-input"
                   placeholder="VD: ThS. Lê Hoàng Long..."
                   value={formData.responsiblePerson}
                   onChange={(e) => setFormData({ ...formData, responsiblePerson: e.target.value })}
+                  required
                 />
               </div>
 
               <div className="form-group">
-                <label className="form-label">Người sử dụng trực tiếp</label>
+                <label className="form-label">Người sử dụng trực tiếp (*)</label>
                 <input
                   type="text"
                   className="form-input"
                   placeholder="VD: Nguyễn Thị Hoa..."
                   value={formData.currentUser}
                   onChange={(e) => setFormData({ ...formData, currentUser: e.target.value })}
+                  required
                 />
               </div>
 

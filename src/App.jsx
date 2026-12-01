@@ -33,7 +33,7 @@ const VALID_TABS = new Set([
 ]);
 
 function MainApplication() {
-  const { isLoggedIn, currentUser } = useAuth();
+  const { isLoggedIn, currentUser, permissions } = useAuth();
   const [activeTab, setActiveTabState] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab');
@@ -137,17 +137,19 @@ function MainApplication() {
           <span>Tài sản</span>
         </button>
 
-        <button
-          type="button"
-          className={`mobile-nav-item ${activeTab === 'inventory-slips' ? 'active' : ''}`}
-          onClick={() => {
-            setActiveTab('inventory-slips');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        >
-          <Tags size={19} />
-          <span>Phiếu KK</span>
-        </button>
+        {(permissions?.isSuperAdmin || permissions?.canCreateInventorySlip) && (
+          <button
+            type="button"
+            className={`mobile-nav-item ${activeTab === 'inventory-slips' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('inventory-slips');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
+            <Tags size={19} />
+            <span>Phiếu KK</span>
+          </button>
+        )}
 
         <button
           type="button"

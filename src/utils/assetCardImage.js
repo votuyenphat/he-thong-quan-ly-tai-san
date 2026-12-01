@@ -104,7 +104,7 @@ export async function generateAssetCardImageDataUrl(asset) {
     asset.importYear ||
     asset.purchaseYear ||
     (asset.purchaseDate ? String(asset.purchaseDate).slice(0, 4) : '---');
-  const exportYearText = asset.exportYear ? String(asset.exportYear) : 'Chưa xuất (Đang quản lý)';
+  const exportYearText = String(asset.exportYear || importYear || '---');
   const lifespanText = asset.lifespanYears ? `${asset.lifespanYears} năm` : 'Vô hạn (Không giới hạn)';
   const fundingSource = cleanText(asset.fundingSource) || '---';
   const deptName = cleanText(asset.departmentName) || '---';
@@ -170,7 +170,7 @@ export async function generateAssetCardImageDataUrl(asset) {
       right: {
         label: 'NĂM XUẤT KHO',
         value: exportYearText,
-        color: asset.exportYear ? '#ea580c' : '#15803d'
+        color: '#0f172a'
       }
     },
     {

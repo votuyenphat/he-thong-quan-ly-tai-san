@@ -259,27 +259,30 @@ export default function AssetList({ setActiveTab }) {
 
   // Export to Excel (cleaned of model, serial, supplier, invoice, etc.)
   const handleExportExcel = () => {
-    const exportData = filteredAssets.map((a, idx) => ({
-      'STT': idx + 1,
-      'Mã tài sản': a.code,
-      'Tên tài sản': a.name,
-      'Loại tài sản': a.type,
-      'Nhãn hiệu': a.brand,
-      'Năm nhập': a.importYear || a.purchaseYear || (a.purchaseDate ? String(a.purchaseDate).slice(0, 4) : ''),
-      'Năm xuất': a.exportYear || '',
-      'Số lượng': a.quantity || 1,
-      'Đơn vị tính': a.unit || 'Cái',
-      'Đơn vị quản lý': a.departmentName,
-      'Vị trí cụ thể': a.locationPath,
-      'Người chịu trách nhiệm': a.responsiblePerson,
-      'Người sử dụng': a.currentUser,
-      'Đơn giá (VNĐ)': a.cost,
-      'Tổng giá trị (VNĐ)': (Number(a.cost) || 0) * (Number(a.quantity) || 1),
-      'Hạn SD (Năm)': a.lifespanYears ? a.lifespanYears : 'Vô hạn',
-      'Tình trạng': a.condition,
-      'Trạng thái': a.status,
-      'Ghi chú': a.notes
-    }));
+    const exportData = filteredAssets.map((a, idx) => {
+      const impY = a.importYear || a.purchaseYear || (a.purchaseDate ? String(a.purchaseDate).slice(0, 4) : '');
+      return {
+        'STT': idx + 1,
+        'Mã tài sản': a.code,
+        'Tên tài sản': a.name,
+        'Loại tài sản': a.type,
+        'Nhãn hiệu': a.brand,
+        'Năm nhập': impY,
+        'Năm xuất': a.exportYear || impY,
+        'Số lượng': a.quantity || 1,
+        'Đơn vị tính': a.unit || 'Cái',
+        'Đơn vị quản lý': a.departmentName,
+        'Vị trí cụ thể': a.locationPath,
+        'Người chịu trách nhiệm': a.responsiblePerson,
+        'Người sử dụng': a.currentUser,
+        'Đơn giá (VNĐ)': a.cost,
+        'Tổng giá trị (VNĐ)': (Number(a.cost) || 0) * (Number(a.quantity) || 1),
+        'Hạn SD (Năm)': a.lifespanYears ? a.lifespanYears : 'Vô hạn',
+        'Tình trạng': a.condition,
+        'Trạng thái': a.status,
+        'Ghi chú': a.notes
+      };
+    });
     exportToExcel(exportData, `Danh_Muc_Tai_San_${new Date().getFullYear()}.xlsx`);
   };
 

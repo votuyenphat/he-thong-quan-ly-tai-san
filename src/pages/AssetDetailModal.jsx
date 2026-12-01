@@ -198,8 +198,8 @@ export default function AssetDetailModal({ isOpen, onClose, asset, onOpenQR }) {
             </div>
             <div>
               <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Năm xuất kho</div>
-              <div style={{ fontWeight: 600, color: asset.exportYear ? '#ea580c' : '#059669' }}>
-                {asset.exportYear ? asset.exportYear : 'Chưa xuất (Đang quản lý)'}
+              <div style={{ fontWeight: 600, color: '#0f172a' }}>
+                {asset.exportYear || asset.importYear || asset.purchaseYear || (asset.purchaseDate ? String(asset.purchaseDate).slice(0, 4) : '---')}
               </div>
             </div>
             <div>

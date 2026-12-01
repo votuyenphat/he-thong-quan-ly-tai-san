@@ -83,10 +83,18 @@ export default function UserManagement() {
 
   // Mở modal sửa quyền
   const handleOpenEditPerms = (user) => {
+    const existingPerms = user.permissions || {};
     setTargetUser(user);
     setFormData({
       ...formData,
-      permissions: { ...(user.permissions || DEFAULT_PERMISSIONS) }
+      permissions: {
+        ...DEFAULT_PERMISSIONS,
+        ...existingPerms,
+        asset_print_qr: existingPerms.asset_print_qr !== false,
+        inventory_slip_create: existingPerms.inventory_slip_create !== false,
+        asset_export: existingPerms.asset_export !== false,
+        transfer_propose: existingPerms.transfer_propose !== false
+      }
     });
     setErrorMsg('');
     setSuccessMsg('');
@@ -359,9 +367,29 @@ export default function UserManagement() {
                               Xóa TS
                             </span>
                           )}
-                          {user.permissions?.transfer_propose && (
+                          {user.permissions?.asset_print_qr !== false && (
+                            <span style={{ fontSize: '0.68rem', background: '#ecfeff', color: '#0e7490', padding: '2px 6px', borderRadius: 4 }}>
+                              In QR
+                            </span>
+                          )}
+                          {user.permissions?.inventory_slip_create !== false && (
+                            <span style={{ fontSize: '0.68rem', background: '#dcfce7', color: '#15803d', padding: '2px 6px', borderRadius: 4 }}>
+                              Tạo phiếu KK
+                            </span>
+                          )}
+                          {user.permissions?.asset_export !== false && (
+                            <span style={{ fontSize: '0.68rem', background: '#eef2ff', color: '#4338ca', padding: '2px 6px', borderRadius: 4 }}>
+                              BC phòng/ban
+                            </span>
+                          )}
+                          {user.permissions?.transfer_propose !== false && (
                             <span style={{ fontSize: '0.68rem', background: '#f3e8ff', color: '#7e22ce', padding: '2px 6px', borderRadius: 4 }}>
                               Đề xuất chuyển
+                            </span>
+                          )}
+                          {user.permissions?.recall_propose && (
+                            <span style={{ fontSize: '0.68rem', background: '#f1f5f9', color: '#334155', padding: '2px 6px', borderRadius: 4 }}>
+                              Đề xuất thu hồi
                             </span>
                           )}
                           {user.permissions?.liquidation_propose && (
@@ -528,39 +556,66 @@ export default function UserManagement() {
                   Ma Trận Phân Quyền Chi Tiết Cho Phòng Ban:
                 </label>
 
-                <div className="form-grid-2" style={{ gap: 8, background: '#f8fafc', padding: 12, borderRadius: 10, border: '1px solid #e2e8f0' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={formData.permissions.asset_create} onChange={() => togglePermission('asset_create')} />
-                    <span>Thêm tài sản mới / Nhập Excel</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={formData.permissions.asset_edit} onChange={() => togglePermission('asset_edit')} />
-                    <span>Chỉnh sửa thông tin tài sản</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={formData.permissions.asset_delete} onChange={() => togglePermission('asset_delete')} />
-                    <span style={{ color: '#dc2626' }}>Xóa tài sản khỏi danh mục</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={formData.permissions.asset_print_qr} onChange={() => togglePermission('asset_print_qr')} />
-                    <span>In tem nhãn mã QR</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={formData.permissions.asset_export} onChange={() => togglePermission('asset_export')} />
-                    <span>Xuất báo cáo Excel</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={formData.permissions.transfer_propose} onChange={() => togglePermission('transfer_propose')} />
-                    <span>Đề xuất Điều chuyển tài sản</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={formData.permissions.recall_propose} onChange={() => togglePermission('recall_propose')} />
-                    <span>Đề xuất Thu hồi tài sản</span>
-                  </label>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={formData.permissions.liquidation_propose} onChange={() => togglePermission('liquidation_propose')} />
-                    <span>Đề xuất Thanh lý tài sản</span>
-                  </label>
+                <div style={{ background: '#f8fafc', padding: 12, borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                  <div className="form-grid-2" style={{ gap: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(formData.permissions.asset_create)} onChange={() => togglePermission('asset_create')} />
+                      <span>Thêm tài sản mới / Nhập Excel</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(formData.permissions.asset_edit)} onChange={() => togglePermission('asset_edit')} />
+                      <span>Chỉnh sửa thông tin tài sản</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(formData.permissions.asset_delete)} onChange={() => togglePermission('asset_delete')} />
+                      <span style={{ color: '#dc2626' }}>Xóa tài sản khỏi danh mục</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(formData.permissions.asset_print_qr)} onChange={() => togglePermission('asset_print_qr')} />
+                      <span>In tem nhãn mã QR</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(formData.permissions.inventory_slip_create)} onChange={() => togglePermission('inventory_slip_create')} />
+                      <span style={{ color: '#15803d', fontWeight: 600 }}>Tạo phiếu kiểm kê</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(formData.permissions.asset_export)} onChange={() => togglePermission('asset_export')} />
+                      <span>Xuất báo cáo Excel (phòng/ban phụ trách)</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(formData.permissions.transfer_propose)} onChange={() => togglePermission('transfer_propose')} />
+                      <span>Đề xuất Điều chuyển tài sản</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(formData.permissions.recall_propose)} onChange={() => togglePermission('recall_propose')} />
+                      <span>Đề xuất Thu hồi tài sản</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(formData.permissions.liquidation_propose)} onChange={() => togglePermission('liquidation_propose')} />
+                      <span>Đề xuất Thanh lý tài sản</span>
+                    </label>
+                  </div>
+
+                  {/* Quy tắc giới hạn quyền cố định đối với tài khoản phòng ban */}
+                  <div style={{
+                    marginTop: 10,
+                    paddingTop: 10,
+                    borderTop: '1px dashed #cbd5e1',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 5,
+                    fontSize: '0.76rem',
+                    color: '#475569'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Eye size={13} color="#2563eb" style={{ flexShrink: 0 }} />
+                      <span><strong>Cây Phòng/Ban & Vị trí (4 Cấp):</strong> Chỉ được xem (không được chỉnh sửa)</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <Lock size={13} color="#d97706" style={{ flexShrink: 0 }} />
+                      <span><strong>Báo cáo & Xuất dữ liệu:</strong> Chỉ báo cáo phòng/ban được phân quyền</span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -606,37 +661,61 @@ export default function UserManagement() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, background: '#f8fafc', padding: 14, borderRadius: 10, border: '1px solid #e2e8f0', marginBottom: 18 }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={formData.permissions.asset_create} onChange={() => togglePermission('asset_create')} />
+                <input type="checkbox" checked={Boolean(formData.permissions.asset_create)} onChange={() => togglePermission('asset_create')} />
                 <span>Thêm tài sản mới / Nhập từ Excel vào phòng</span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={formData.permissions.asset_edit} onChange={() => togglePermission('asset_edit')} />
+                <input type="checkbox" checked={Boolean(formData.permissions.asset_edit)} onChange={() => togglePermission('asset_edit')} />
                 <span>Chỉnh sửa thông tin tài sản</span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={formData.permissions.asset_delete} onChange={() => togglePermission('asset_delete')} />
+                <input type="checkbox" checked={Boolean(formData.permissions.asset_delete)} onChange={() => togglePermission('asset_delete')} />
                 <span style={{ color: '#dc2626', fontWeight: 600 }}>Xóa tài sản khỏi danh mục phòng</span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={formData.permissions.asset_print_qr} onChange={() => togglePermission('asset_print_qr')} />
+                <input type="checkbox" checked={Boolean(formData.permissions.asset_print_qr)} onChange={() => togglePermission('asset_print_qr')} />
                 <span>In tem nhãn mã QR</span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={formData.permissions.asset_export} onChange={() => togglePermission('asset_export')} />
-                <span>Xuất danh sách ra file Excel</span>
+                <input type="checkbox" checked={Boolean(formData.permissions.inventory_slip_create)} onChange={() => togglePermission('inventory_slip_create')} />
+                <span style={{ color: '#15803d', fontWeight: 600 }}>Tạo phiếu kiểm kê (phòng/ban được phân quyền)</span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={formData.permissions.transfer_propose} onChange={() => togglePermission('transfer_propose')} />
+                <input type="checkbox" checked={Boolean(formData.permissions.asset_export)} onChange={() => togglePermission('asset_export')} />
+                <span>Xuất báo cáo Excel (chỉ phòng/ban được phân quyền)</span>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
+                <input type="checkbox" checked={Boolean(formData.permissions.transfer_propose)} onChange={() => togglePermission('transfer_propose')} />
                 <span>Tạo phiếu đề xuất Điều chuyển tài sản</span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={formData.permissions.recall_propose} onChange={() => togglePermission('recall_propose')} />
+                <input type="checkbox" checked={Boolean(formData.permissions.recall_propose)} onChange={() => togglePermission('recall_propose')} />
                 <span>Gửi đề xuất Thu hồi tài sản</span>
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
-                <input type="checkbox" checked={formData.permissions.liquidation_propose} onChange={() => togglePermission('liquidation_propose')} />
+                <input type="checkbox" checked={Boolean(formData.permissions.liquidation_propose)} onChange={() => togglePermission('liquidation_propose')} />
                 <span>Gửi đề xuất Thanh lý tài sản</span>
               </label>
+
+              <div style={{
+                marginTop: 6,
+                paddingTop: 10,
+                borderTop: '1px dashed #cbd5e1',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+                fontSize: '0.775rem',
+                color: '#475569'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Eye size={13} color="#2563eb" style={{ flexShrink: 0 }} />
+                  <span><strong>Cây Phòng/Ban & Vị trí (4 Cấp):</strong> Chỉ được xem (không được thêm/sửa/xóa)</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Lock size={13} color="#d97706" style={{ flexShrink: 0 }} />
+                  <span><strong>Báo cáo (Excel / PDF):</strong> Chỉ báo cáo phòng/ban được phân quyền</span>
+                </div>
+              </div>
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>

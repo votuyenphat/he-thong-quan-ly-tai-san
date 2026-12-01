@@ -40,7 +40,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Eye,
-  QrCode
+  QrCode,
+  Shield
 } from 'lucide-react';
 
 export default function InventorySlipGenerator() {
@@ -52,7 +53,7 @@ export default function InventorySlipGenerator() {
     return buildCampusDepartmentOptions(assets, departments);
   }, [assets, departments]);
 
-  // Nếu là tài khoản Quản lý phòng cụ thể -> lọc các cơ sở có phòng đó (nhưng nếu không khớp thì vẫn mở toàn bộ để không bị khóa trống)
+  // Nếu là tài khoản Quản lý phòng cụ thể -> chỉ hiển thị đúng phòng/ban được phân quyền (không bao giờ mở toàn trường)
   const { visibleOptions, visibleCampusGroups, allowAllSchool } = useMemo(() => {
     if (permissions?.isSuperAdmin) {
       return {
@@ -67,9 +68,9 @@ export default function InventorySlipGenerator() {
 
     if (!userDeptId && !userDeptName) {
       return {
-        visibleOptions: allScopeOptions,
-        visibleCampusGroups: allCampusGroups,
-        allowAllSchool: true
+        visibleOptions: [],
+        visibleCampusGroups: [],
+        allowAllSchool: false
       };
     }
 
@@ -81,9 +82,9 @@ export default function InventorySlipGenerator() {
 
     if (filtered.length === 0) {
       return {
-        visibleOptions: allScopeOptions,
-        visibleCampusGroups: allCampusGroups,
-        allowAllSchool: true
+        visibleOptions: [],
+        visibleCampusGroups: [],
+        allowAllSchool: false
       };
     }
 
@@ -303,6 +304,24 @@ export default function InventorySlipGenerator() {
   const handleExportWord = () => {
     exportSlipsToWord(slips, `${getSafeFileBaseName()}.doc`);
   };
+
+  if (!permissions?.isSuperAdmin && !permissions?.canCreateInventorySlip) {
+    return (
+      <div className="page-body" style={{ textAlign: 'center', padding: '60px 20px' }}>
+        <div style={{
+          width: 64, height: 64, borderRadius: '50%', background: '#fee2e2',
+          color: '#dc2626', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          margin: '0 auto 16px'
+        }}>
+          <Shield size={32} />
+        </div>
+        <h2 style={{ fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>Chưa Được Cấp Quyền Tạo Phiếu Kiểm Kê</h2>
+        <p style={{ color: '#64748b', maxWidth: 460, margin: '8px auto 0' }}>
+          Tài khoản của bạn chưa được bật quyền <strong>Tạo phiếu kiểm kê</strong> trong Ma trận phân quyền phòng ban.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="page-body">

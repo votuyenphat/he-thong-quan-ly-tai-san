@@ -9,7 +9,7 @@ import { cleanText, sortDepartments, getDepartmentAssetCount, isKhoaDepartment }
 import {
   FolderTree, Building2, Users, MapPin, Phone, Boxes,
   ChevronRight, Shield, UserCheck, Plus, Edit2, Trash2,
-  Save, X, AlertTriangle,
+  Save, X, AlertTriangle, Eye,
   ChevronLeft, ChevronsLeft, ChevronsRight, Search
 } from 'lucide-react';
 
@@ -38,7 +38,8 @@ const EMPTY_DEPT = {
 
 export default function DepartmentTree() {
   const { departments, assets, addDepartment, updateDepartment, deleteDepartment, deleteAssetsBatch } = useAssets();
-  const { permissions } = useAuth();
+  const { currentUser, permissions } = useAuth();
+  const canEditDepartments = Boolean(permissions?.canManageDepartments);
 
   // Sắp xếp danh sách phòng ban: Khối Phòng nhiều vật tư giảm dần -> Khối Khoa vật tư giảm dần
   const sortedDepartments = useMemo(() => {
@@ -65,8 +66,18 @@ export default function DepartmentTree() {
       const found = sortedDepartments.find(d => d.id === selectedDeptId);
       if (found) return found;
     }
+    if (!permissions?.isSuperAdmin && currentUser) {
+      const userDeptId = cleanText(currentUser.departmentId).toLowerCase();
+      const userDeptName = cleanText(currentUser.departmentName || currentUser.department).toLowerCase();
+      const ownDept = sortedDepartments.find(
+        d =>
+          (userDeptId && cleanText(d.id).toLowerCase() === userDeptId) ||
+          (userDeptName && cleanText(d.name).toLowerCase() === userDeptName)
+      );
+      if (ownDept) return ownDept;
+    }
     return sortedDepartments[0] || null;
-  }, [sortedDepartments, selectedDeptId]);
+  }, [sortedDepartments, selectedDeptId, permissions?.isSuperAdmin, currentUser]);
 
   const deptAssets = useMemo(() => {
     return assets.filter(a =>
@@ -117,6 +128,7 @@ export default function DepartmentTree() {
   const [isDeleteDeptAssetsOpen, setIsDeleteDeptAssetsOpen] = useState(false);
 
   const handleDeleteDeptAssetsConfirm = () => {
+    if (!canEditDepartments) return;
     if (!activeDept || deptAssets.length === 0) return;
     const assetIds = deptAssets.map(a => a.id);
     deleteAssetsBatch(assetIds, `Xóa toàn bộ ${assetIds.length} tài sản của phòng/ban: ${activeDept.name} (${activeDept.code})`);
@@ -124,6 +136,7 @@ export default function DepartmentTree() {
   };
 
   const handleOpenAdd = () => {
+    if (!canEditDepartments) return;
     setFormData({ ...EMPTY_DEPT });
     setEditDept(null);
     setIsAddOpen(true);
@@ -131,12 +144,14 @@ export default function DepartmentTree() {
 
   const handleOpenEdit = (dept, e) => {
     e.stopPropagation();
+    if (!canEditDepartments) return;
     setFormData({ ...dept });
     setEditDept(dept);
     setIsAddOpen(true);
   };
 
   const handleSave = () => {
+    if (!canEditDepartments) return;
     if (!formData.name.trim() || !formData.code.trim()) return;
     if (editDept) {
       updateDepartment(editDept.id, formData);
@@ -149,6 +164,7 @@ export default function DepartmentTree() {
   };
 
   const handleDeleteConfirm = () => {
+    if (!canEditDepartments) return;
     if (deleteConfirm) {
       deleteDepartment(deleteConfirm);
       setDeleteConfirm(null);
@@ -195,7 +211,7 @@ export default function DepartmentTree() {
           }}>
             {count} TS
           </span>
-          {permissions?.canManageAssets && (
+          {canEditDepartments && (
             <div style={{ display: 'flex', gap: 2 }} onClick={e => e.stopPropagation()}>
               <button
                 title="Sửa"
@@ -230,11 +246,27 @@ export default function DepartmentTree() {
             Cây phân cấp cơ cấu tổ chức đơn vị, thông tin lãnh đạo và danh mục tài sản trực thuộc
           </p>
         </div>
-        {permissions?.canManageAssets && (
+        {canEditDepartments ? (
           <button className="btn btn-primary" onClick={handleOpenAdd}>
             <Plus size={16} />
             Thêm phòng/ban mới
           </button>
+        ) : (
+          <span style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            background: '#eff6ff',
+            color: '#1e40af',
+            border: '1px solid #bfdbfe',
+            padding: '7px 14px',
+            borderRadius: '999px',
+            fontSize: '0.8rem',
+            fontWeight: 700
+          }}>
+            <Eye size={15} />
+            Chế độ chỉ xem (Không được chỉnh sửa)
+          </span>
         )}
       </div>
 
@@ -257,8 +289,13 @@ export default function DepartmentTree() {
 
           {sortedDepartments.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '30px 0', color: '#94a3b8', fontSize: '0.85rem' }}>
-              Chưa có phòng ban nào.<br />
-              Nhấn <strong>Thêm phòng/ban mới</strong> để bắt đầu.
+              Chưa có phòng ban nào.
+              {canEditDepartments && (
+                <>
+                  <br />
+                  Nhấn <strong>Thêm phòng/ban mới</strong> để bắt đầu.
+                </>
+              )}
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -433,7 +470,7 @@ export default function DepartmentTree() {
                       )}
                     </div>
 
-                    {permissions?.canManageAssets && deptAssets.length > 0 && (
+                    {canEditDepartments && deptAssets.length > 0 && (
                       <button
                         type="button"
                         className="btn"

@@ -111,10 +111,33 @@ export function canonicalCondition(raw) {
 }
 
 /**
+ * Trích xuất năm hợp lệ (4 chữ số từ 1900 đến 2100), trả về null nếu trống hoặc "Chưa xuất"
+ */
+export function resolveValidYear(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const match = String(val).match(/\b(19\d{2}|20\d{2}|2100)\b/);
+  if (match) return Number(match[1]);
+  const n = Number(val);
+  if (!isNaN(n) && n >= 1900 && n <= 2100) return Math.floor(n);
+  return null;
+}
+
+/**
  * Chuẩn hóa toàn bộ thông tin 1 tài sản
+ * - Nếu Năm xuất kho chưa nhập / để trống / "Chưa xuất" -> tự động lấy theo Năm nhập kho
  */
 export function sanitizeAsset(asset) {
   if (!asset) return asset;
+
+  const resolvedImportYear =
+    resolveValidYear(asset.importYear) ||
+    resolveValidYear(asset.purchaseYear) ||
+    resolveValidYear(asset.importDate) ||
+    resolveValidYear(asset.purchaseDate);
+
+  const explicitExportYear = resolveValidYear(asset.exportYear);
+  const resolvedExportYear = explicitExportYear || resolvedImportYear || null;
+
   return {
     ...asset,
     code: cleanText(asset.code),
@@ -122,6 +145,8 @@ export function sanitizeAsset(asset) {
     type: cleanText(asset.type),
     brand: cleanText(asset.brand),
     unit: cleanText(asset.unit) || 'Cái',
+    ...(resolvedImportYear ? { importYear: resolvedImportYear } : {}),
+    exportYear: resolvedExportYear,
     departmentName: cleanText(asset.departmentName),
     departmentId: cleanText(asset.departmentId),
     locationPath: cleanText(asset.locationPath),

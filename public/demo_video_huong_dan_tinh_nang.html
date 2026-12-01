@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video Demo Hướng Dẫn: Tính Năng Cảnh Báo Thiết Bị Lạc Hậu Đào Tạo</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7); }
+      70% { transform: scale(1); box-shadow: 0 0 0 14px rgba(220, 38, 38, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+    }
+    .laser-spotlight {
+      animation: pulse-ring 2s infinite cubic-bezier(0.4, 0, 0.6, 1);
+    }
+    @keyframes float-cursor {
+      0%, 100% { transform: translate(0, 0); }
+      50% { transform: translate(8px, -8px); }
+    }
+    .animated-cursor {
+      animation: float-cursor 3s ease-in-out infinite;
+    }
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen p-4 md:p-6 font-sans antialiased">
+  <div class="max-w-6xl mx-auto space-y-6">
+
+    <!-- Top Header -->
+    <header class="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-800/80 p-5 rounded-2xl border border-slate-700 shadow-xl backdrop-blur-sm">
+      <div class="flex items-center gap-4">
+        <div class="w-12 h-12 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-lg shadow-blue-500/20 text-white font-bold text-xl">
+          🎬
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-500/20 text-red-400 border border-red-500/30 animate-pulse">
+              ● DEMO TRỰC TIẾP
+            </span>
+            <span class="text-xs text-slate-400">Thời lượng: 03:15 • Chuẩn đào tạo 2026</span>
+          </div>
+          <h1 class="text-xl md:text-2xl font-bold text-white mt-1">
+            Video Hướng Dẫn: Số Hóa & Cảnh Báo Thiết Bị Lạc Hậu Đào Tạo
+          </h1>
+        </div>
+      </div>
+
+      <!-- Quick Action Buttons -->
+      <div class="flex items-center gap-3">
+        <button id="toggleAudioBtn" class="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition shadow-lg shadow-emerald-600/30">
+          <span id="audioIcon">🔊</span>
+          <span id="audioLabel">Giọng đọc: BẬT</span>
+        </button>
+        <button id="openAppBtn" onclick="alert('Phần mềm HTQLTS đã được cập nhật trực tiếp tại mã nguồn. Bạn có thể mở ứng dụng trên cổng localhost của hệ thống!')" class="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition shadow-lg shadow-blue-600/30">
+          <span>🚀</span>
+          <span>Mở Ứng Dụng HTQLTS</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Video Simulation Stage -->
+    <div class="bg-black rounded-2xl overflow-hidden border border-slate-700 shadow-2xl relative">
+      
+      <!-- Video Screen Area -->
+      <div class="relative w-full aspect-video max-h-[580px] bg-slate-950 flex flex-col justify-between overflow-hidden" id="videoScreen">
+        
+        <!-- Simulation Stage Container (Dynamic Scene Content) -->
+        <div id="sceneContainer" class="w-full h-full flex items-center justify-center p-4 overflow-hidden relative">
+          <!-- Scene content will be injected by JavaScript -->
+        </div>
+
+        <!-- Dynamic Laser Pointer / Focus Callout -->
+        <div id="spotlightOverlay" class="absolute pointer-events-none transition-all duration-700 hidden">
+          <div class="w-12 h-12 rounded-full border-4 border-red-500 laser-spotlight flex items-center justify-center">
+            <div class="w-3 h-3 bg-red-500 rounded-full"></div>
+          </div>
+          <div id="spotlightText" class="absolute left-14 top-1 bg-slate-900/95 text-yellow-300 text-xs font-bold px-3 py-1.5 rounded-lg border border-yellow-400/40 shadow-xl whitespace-nowrap">
+            Điểm nhấn tính năng
+          </div>
+        </div>
+
+        <!-- Animated Mouse Cursor Simulation -->
+        <div id="virtualCursor" class="absolute pointer-events-none transition-all duration-700 z-30 hidden">
+          <svg class="w-6 h-6 text-yellow-400 drop-shadow-md animated-cursor" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M3 3l7 18 3-7 7-3L3 3z"/>
+          </svg>
+        </div>
+
+        <!-- Live Subtitles Overlay (CC) -->
+        <div class="absolute bottom-16 left-6 right-6 z-20 pointer-events-none flex justify-center">
+          <div class="bg-slate-900/90 text-white text-sm md:text-base font-medium px-6 py-2.5 rounded-xl border border-slate-700/80 shadow-2xl backdrop-blur-md text-center max-w-3xl leading-relaxed animate-fade" id="subtitleBox">
+            Chào mừng quý Thầy Cô và Ban Giám Hiệu đến với bản demo hệ thống cảnh báo trang thiết bị đào tạo...
+          </div>
+        </div>
+
+        <!-- Player Controls Bar -->
+        <div class="bg-gradient-to-t from-slate-950 via-slate-900/95 to-transparent pt-6 pb-3 px-4 z-20 flex flex-col gap-2">
+          <!-- Timeline Progress Bar -->
+          <div class="relative w-full h-2 bg-slate-700/80 rounded-full cursor-pointer overflow-hidden group" id="progressBarContainer">
+            <div id="progressBar" class="h-full bg-gradient-to-r from-blue-500 via-indigo-500 to-red-500 w-0 transition-all duration-200"></div>
+          </div>
+
+          <!-- Controls and Timers -->
+          <div class="flex items-center justify-between text-xs text-slate-300 pt-1">
+            <div class="flex items-center gap-3">
+              <button id="playPauseBtn" class="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition">
+                <span id="playIcon" class="text-base">▶</span>
+              </button>
+              <button id="replayBtn" class="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition" title="Xem lại từ đầu">
+                <span>🔄</span>
+              </button>
+              <div class="font-mono text-slate-300 font-semibold text-sm">
+                <span id="currentTime">00:00</span> / <span id="totalDuration">03:15</span>
+              </div>
+            </div>
+
+            <!-- Scene indicator -->
+            <div class="hidden sm:flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+              <span id="currentSceneName" class="font-semibold text-slate-200 text-xs">Cảnh 1: Đặt vấn đề & Mục tiêu đào tạo</span>
+            </div>
+
+            <div class="flex items-center gap-2">
+              <select id="playbackSpeed" class="bg-slate-800 border border-slate-700 text-slate-200 rounded-lg px-2 py-1 text-xs">
+                <option value="1">1.0x (Chuẩn)</option>
+                <option value="1.25">1.25x (Nhanh)</option>
+                <option value="1.5">1.5x (Rất nhanh)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Scene Navigation Tabs -->
+      <div class="bg-slate-800 p-3 border-t border-slate-700 grid grid-cols-2 md:grid-cols-5 gap-2">
+        <button onclick="jumpToScene(0)" class="scene-tab-btn p-2.5 rounded-xl text-left bg-slate-900 border border-blue-500/40 text-blue-300 text-xs font-medium transition hover:border-blue-400">
+          <div class="text-[11px] text-slate-400 font-bold uppercase tracking-wider">Phần 1</div>
+          <div class="font-bold truncate mt-0.5">Tổng quan bài toán</div>
+        </button>
+        <button onclick="jumpToScene(1)" class="scene-tab-btn p-2.5 rounded-xl text-left bg-slate-900/50 border border-slate-700 text-slate-300 text-xs font-medium transition hover:border-slate-500">
+          <div class="text-[11px] text-slate-400 font-bold uppercase tracking-wider">Phần 2</div>
+          <div class="font-bold truncate mt-0.5">Dashboard & Cảnh báo</div>
+        </button>
+        <button onclick="jumpToScene(2)" class="scene-tab-btn p-2.5 rounded-xl text-left bg-slate-900/50 border border-slate-700 text-slate-300 text-xs font-medium transition hover:border-slate-500">
+          <div class="text-[11px] text-slate-400 font-bold uppercase tracking-wider">Phần 3</div>
+          <div class="font-bold truncate mt-0.5">Trung tâm Cảnh báo</div>
+        </button>
+        <button onclick="jumpToScene(3)" class="scene-tab-btn p-2.5 rounded-xl text-left bg-slate-900/50 border border-slate-700 text-slate-300 text-xs font-medium transition hover:border-slate-500">
+          <div class="text-[11px] text-slate-400 font-bold uppercase tracking-wider">Phần 4</div>
+          <div class="font-bold truncate mt-0.5">Khai báo & Tem QR</div>
+        </button>
+        <button onclick="jumpToScene(4)" class="scene-tab-btn p-2.5 rounded-xl text-left bg-slate-900/50 border border-slate-700 text-slate-300 text-xs font-medium transition hover:border-slate-500">
+          <div class="text-[11px] text-slate-400 font-bold uppercase tracking-wider">Phần 5</div>
+          <div class="font-bold truncate mt-0.5">Báo cáo Ban Giám Hiệu</div>
+        </button>
+      </div>
+
+    </div>
+
+    <!-- Script & Full Voiceover Transcript Section -->
+    <div class="bg-slate-800 rounded-2xl border border-slate-700 p-6 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-700 pb-4">
+        <div>
+          <h2 class="text-lg font-bold text-white flex items-center gap-2">
+            <span>📜</span> Kịch Bản Lời Thoại Thuyết Minh Chi Tiết (Full Voiceover Script)
+          </h2>
+          <p class="text-xs text-slate-400 mt-1">
+            Toàn bộ nội dung lời thoại hướng dẫn từng giây phục vụ báo cáo hội đồng và thuyết trình trước Nhà trường
+          </p>
+        </div>
+        <button onclick="speakFullScript()" class="px-3.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-slate-200 transition">
+          🔊 Nghe toàn bộ kịch bản
+        </button>
+      </div>
+
+      <div class="space-y-4 max-h-80 overflow-y-auto custom-scrollbar pr-2" id="transcriptList">
+        <!-- Rendered by JS -->
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    // --- Data Model for Scenes and Voiceover ---
+    const scenes = [
+      {
+        id: 0,
+        title: "Tổng quan bài toán & Vấn đề đào tạo của Nhà trường",
+        duration: 35, // seconds
+        start: 0,
+        subtitles: [
+          { time: 0, text: "Kính chào quý Thầy Cô và Ban Giám Hiệu Nhà trường. Trong công tác quản lý tài sản cơ sở vật chất, bài toán lớn nhất hiện nay là tình trạng trang thiết bị đã cũ, hỏng và lạc hậu công nghệ." },
+          { time: 10, text: "Nhiều máy tính, thiết bị thí nghiệm mua từ nhiều năm trước tuy vẫn còn chạy được, nhưng cấu hình không còn đáp ứng được các phần mềm chuyên ngành và khung chương trình đào tạo mới." },
+          { time: 22, text: "Phần mềm HTQLTS đã được nâng cấp chuyên sâu để tự động phát hiện, thống kê và cảnh báo sớm các trang thiết bị lạc hậu, giúp Nhà trường chủ động kế hoạch đầu tư thay mới." }
+        ],
+        render: () => `
+          <div class="w-full max-w-4xl bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl text-slate-100 flex flex-col md:flex-row gap-6 items-center animate-fade">
+            <div class="w-full md:w-1/2 space-y-4">
+              <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-red-500/20 text-red-400 border border-red-500/30">
+                ⚠️ THÁCH THỨC TRONG ĐÀO TẠO
+              </div>
+              <h3 class="text-2xl font-black text-white leading-tight">
+                Thiết Bị Cũ Hỏng & Lạc Hậu Ảnh Hưởng Chất Lượng Giảng Dạy
+              </h3>
+              <ul class="space-y-2 text-sm text-slate-300">
+                <li class="flex items-center gap-2">❌ <strong>Máy tính cũ (Core 2 Duo, RAM 2GB):</strong> Không cài được phần mềm mô phỏng mới, sinh viên phải học chay.</li>
+                <li class="flex items-center gap-2">❌ <strong>Máy xưởng hỏng nặng:</strong> Sai số gia công lớn, tiềm ẩn nguy cơ mất an toàn thực hành.</li>
+                <li class="flex items-center gap-2">❌ <strong>Thiết bị đo lường CRT:</strong> Công nghệ tương tự lạc hậu, không còn linh kiện thay thế.</li>
+              </ul>
+            </div>
+            <div class="w-full md:w-1/2 bg-slate-800/80 p-5 rounded-xl border border-slate-700 flex flex-col gap-3">
+              <div class="text-xs font-bold uppercase text-slate-400">Giải pháp từ HTQLTS</div>
+              <div class="p-3 bg-blue-950/60 border border-blue-500/40 rounded-lg text-sm text-blue-200">
+                ✅ <strong>Số hóa 100% tài sản:</strong> Gắn mã QR định danh, chuẩn hóa vị trí 4 cấp.
+              </div>
+              <div class="p-3 bg-red-950/60 border border-red-500/40 rounded-lg text-sm text-red-200">
+                ✅ <strong>Bộ tiêu chí đào tạo:</strong> Phân loại chính xác thiết bị "Phù hợp" hay "Lạc hậu đào tạo".
+              </div>
+              <div class="p-3 bg-emerald-950/60 border border-emerald-500/40 rounded-lg text-sm text-emerald-200">
+                ✅ <strong>Báo cáo dự trù mua sắm:</strong> Tự động xuất danh mục thay thế trình Ban Giám Hiệu.
+              </div>
+            </div>
+          </div>
+        `,
+        spotlight: { x: 70, y: 55, text: "Chuẩn hóa tiêu chí đào tạo" }
+      },
+      {
+        id: 1,
+        title: "Bảng điều khiển Dashboard & Cảnh báo tức thì",
+        duration: 40,
+        start: 35,
+        subtitles: [
+          { time: 35, text: "Ngay khi đăng nhập vào hệ thống, Bảng điều khiển Tổng quan cung cấp bức tranh toàn cảnh về hiện trạng trang thiết bị toàn trường." },
+          { time: 45, text: "Hệ thống bổ sung thẻ KPI nổi bật: 'Thiết bị Lạc hậu đào tạo' với màu đỏ cảnh báo, giúp Ban Giám hiệu nắm ngay số lượng máy móc không còn đáp ứng việc dạy học." },
+          { time: 57, text: "Đặc biệt, biểu đồ mới 'Mức độ Phù hợp Đào tạo' trực quan hóa tỷ lệ phần trăm thiết bị đạt chuẩn, thiết bị cần nâng cấp và thiết bị lạc hậu cần thanh lý gấp." }
+        ],
+        render: () => `
+          <div class="w-full max-w-4xl bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 animate-fade">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+              <div class="text-sm font-bold text-white flex items-center gap-2">
+                <span>📊</span> DASHBOARD TỔNG QUAN TÀI SẢN TOÀN TRƯỜNG
+              </div>
+              <span class="text-xs bg-emerald-500/20 text-emerald-400 px-2.5 py-1 rounded-full font-semibold">Cập nhật thời gian thực</span>
+            </div>
+            
+            <!-- KPI Grid -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div class="bg-slate-800 p-3 rounded-xl border-l-4 border-blue-500">
+                <div class="text-xs text-slate-400">Tổng thiết bị</div>
+                <div class="text-xl font-black text-white mt-1">70 bộ</div>
+              </div>
+              <div class="bg-slate-800 p-3 rounded-xl border-l-4 border-emerald-500">
+                <div class="text-xs text-slate-400">Đang hoạt động tốt</div>
+                <div class="text-xl font-black text-emerald-400 mt-1">32 bộ</div>
+              </div>
+              <div class="bg-slate-800 p-3 rounded-xl border-l-4 border-amber-500">
+                <div class="text-xs text-slate-400">Hỏng cần sửa/bảo trì</div>
+                <div class="text-xl font-black text-amber-400 mt-1">5 thiết bị</div>
+              </div>
+              <div class="bg-red-950/70 p-3 rounded-xl border-l-4 border-red-500 ring-2 ring-red-500/30">
+                <div class="text-xs text-red-300 font-bold">⛔ LẠC HẬU ĐÀO TẠO</div>
+                <div class="text-xl font-black text-red-400 mt-1">33 thiết bị</div>
+              </div>
+            </div>
+
+            <!-- Charts Simulation -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+              <div class="bg-slate-800/80 p-4 rounded-xl border border-slate-700">
+                <div class="text-xs font-bold text-slate-300 mb-2">Biểu đồ: Mức độ Phù hợp Đào tạo</div>
+                <div class="flex items-center justify-around h-28">
+                  <div class="text-center">
+                    <div class="w-16 h-16 rounded-full border-8 border-emerald-500 flex items-center justify-center font-bold text-sm">48%</div>
+                    <div class="text-[11px] text-slate-400 mt-1">Phù hợp</div>
+                  </div>
+                  <div class="text-center">
+                    <div class="w-16 h-16 rounded-full border-8 border-amber-500 flex items-center justify-center font-bold text-sm">7%</div>
+                    <div class="text-[11px] text-slate-400 mt-1">Cần nâng cấp</div>
+                  </div>
+                  <div class="text-center">
+                    <div class="w-16 h-16 rounded-full border-8 border-red-500 flex items-center justify-center font-bold text-sm">45%</div>
+                    <div class="text-[11px] text-red-400 font-bold mt-1">Lạc hậu / Cần thay</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="bg-slate-800/80 p-4 rounded-xl border border-slate-700">
+                <div class="text-xs font-bold text-slate-300 mb-2">Khấu hao & Niên hạn sử dụng</div>
+                <div class="space-y-2 text-xs">
+                  <div>
+                    <div class="flex justify-between text-slate-400"><span>Đã hết hạn SD (> 5-8 năm)</span> <span class="text-red-400 font-bold">37 thiết bị</span></div>
+                    <div class="w-full h-1.5 bg-slate-700 rounded-full mt-1"><div class="w-3/5 h-full bg-red-500 rounded-full"></div></div>
+                  </div>
+                  <div>
+                    <div class="flex justify-between text-slate-400"><span>Còn sử dụng 1 - 3 năm</span> <span class="text-blue-400 font-bold">31 thiết bị</span></div>
+                    <div class="w-full h-1.5 bg-slate-700 rounded-full mt-1"><div class="w-1/2 h-full bg-blue-500 rounded-full"></div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `,
+        spotlight: { x: 80, y: 35, text: "Thẻ KPI: 33 Thiết bị Lạc hậu Đào tạo" }
+      },
+      {
+        id: 2,
+        title: "Trung tâm Cảnh báo chuyên sâu (Alerts Center)",
+        duration: 45,
+        start: 75,
+        subtitles: [
+          { time: 75, text: "Truy cập vào 'Trung tâm Cảnh báo', người quản trị được dẫn ngay đến Tab chuyên trách: 'Lạc hậu / Không phù hợp đào tạo'." },
+          { time: 87, text: "Tại đây, phần mềm phân tích chi tiết: Mã thiết bị, tên máy, phòng Lab thực hành, cùng cấu hình kỹ thuật cụ thể và lý do không đạt chuẩn môn học." },
+          { time: 100, text: "Ví dụ: 25 máy tính HP Compaq chạy Core 2 Duo không đáp ứng được AutoCAD và mô phỏng mạng. Người dùng có thể nhấn nút 'Lập kế hoạch mua sắm' hoặc 'Lập hội đồng thanh lý' ngay tức thì." }
+        ],
+        render: () => `
+          <div class="w-full max-w-4xl bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 animate-fade">
+            <div class="flex flex-col sm:flex-row justify-between sm:items-center gap-2 border-b border-slate-800 pb-3">
+              <div>
+                <h3 class="text-base font-bold text-red-400 flex items-center gap-2">
+                  <span>🛡️</span> TRUNG TÂM GIÁM SÁT & CẢNH BÁO THIẾT BỊ ĐÀO TẠO
+                </h3>
+                <p class="text-xs text-slate-400">Tự động quét và phát hiện các rủi ro làm gián đoạn kế hoạch giảng dạy</p>
+              </div>
+              <div class="flex gap-2">
+                <span class="px-3 py-1 bg-red-600 text-white rounded-lg text-xs font-bold shadow">
+                  Xuất Kế hoạch Mua sắm
+                </span>
+                <span class="px-3 py-1 bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold">
+                  Thanh lý nhanh
+                </span>
+              </div>
+            </div>
+
+            <!-- Table of Alerts -->
+            <div class="bg-slate-800/90 rounded-xl border border-slate-700 overflow-hidden text-xs">
+              <div class="grid grid-cols-12 bg-slate-700/80 p-2.5 font-bold text-slate-300">
+                <div class="col-span-2">MÃ TS</div>
+                <div class="col-span-3">TÊN THIẾT BỊ</div>
+                <div class="col-span-3">CẤU HÌNH KỸ THUẬT</div>
+                <div class="col-span-3">LÝ DO LẠC HẬU ĐÀO TẠO</div>
+                <div class="col-span-1 text-right">TÌNH TRẠNG</div>
+              </div>
+              <div class="divide-y divide-slate-700/60">
+                <div class="grid grid-cols-12 p-2.5 items-center bg-red-950/20 text-slate-200">
+                  <div class="col-span-2 font-mono font-bold text-blue-400">TS-2018-0042</div>
+                  <div class="col-span-3 font-semibold">Máy tính để bàn HP Compaq (25 bộ)</div>
+                  <div class="col-span-3 text-slate-400">Core 2 Duo E7500, RAM 2GB, HDD 160GB</div>
+                  <div class="col-span-3 text-red-400 font-medium">Không chạy được Cisco Packet Tracer & VS Code mới</div>
+                  <div class="col-span-1 text-right"><span class="px-2 py-0.5 rounded bg-red-500/20 text-red-400 text-[10px]">Hỏng nặng</span></div>
+                </div>
+                <div class="grid grid-cols-12 p-2.5 items-center bg-red-950/20 text-slate-200">
+                  <div class="col-span-2 font-mono font-bold text-blue-400">TS-2016-0105</div>
+                  <div class="col-span-3 font-semibold">Máy hiện sóng tương tự Kenwood 20MHz</div>
+                  <div class="col-span-3 text-slate-400">CRT Analog 20MHz, không cổng USB</div>
+                  <div class="col-span-3 text-red-400 font-medium">Công nghệ analog cũ, không đáp ứng môn Xử lý số DSP</div>
+                  <div class="col-span-1 text-right"><span class="px-2 py-0.5 rounded bg-red-500/20 text-red-400 text-[10px]">Không SD</span></div>
+                </div>
+                <div class="grid grid-cols-12 p-2.5 items-center bg-red-950/20 text-slate-200">
+                  <div class="col-span-2 font-mono font-bold text-blue-400">TS-2015-0019</div>
+                  <div class="col-span-3 font-semibold">Máy tiện vạn năng cơ khí T616</div>
+                  <div class="col-span-3 text-slate-400">Động cơ 4.5kW, điều khiển tay đòn cơ</div>
+                  <div class="col-span-3 text-red-400 font-medium">Trục đảo, mòn băng trượt, nguy cơ mất an toàn thực hành</div>
+                  <div class="col-span-1 text-right"><span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 text-[10px]">Chờ sửa</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `,
+        spotlight: { x: 75, y: 40, text: "Phân tích nguyên nhân không đáp ứng môn học" }
+      },
+      {
+        id: 3,
+        title: "Khai báo & Quản lý hồ sơ thiết bị (Modal & Form)",
+        duration: 40,
+        start: 120,
+        subtitles: [
+          { time: 120, text: "Khi thêm mới hoặc chỉnh sửa hồ sơ tài sản, giao diện cung cấp thêm mục 'Đánh giá phù hợp đào tạo' và trường 'Thông số kỹ thuật'." },
+          { time: 132, text: "Cán bộ quản lý có thể chọn giữa: 'Phù hợp đào tạo', 'Cần nâng cấp' hoặc 'Lạc hậu không phù hợp' và ghi chú lý do chi tiết." },
+          { time: 145, text: "Đồng thời, hệ thống tự động sinh tem nhãn mã QR chuẩn hóa. Cán bộ chỉ cần in tem và dán lên thân máy để phục vụ kiểm kê bằng điện thoại thông minh." }
+        ],
+        render: () => `
+          <div class="w-full max-w-4xl bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl flex flex-col md:flex-row gap-5 animate-fade">
+            <!-- Left: Edit Form Simulation -->
+            <div class="w-full md:w-2/3 bg-slate-800/80 p-4 rounded-xl border border-slate-700 space-y-3">
+              <div class="text-xs font-bold text-blue-400 uppercase">Hồ sơ thiết bị & Đánh giá Đào tạo</div>
+              
+              <div class="space-y-2 text-xs">
+                <div>
+                  <label class="text-slate-400">Tên thiết bị:</label>
+                  <div class="bg-slate-900 border border-slate-700 px-3 py-1.5 rounded text-white font-medium">Máy tính để bàn HP Compaq CQ2000</div>
+                </div>
+                
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="text-red-400 font-bold">Mức độ phù hợp đào tạo:</label>
+                    <div class="bg-red-950/50 border border-red-500 text-red-200 px-3 py-1.5 rounded font-bold">
+                      ⛔ Lạc hậu / Không phù hợp đào tạo
+                    </div>
+                  </div>
+                  <div>
+                    <label class="text-slate-400">Tình trạng bảo trì:</label>
+                    <div class="bg-slate-900 border border-slate-700 px-3 py-1.5 rounded text-slate-200">
+                      Hỏng không thể sửa chữa
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="text-slate-400">Cấu hình / Thông số kỹ thuật:</label>
+                  <div class="bg-slate-900 border border-slate-700 px-3 py-1.5 rounded text-slate-300">
+                    Intel Core 2 Duo E7500, RAM 2GB, HDD 160GB, OS Win 7
+                  </div>
+                </div>
+
+                <div>
+                  <label class="text-red-400 font-semibold">Lý do không phù hợp chương trình học:</label>
+                  <div class="bg-red-950/40 border border-red-500/40 px-3 py-1.5 rounded text-red-300">
+                    Cấu hình quá yếu, không thể cài đặt bộ công cụ phát triển phần mềm mới của Khoa
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: QR Tag Simulation -->
+            <div class="w-full md:w-1/3 bg-white text-slate-900 p-4 rounded-xl shadow-lg flex flex-col items-center justify-between text-center border-2 border-dashed border-slate-300">
+              <div class="text-[10px] font-bold text-blue-900 tracking-wider uppercase">TRƯỜNG ĐẠI HỌC / CAO ĐẲNG</div>
+              <div class="w-24 h-24 bg-slate-100 border border-slate-300 rounded-lg flex items-center justify-center my-1">
+                <svg class="w-20 h-20 text-slate-900" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M2 2h8v8H2V2zm2 2v4h4V4H4zm10-2h8v8h-8V2zm2 2v4h4V4h-4zM2 14h8v8H2v-8zm2 2v4h4v-4H4zm10 0h2v2h-2v-2zm4 0h4v6h-2v-4h-2v-2zm-4 4h2v4h-2v-4zm4 0h2v2h-2v-2z"/>
+                </svg>
+              </div>
+              <div class="font-mono font-black text-sm">TS-2018-0042</div>
+              <div class="text-[11px] font-bold text-slate-700 truncate max-w-full">HP Compaq CQ2000</div>
+              <div class="text-[10px] text-slate-500 mt-1 border-t border-slate-200 pt-1 w-full">
+                <div>Lab CNTT 2 • Khoa CNTT</div>
+                <div class="font-bold text-red-600">Đề xuất thay mới 2026</div>
+              </div>
+              <button class="mt-2 w-full py-1 bg-blue-600 text-white rounded text-xs font-semibold">
+                In Tem Nhãn QR
+              </button>
+            </div>
+          </div>
+        `,
+        spotlight: { x: 45, y: 50, text: "Gắn cờ Đánh giá đào tạo & Cấu hình" }
+      },
+      {
+        id: 4,
+        title: "Báo cáo số 13 & Kế hoạch Mua sắm Ban Giám Hiệu",
+        duration: 35,
+        start: 160,
+        subtitles: [
+          { time: 160, text: "Cuối cùng, phân hệ Báo cáo được bổ sung Mẫu Báo cáo số 13: 'Báo cáo thiết bị lạc hậu và không phù hợp đào tạo'." },
+          { time: 172, text: "Hệ thống tự động kết xuất toàn bộ danh mục thiết bị xuống file Excel chuẩn mực, có đầy đủ cột cấu hình, lý do và đề xuất xử lý." },
+          { time: 185, text: "Báo cáo này là cơ sở pháp lý và kỹ thuật vững chắc để Ban Giám Hiệu phê duyệt ngân sách mua sắm trang thiết bị cho năm học mới. Xin cảm ơn quý Thầy Cô!" }
+        ],
+        render: () => `
+          <div class="w-full max-w-4xl bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4 animate-fade">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-3">
+              <div>
+                <div class="text-xs text-emerald-400 font-bold uppercase">MẪU BÁO CÁO SỐ 13 (MỚI BỔ SUNG)</div>
+                <h3 class="text-base font-bold text-white">Báo Cáo Thiết Bị Lạc Hậu & Không Phù Hợp Đào Tạo</h3>
+              </div>
+              <button class="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg shadow">
+                <span>📥</span> Tải File Excel (.xlsx)
+              </button>
+            </div>
+
+            <!-- Excel Sheet Simulation -->
+            <div class="bg-white text-slate-900 rounded-xl overflow-hidden shadow-inner font-sans text-xs">
+              <div class="bg-emerald-800 text-white p-3 text-center">
+                <div class="font-bold uppercase tracking-wider text-[11px]">BỘ GIÁO DỤC VÀ ĐÀO TẠO • TRƯỜNG ĐẠI HỌC / CAO ĐẲNG</div>
+                <div class="text-sm font-extrabold mt-0.5">DANH MỤC THIẾT BỊ LẠC HẬU, CŨ HỎNG ĐỀ NGHỊ MUA SẮM THAY THẾ NĂM 2026</div>
+              </div>
+
+              <div class="overflow-x-auto">
+                <table class="w-full border-collapse border border-slate-300">
+                  <thead class="bg-slate-100 text-[11px] font-bold text-slate-700 border-b border-slate-300">
+                    <tr>
+                      <th class="border border-slate-300 p-2 text-center w-10">STT</th>
+                      <th class="border border-slate-300 p-2 text-left">Mã Thiết Bị</th>
+                      <th class="border border-slate-300 p-2 text-left">Tên Trang Thiết Bị</th>
+                      <th class="border border-slate-300 p-2 text-left">Phòng Lab / Khoa</th>
+                      <th class="border border-slate-300 p-2 text-left">Thông Số Kỹ Thuật</th>
+                      <th class="border border-slate-300 p-2 text-left">Lý Do / Đề Xuất</th>
+                      <th class="border border-slate-300 p-2 text-right">Tổng Nguyên Giá</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-200 text-[11px]">
+                    <tr>
+                      <td class="p-2 text-center">1</td>
+                      <td class="p-2 font-mono font-bold text-blue-700">TS-2018-0042</td>
+                      <td class="p-2 font-semibold">Máy tính để bàn HP Compaq (25 bộ)</td>
+                      <td class="p-2">Lab CNTT 2 • Khoa CNTT</td>
+                      <td class="p-2">Core 2 Duo, 2GB RAM</td>
+                      <td class="p-2 text-red-600 font-medium">Lạc hậu, thay thế máy Core i5 mới</td>
+                      <td class="p-2 text-right font-bold">155.000.000 đ</td>
+                    </tr>
+                    <tr>
+                      <td class="p-2 text-center">2</td>
+                      <td class="p-2 font-mono font-bold text-blue-700">TS-2016-0105</td>
+                      <td class="p-2 font-semibold">Máy hiện sóng tương tự Kenwood 20MHz</td>
+                      <td class="p-2">Lab Điện tử • Khoa Điện</td>
+                      <td class="p-2">Analog CRT 20MHz</td>
+                      <td class="p-2 text-red-600 font-medium">Thay thế máy hiện sóng số DSO 100MHz</td>
+                      <td class="p-2 text-right font-bold">116.000.000 đ</td>
+                    </tr>
+                    <tr>
+                      <td class="p-2 text-center">3</td>
+                      <td class="p-2 font-mono font-bold text-blue-700">TS-2015-0019</td>
+                      <td class="p-2 font-semibold">Máy tiện vạn năng T616 (4 máy)</td>
+                      <td class="p-2">Xưởng Cơ khí</td>
+                      <td class="p-2">Động cơ 4.5kW cơ</td>
+                      <td class="p-2 text-red-600 font-medium">Hỏng trục chính, thay máy tiện CNC mới</td>
+                      <td class="p-2 text-right font-bold">232.000.000 đ</td>
+                    </tr>
+                    <tr class="bg-amber-50 font-bold">
+                      <td colspan="6" class="p-2 text-right uppercase text-slate-700">Tổng kinh phí thiết bị lạc hậu đề xuất thay thế:</td>
+                      <td class="p-2 text-right text-red-700 font-extrabold text-xs">503.000.000 đ</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `,
+        spotlight: { x: 50, y: 70, text: "Tự động tính toán tổng kinh phí cần đầu tư thay thế" }
+      }
+    ];
+
+    // --- State Variables ---
+    let currentSceneIdx = 0;
+    let isPlaying = false;
+    let playbackRate = 1.0;
+    let currentSecond = 0;
+    const totalDurationSeconds = 195; // 3 phút 15 giây
+    let timerInterval = null;
+    let isSpeechEnabled = true;
+
+    // --- DOM Elements ---
+    const sceneContainer = document.getElementById('sceneContainer');
+    const subtitleBox = document.getElementById('subtitleBox');
+    const progressBar = document.getElementById('progressBar');
+    const progressBarContainer = document.getElementById('progressBarContainer');
+    const currentTimeEl = document.getElementById('currentTime');
+    const totalDurationEl = document.getElementById('totalDuration');
+    const playPauseBtn = document.getElementById('playPauseBtn');
+    const playIcon = document.getElementById('playIcon');
+    const replayBtn = document.getElementById('replayBtn');
+    const currentSceneName = document.getElementById('currentSceneName');
+    const playbackSpeedSelect = document.getElementById('playbackSpeed');
+    const toggleAudioBtn = document.getElementById('toggleAudioBtn');
+    const audioLabel = document.getElementById('audioLabel');
+    const audioIcon = document.getElementById('audioIcon');
+    const spotlightOverlay = document.getElementById('spotlightOverlay');
+    const spotlightText = document.getElementById('spotlightText');
+    const virtualCursor = document.getElementById('virtualCursor');
+    const transcriptList = document.getElementById('transcriptList');
+
+    // --- Format Time Helper ---
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
+    }
+
+    // --- Speech Synthesis (Vietnamese Voiceover) ---
+    function speakText(text) {
+      if (!isSpeechEnabled || !('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel(); // cancel pending
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = 'vi-VN';
+      utterance.rate = playbackRate * 0.95; // comfortable pace
+
+      // Try selecting Vietnamese voice if available
+      const voices = window.speechSynthesis.getVoices();
+      const viVoice = voices.find(v => v.lang.startsWith('vi') || v.lang.includes('VIE'));
+      if (viVoice) {
+        utterance.voice = viVoice;
+      }
+      window.speechSynthesis.speak(utterance);
+    }
+
+    function stopSpeech() {
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    // --- Render Scene Content ---
+    function loadScene(idx) {
+      currentSceneIdx = idx;
+      const scene = scenes[idx];
+      sceneContainer.innerHTML = scene.render();
+      currentSceneName.innerText = `Cảnh ${idx + 1}: ${scene.title}`;
+
+      // Update Tab highlight
+      document.querySelectorAll('.scene-tab-btn').forEach((btn, bIdx) => {
+        if (bIdx === idx) {
+          btn.className = 'scene-tab-btn p-2.5 rounded-xl text-left bg-slate-900 border-2 border-blue-500 text-blue-300 text-xs font-bold transition shadow-lg shadow-blue-500/20';
+        } else {
+          btn.className = 'scene-tab-btn p-2.5 rounded-xl text-left bg-slate-900/50 border border-slate-700 text-slate-300 text-xs font-medium transition hover:border-slate-500';
+        }
+      });
+
+      // Position Spotlight & Virtual Cursor
+      if (scene.spotlight) {
+        spotlightOverlay.style.left = `${scene.spotlight.x}%`;
+        spotlightOverlay.style.top = `${scene.spotlight.y}%`;
+        spotlightText.innerText = scene.spotlight.text;
+        spotlightOverlay.classList.remove('hidden');
+
+        virtualCursor.style.left = `${scene.spotlight.x - 2}%`;
+        virtualCursor.style.top = `${scene.spotlight.y + 4}%`;
+        virtualCursor.classList.remove('hidden');
+      } else {
+        spotlightOverlay.classList.add('hidden');
+        virtualCursor.classList.add('hidden');
+      }
+    }
+
+    // --- Update Subtitles & Trigger Voiceover ---
+    let lastSpokenText = "";
+    function updateSubtitle(currentSec) {
+      let matchedSubtitle = null;
+      for (const scene of scenes) {
+        for (const sub of scene.subtitles) {
+          if (currentSec >= sub.time) {
+            matchedSubtitle = sub;
+          }
+        }
+      }
+
+      if (matchedSubtitle) {
+        subtitleBox.innerText = matchedSubtitle.text;
+        if (matchedSubtitle.text !== lastSpokenText) {
+          lastSpokenText = matchedSubtitle.text;
+          if (isPlaying) {
+            speakText(matchedSubtitle.text);
+          }
+        }
+      }
+    }
+
+    // --- Tick Every Second ---
+    function tick() {
+      if (!isPlaying) return;
+
+      currentSecond += 1;
+      if (currentSecond >= totalDurationSeconds) {
+        pauseVideo();
+        currentSecond = totalDurationSeconds;
+      }
+
+      // Check current scene based on time
+      for (let i = 0; i < scenes.length; i++) {
+        const sc = scenes[i];
+        if (currentSecond >= sc.start && currentSecond < (sc.start + sc.duration)) {
+          if (currentSceneIdx !== i) {
+            loadScene(i);
+          }
+          break;
+        }
+      }
+
+      // Update UI
+      currentTimeEl.innerText = formatTime(currentSecond);
+      progressBar.style.width = `${(currentSecond / totalDurationSeconds) * 100}%`;
+      updateSubtitle(currentSecond);
+    }
+
+    // --- Play / Pause Controls ---
+    function playVideo() {
+      if (currentSecond >= totalDurationSeconds) {
+        currentSecond = 0;
+      }
+      isPlaying = true;
+      playIcon.innerText = '⏸';
+      clearInterval(timerInterval);
+      timerInterval = setInterval(tick, 1000 / playbackRate);
+      updateSubtitle(currentSecond);
+    }
+
+    function pauseVideo() {
+      isPlaying = false;
+      playIcon.innerText = '▶';
+      clearInterval(timerInterval);
+      stopSpeech();
+    }
+
+    playPauseBtn.addEventListener('click', () => {
+      if (isPlaying) pauseVideo();
+      else playVideo();
+    });
+
+    replayBtn.addEventListener('click', () => {
+      currentSecond = 0;
+      loadScene(0);
+      playVideo();
+    });
+
+    // --- Seek via Progress Bar ---
+    progressBarContainer.addEventListener('click', (e) => {
+      const rect = progressBarContainer.getBoundingClientRect();
+      const pos = (e.clientX - rect.left) / rect.width;
+      currentSecond = Math.floor(pos * totalDurationSeconds);
+      
+      // Determine scene
+      for (let i = 0; i < scenes.length; i++) {
+        if (currentSecond >= scenes[i].start && (i === scenes.length - 1 || currentSecond < scenes[i+1].start)) {
+          loadScene(i);
+          break;
+        }
+      }
+      
+      currentTimeEl.innerText = formatTime(currentSecond);
+      progressBar.style.width = `${pos * 100}%`;
+      lastSpokenText = "";
+      updateSubtitle(currentSecond);
+    });
+
+    // --- Jump directly to Scene ---
+    window.jumpToScene = function(idx) {
+      loadScene(idx);
+      currentSecond = scenes[idx].start;
+      currentTimeEl.innerText = formatTime(currentSecond);
+      progressBar.style.width = `${(currentSecond / totalDurationSeconds) * 100}%`;
+      lastSpokenText = "";
+      updateSubtitle(currentSecond);
+      if (!isPlaying) {
+        playVideo();
+      }
+    };
+
+    // --- Audio Voiceover Toggle ---
+    toggleAudioBtn.addEventListener('click', () => {
+      isSpeechEnabled = !isSpeechEnabled;
+      if (isSpeechEnabled) {
+        audioIcon.innerText = '🔊';
+        audioLabel.innerText = 'Giọng đọc: BẬT';
+        toggleAudioBtn.className = "flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition shadow-lg shadow-emerald-600/30";
+        if (isPlaying) {
+          updateSubtitle(currentSecond);
+        }
+      } else {
+        stopSpeech();
+        audioIcon.innerText = '🔇';
+        audioLabel.innerText = 'Giọng đọc: TẮT';
+        toggleAudioBtn.className = "flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-slate-300 text-sm font-semibold transition";
+      }
+    });
+
+    // --- Playback Speed ---
+    playbackSpeedSelect.addEventListener('change', (e) => {
+      playbackRate = parseFloat(e.target.value);
+      if (isPlaying) {
+        clearInterval(timerInterval);
+        timerInterval = setInterval(tick, 1000 / playbackRate);
+      }
+    });
+
+    // --- Render Full Transcript List ---
+    function renderTranscript() {
+      transcriptList.innerHTML = scenes.map((s, idx) => `
+        <div class="bg-slate-900/80 p-3.5 rounded-xl border border-slate-700/80 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-blue-400">PHẦN ${idx + 1}: ${s.title.toUpperCase()}</span>
+            <button onclick="jumpToScene(${idx})" class="text-[11px] bg-blue-600/30 hover:bg-blue-600 text-blue-200 px-2 py-0.5 rounded transition">
+              Phát đoạn này
+            </button>
+          </div>
+          <div class="space-y-1.5 text-xs text-slate-300 leading-relaxed">
+            ${s.subtitles.map(sub => `
+              <div class="flex gap-2">
+                <span class="font-mono text-slate-500 shrink-0 font-semibold">[${formatTime(sub.time)}]</span>
+                <span>${sub.text}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    // --- Speak All Transcript ---
+    window.speakFullScript = function() {
+      const fullText = scenes.flatMap(s => s.subtitles.map(sub => sub.text)).join(" ");
+      speakText(fullText);
+    };
+
+    // --- Initialization ---
+    totalDurationEl.innerText = formatTime(totalDurationSeconds);
+    renderTranscript();
+    loadScene(0);
+    updateSubtitle(0);
+
+    // Auto-preload voices
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.onvoiceschanged = () => {
+        window.speechSynthesis.getVoices();
+      };
+    }
+  </script>
+</body>
+</html>

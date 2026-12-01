@@ -527,10 +527,6 @@ export function generateInventorySlips({
     const status = canonicalStatus(asset.status);
     if (status === 'Đã thanh lý' || status === 'Mất') return false;
 
-    if (asset.exportYear && Number(asset.exportYear) > 0 && Number(asset.exportYear) < yearNum) {
-      return false;
-    }
-
     // Lọc theo Cơ sở (nếu người dùng chọn Cơ sở - Phòng/Khoa hoặc Toàn Cơ sở)
     if (normTargetCampus && normTargetCampus !== 'all') {
       const assetCampus = extractCampusFromLocation(asset.locationPath).toLowerCase();

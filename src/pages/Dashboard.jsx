@@ -710,7 +710,7 @@ export default function Dashboard({ setActiveTab }) {
             className="btn btn-secondary btn-sm"
             onClick={() => setActiveTab('departments')}
           >
-            Quản lý cây phòng ban
+            {permissions?.canManageDepartments ? 'Quản lý cây phòng ban' : 'Xem cây phòng ban'}
           </button>
         </h3>
         

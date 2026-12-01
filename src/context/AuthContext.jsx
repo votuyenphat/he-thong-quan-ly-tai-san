@@ -70,6 +70,7 @@ export const DEFAULT_PERMISSIONS = {
   asset_edit: true,
   asset_delete: false,
   asset_print_qr: true,
+  inventory_slip_create: true,
   asset_export: true,
   transfer_propose: true,
   recall_propose: true,
@@ -82,6 +83,7 @@ export const SUPER_ADMIN_PERMISSIONS = {
   asset_edit: true,
   asset_delete: true,
   asset_print_qr: true,
+  inventory_slip_create: true,
   asset_export: true,
   transfer_propose: true,
   transfer_approve: true,
@@ -91,6 +93,7 @@ export const SUPER_ADMIN_PERMISSIONS = {
   liquidation_approve: true,
   inventory_scan: true,
   manage_users: true,
+  manage_departments: true,
   manage_locations: true
 };
 
@@ -963,6 +966,7 @@ export function AuthProvider({ children }) {
         canEditAsset: false,
         canDeleteAsset: false,
         canPrintQR: false,
+        canCreateInventorySlip: false,
         canExportExcel: false,
         canApproveTransfer: false,
         canApproveLiquidation: false,
@@ -972,6 +976,7 @@ export function AuthProvider({ children }) {
         canProposeRecall: false,
         canAudit: false,
         canManageUsers: false,
+        canManageDepartments: false,
         canManageLocations: false
       };
     }
@@ -991,6 +996,7 @@ export function AuthProvider({ children }) {
       canEditAsset: isSuperAdmin || Boolean(userPerms.asset_edit),
       canDeleteAsset: isSuperAdmin || Boolean(userPerms.asset_delete),
       canPrintQR: isSuperAdmin || Boolean(userPerms.asset_print_qr !== false),
+      canCreateInventorySlip: isSuperAdmin || Boolean(userPerms.inventory_slip_create !== false),
       canExportExcel: isSuperAdmin || Boolean(userPerms.asset_export !== false),
 
       // DUYỆT BIẾN ĐỘNG: DUY NHẤT SUPER ADMIN MỚI ĐƯỢC PHÊ DUYỆT
@@ -1006,11 +1012,12 @@ export function AuthProvider({ children }) {
       // KIỂM KÊ
       canAudit: isSuperAdmin || Boolean(userPerms.inventory_scan !== false),
 
-      // QUẢN TRỊ HỆ THỐNG
+      // CÂY PHÒNG BAN & VỊ TRÍ (4 CẤP): TÀI KHOẢN PHÒNG BAN CHỈ ĐƯỢC XEM, KHÔNG ĐƯỢC CHỈNH SỬA
       canManageUsers: isSuperAdmin,
+      canManageDepartments: isSuperAdmin,
       canManageLocations: isSuperAdmin
     };
-  }, [isSuperAdmin, currentUser]);
+  }, [isLoggedIn, isSuperAdmin, currentUser]);
 
   return (
     <AuthContext.Provider value={{

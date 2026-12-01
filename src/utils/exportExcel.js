@@ -16,13 +16,19 @@ export function exportToExcel(data, fileName = 'Bao_Cao_Tai_San.xlsx', sheetName
 export function exportMultiSheetExcel(sheets, fileName = 'Mau_Nhap_Tai_San_Chuan.xlsx') {
   const workbook = XLSX.utils.book_new();
 
-  sheets.forEach(({ name, data, colWidths }) => {
-    const worksheet = XLSX.utils.json_to_sheet(data);
+  sheets.forEach(({ name, data = [], headers, colWidths }) => {
+    const hasHeaders = Array.isArray(headers) && headers.length > 0;
+    const worksheet = hasHeaders
+      ? XLSX.utils.json_to_sheet(data, { header: headers })
+      : XLSX.utils.json_to_sheet(data);
+
     if (colWidths) {
       worksheet['!cols'] = colWidths;
-    } else if (data && data.length > 0) {
-      const keys = Object.keys(data[0] || {});
-      worksheet['!cols'] = keys.map(k => ({ wch: Math.max(String(k).length + 4, 18) }));
+    } else {
+      const keys = hasHeaders ? headers : Object.keys((data && data[0]) || {});
+      if (keys.length > 0) {
+        worksheet['!cols'] = keys.map(k => ({ wch: Math.max(String(k).length + 4, 18) }));
+      }
     }
     XLSX.utils.book_append_sheet(workbook, worksheet, name);
   });

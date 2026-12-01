@@ -44,7 +44,7 @@ const AssetContext = createContext();
 const DATA_VERSION = 'v4-training-ready'; // Bump this to reset all stored data
 
 export function AssetProvider({ children }) {
-  const { currentUser } = useAuth();
+  const { currentUser, isSuperAdmin } = useAuth();
 
   // One-time migration: clear old mock data when version changes
   React.useEffect(() => {
@@ -130,12 +130,14 @@ export function AssetProvider({ children }) {
     return Array.from(new Set((raw || []).map(canonicalStatus).filter(Boolean)));
   });
 
-  // Tự động kiểm tra và chuẩn hóa (auto-heal) toàn bộ dữ liệu tài sản đã lưu trong localStorage
+  // Tự động kiểm tra và chuẩn hóa (auto-heal) toàn bộ dữ liệu tài sản (bao gồm điền Năm xuất kho = Năm nhập kho nếu trống)
   useEffect(() => {
     let hasDirtyData = false;
     const healed = assets.map(a => {
       const clean = sanitizeAsset(a);
       if (
+        clean.exportYear !== a.exportYear ||
+        clean.importYear !== a.importYear ||
         clean.status !== a.status ||
         clean.condition !== a.condition ||
         clean.departmentName !== a.departmentName ||
@@ -152,7 +154,9 @@ export function AssetProvider({ children }) {
       setAssets(healed);
       localStorage.setItem('qlts_assets', JSON.stringify(healed));
     }
+  }, [assets]);
 
+  useEffect(() => {
     // Auto-heal duplicate locations in localStorage
     if (Array.isArray(locations) && locations.length > 0) {
       const deduplicated = deduplicateAndMergeLocationTree(locations);
@@ -315,7 +319,37 @@ export function AssetProvider({ children }) {
           setSyncStatus('synced');
         } else if (serverHasData) {
           // Máy chủ/Cloud đã có dữ liệu -> nạp dữ liệu vào thiết bị này
-          applyServerData(serverData);
+          const rawServerAssets = Array.isArray(serverData.assets) ? serverData.assets : [];
+          const healedServerAssets = sanitizeAssetList(rawServerAssets);
+          const needsServerBackfill = rawServerAssets.some(
+            (a, idx) => healedServerAssets[idx]?.exportYear !== a?.exportYear
+          );
+
+          applyServerData({
+            ...serverData,
+            assets: healedServerAssets
+          });
+
+          // Nếu CSDL trên Cloud/Server còn tài sản để trống Năm xuất kho -> cập nhật đồng bộ ngay lên Cloud/Server
+          if (needsServerBackfill) {
+            const pushTs = Date.now();
+            lastSyncTimeRef.current = pushTs;
+            const healedPayload = {
+              ...serverData,
+              assets: healedServerAssets,
+              locations: Array.isArray(serverData.locations)
+                ? deduplicateAndMergeLocationTree(serverData.locations)
+                : locations,
+              lastUpdated: pushTs
+            };
+            if (syncEngine === 'supabase') {
+              await pushDataToSupabase(healedPayload);
+            } else {
+              await pushServerData(healedPayload);
+            }
+            localStorage.setItem('qlts_last_updated', String(pushTs));
+            setLastSyncTime(pushTs);
+          }
         } else if (localAssetsCount > 0 || localDeptsCount > 0) {
           // Máy chủ trống nhưng máy này đã có dữ liệu sẵn -> tự động đẩy lên làm dữ liệu gốc
           const pushTs = Date.now();
@@ -775,8 +809,9 @@ export function AssetProvider({ children }) {
     return asset;
   };
 
-  // Đồng bộ cây vị trí địa lý 4 cấp từ danh mục tài sản
+  // Đồng bộ cây vị trí địa lý 4 cấp từ danh mục tài sản (chỉ dành cho Super Admin)
   const syncLocationsFromAssets = (customAssets = null) => {
+    if (!isSuperAdmin) return locations;
     const list = customAssets || assets;
     const LEVEL_TYPES = [
       { type: 'CAMPUS', label: 'Cơ sở' },
@@ -836,7 +871,7 @@ export function AssetProvider({ children }) {
     const dateStr = new Date().toISOString().slice(0, 10);
     const cleanedList = sanitizeAssetList(importedList);
 
-    // 1. Tự động nhận diện và tạo phòng ban mới vào Cây Phòng/Ban từ file Excel
+    // 1. Tự động nhận diện và tạo phòng ban mới vào Cây Phòng/Ban từ file Excel (Chỉ Super Admin được phép thêm vào cây phòng ban)
     const existingDeptMap = new Map();
     departments.forEach(d => {
       if (d.name) existingDeptMap.set(cleanText(d.name).toLowerCase(), d);
@@ -844,38 +879,64 @@ export function AssetProvider({ children }) {
     });
 
     const newlyCreatedDepts = [];
-    cleanedList.forEach((item, idx) => {
-      const dName = cleanText(item.departmentName);
-      if (!dName) return;
-      const lower = dName.toLowerCase();
-      if (!existingDeptMap.has(lower)) {
-        // Tự sinh mã phòng ban viết tắt (ví dụ: "Khoa Công nghệ Thông tin" -> "CNTT")
-        const words = dName.split(/\s+/).filter(w => !['và', '&', 'của', 'ở', 'tại', 'thuộc'].includes(w.toLowerCase()));
-        let code = words.map(w => w[0]).join('').toUpperCase();
-        if (code.length < 2) code = `PB-${existingDeptMap.size + 1}`;
+    if (isSuperAdmin) {
+      cleanedList.forEach((item, idx) => {
+        const dName = cleanText(item.departmentName);
+        if (!dName) return;
+        const lower = dName.toLowerCase();
+        if (!existingDeptMap.has(lower)) {
+          // Tự sinh mã phòng ban viết tắt (ví dụ: "Khoa Công nghệ Thông tin" -> "CNTT")
+          const words = dName.split(/\s+/).filter(w => !['và', '&', 'của', 'ở', 'tại', 'thuộc'].includes(w.toLowerCase()));
+          let code = words.map(w => w[0]).join('').toUpperCase();
+          if (code.length < 2) code = `PB-${existingDeptMap.size + 1}`;
 
-        const newDept = {
-          id: `dept-${Date.now()}-${idx}`,
-          code,
-          name: dName,
-          manager: cleanText(item.responsiblePerson) || 'Trưởng đơn vị',
-          phone: '',
-          email: '',
-          description: 'Tự động tạo từ tệp Excel nhập tài sản',
-          createdAt: new Date().toISOString()
-        };
-        existingDeptMap.set(lower, newDept);
-        newlyCreatedDepts.push(newDept);
+          const newDept = {
+            id: `dept-${Date.now()}-${idx}`,
+            code,
+            name: dName,
+            manager: cleanText(item.responsiblePerson) || 'Trưởng đơn vị',
+            phone: '',
+            email: '',
+            description: 'Tự động tạo từ tệp Excel nhập tài sản',
+            createdAt: new Date().toISOString()
+          };
+          existingDeptMap.set(lower, newDept);
+          newlyCreatedDepts.push(newDept);
+        }
+      });
+
+      if (newlyCreatedDepts.length > 0) {
+        setDepartments(prev => [...prev, ...newlyCreatedDepts]);
+        addAuditLog('Tự động tạo phòng ban', `Tạo ${newlyCreatedDepts.length} phòng ban`, `Trích xuất từ tệp Excel: ${newlyCreatedDepts.map(d => d.name).join(', ')}`);
       }
-    });
-
-    if (newlyCreatedDepts.length > 0) {
-      setDepartments(prev => [...prev, ...newlyCreatedDepts]);
-      addAuditLog('Tự động tạo phòng ban', `Tạo ${newlyCreatedDepts.length} phòng ban`, `Trích xuất từ tệp Excel: ${newlyCreatedDepts.map(d => d.name).join(', ')}`);
     }
+
+    const userAssignedDept = !isSuperAdmin
+      ? (existingDeptMap.get(cleanText(currentUser?.departmentId || '').toLowerCase()) ||
+         existingDeptMap.get(cleanText(currentUser?.departmentName || '').toLowerCase()))
+      : null;
 
     // 2. Gán departmentId chính xác cho từng tài sản mới
     const newAssets = cleanedList.map((item, idx) => {
+      if (!isSuperAdmin) {
+        return {
+          ...item,
+          id: `as-${Date.now()}-${idx}`,
+          departmentId: userAssignedDept?.id || currentUser?.departmentId || 'pb-default',
+          departmentName: userAssignedDept?.name || currentUser?.departmentName || 'Chưa phân bổ',
+          history: [
+            {
+              id: `h-${Date.now()}-${idx}`,
+              date: dateStr,
+              action: 'Nhập từ file Excel',
+              actor: currentUser ? currentUser.name : 'Thủ kho',
+              detail: 'Nhập hàng loạt từ tập tin bảng tính Excel'
+            }
+          ],
+          documents: []
+        };
+      }
+
       const dName = cleanText(item.departmentName);
       const matched = dName ? existingDeptMap.get(dName.toLowerCase()) : null;
       return {
@@ -898,8 +959,10 @@ export function AssetProvider({ children }) {
 
     setAssets(prev => [...newAssets, ...prev]);
 
-    // 3. Tự động đồng bộ các cấp vị trí từ cột "Vị trí cụ thể" vào Cây Vị Trí (4 cấp)
-    syncLocationsFromAssets([...newAssets, ...assets]);
+    // 3. Tự động đồng bộ các cấp vị trí từ cột "Vị trí cụ thể" vào Cây Vị Trí (4 cấp) (Chỉ Super Admin)
+    if (isSuperAdmin) {
+      syncLocationsFromAssets([...newAssets, ...assets]);
+    }
 
     addAuditLog('Nhập Excel', `Nhập ${newAssets.length} tài sản`, `Người thực hiện: ${currentUser?.name}`);
   };
@@ -1488,8 +1551,9 @@ export function AssetProvider({ children }) {
     clearAllData();
   };
 
-  // =========== LOCATION MANAGEMENT ===========
+  // =========== LOCATION MANAGEMENT (CHỈ SUPER ADMIN ĐƯỢC CHỈNH SỬA) ===========
   const addLocation = (parentId, newNodeData, parentFullPath = '') => {
+    if (!isSuperAdmin) return null;
     const cleanName = cleanText(newNodeData?.name);
     if (!cleanName) return null;
 
@@ -1532,6 +1596,7 @@ export function AssetProvider({ children }) {
   };
 
   const updateLocation = (id, updatedData, oldFullPath = '') => {
+    if (!isSuperAdmin) return null;
     const newName = cleanText(updatedData?.name);
     if (!newName) return null;
     const newCode = updatedData?.code !== undefined ? cleanText(updatedData.code) : undefined;
@@ -1629,6 +1694,7 @@ export function AssetProvider({ children }) {
   };
 
   const deleteLocation = (id, targetFullPath = '') => {
+    if (!isSuperAdmin) return;
     const fullTree = buildEffectiveLocationTree(locations, assets);
     let deletedFullPath = cleanText(targetFullPath);
     let fallbackParentPath = '';
@@ -1675,8 +1741,9 @@ export function AssetProvider({ children }) {
     addAuditLog('Xóa vị trí', deletedFullPath || id, `Xóa vị trí khỏi cây địa lý`);
   };
 
-  // =========== DEPARTMENT MANAGEMENT ===========
+  // =========== DEPARTMENT MANAGEMENT (CHỈ SUPER ADMIN ĐƯỢC CHỈNH SỬA) ===========
   const addDepartment = (deptData) => {
+    if (!isSuperAdmin) return null;
     const newDept = {
       id: `dept-${Date.now()}`,
       ...deptData
@@ -1687,11 +1754,13 @@ export function AssetProvider({ children }) {
   };
 
   const updateDepartment = (id, updatedData) => {
+    if (!isSuperAdmin) return;
     setDepartments(prev => prev.map(d => d.id === id ? { ...d, ...updatedData } : d));
     addAuditLog('Cập nhật phòng ban', updatedData.name || id, `Chỉnh sửa thông tin phòng ban`);
   };
 
   const deleteDepartment = (id) => {
+    if (!isSuperAdmin) return;
     const dept = departments.find(d => d.id === id);
     setDepartments(prev => prev.filter(d => d.id !== id));
     addAuditLog('Xóa phòng ban', dept?.name || id, `Xóa phòng ban khỏi hệ thống`);
