@@ -25,10 +25,11 @@ export default function AssetPublicProfile({ assetQuery }) {
   useEffect(() => {
     let active = true;
 
-    async function renderAsset(assetObj) {
+    async function renderAsset(assetObj, activeLedgerYear) {
       try {
         document.title = `${assetObj.code} - ${assetObj.name}`;
-        const pngDataUrl = await generateAssetCardImageDataUrl(assetObj);
+        const refYear = Math.max(new Date().getFullYear(), Number(activeLedgerYear) || 0);
+        const pngDataUrl = await generateAssetCardImageDataUrl(assetObj, { referenceYear: refYear });
         if (!active) return false;
         if (pngDataUrl) {
           setImageUrl(pngDataUrl);
@@ -44,14 +45,20 @@ export default function AssetPublicProfile({ assetQuery }) {
     async function loadAndRenderCard() {
       setStatus('loading');
       let renderedFromCache = false;
+      let localActiveYear = new Date().getFullYear();
 
       // 1. Ưu tiên đọc tức thì (0ms) từ bộ nhớ trình duyệt để hiện hình ảnh ngay lập tức
       try {
+        const rawCfg = localStorage.getItem('qlts_c53_config');
+        if (rawCfg) {
+          const parsedCfg = JSON.parse(rawCfg);
+          if (parsedCfg?.activeLedgerYear) localActiveYear = Number(parsedCfg.activeLedgerYear);
+        }
         const rawLocal = localStorage.getItem('qlts_assets');
         if (rawLocal) {
           const localMatched = findAssetInList(JSON.parse(rawLocal), assetQuery);
           if (localMatched) {
-            renderedFromCache = await renderAsset(localMatched);
+            renderedFromCache = await renderAsset(localMatched, localActiveYear);
           }
         }
       } catch {
@@ -71,7 +78,8 @@ export default function AssetPublicProfile({ assetQuery }) {
         if (remoteData && Array.isArray(remoteData.assets)) {
           const remoteMatched = findAssetInList(remoteData.assets, assetQuery);
           if (remoteMatched) {
-            await renderAsset(remoteMatched);
+            const remoteActiveYear = remoteData?.c53Config?.activeLedgerYear || localActiveYear;
+            await renderAsset(remoteMatched, remoteActiveYear);
             return;
           }
         }

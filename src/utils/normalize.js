@@ -177,6 +177,7 @@ export function sanitizeAsset(asset) {
 
   const explicitExportYear = resolveValidYear(asset.exportYear);
   const resolvedExportYear = explicitExportYear || resolvedImportYear || null;
+  const resolvedC53UseYear = resolveValidYear(asset.c53UseYear);
 
   const sanitized = {
     ...asset,
@@ -187,6 +188,7 @@ export function sanitizeAsset(asset) {
     unit: cleanText(asset.unit) || 'Cái',
     ...(resolvedImportYear ? { importYear: resolvedImportYear } : {}),
     exportYear: resolvedExportYear,
+    ...('c53UseYear' in asset ? { c53UseYear: resolvedC53UseYear ? String(resolvedC53UseYear) : '' } : {}),
     departmentName: cleanText(asset.departmentName),
     departmentId: cleanText(asset.departmentId),
     locationPath: cleanText(asset.locationPath),
@@ -222,6 +224,9 @@ export function getDepartmentAssetCount(dept, assets = []) {
   const deptIdClean = cleanText(dept.id).toLowerCase();
   const deptNameClean = cleanText(dept.name).toLowerCase();
   return assets.filter(a => {
+    if (!a || a.hiddenFromCatalog === true || Number(a.quantity ?? 1) <= 0) return false;
+    const st = canonicalStatus(a.status);
+    if (st === 'Đã thanh lý' || st === 'Đã thu hồi' || cleanText(a.status) === 'Đã giảm') return false;
     const aDeptId = cleanText(a.departmentId).toLowerCase();
     const aDeptName = cleanText(a.departmentName).toLowerCase();
     return (deptIdClean && aDeptId === deptIdClean) || (deptNameClean && aDeptName === deptNameClean);

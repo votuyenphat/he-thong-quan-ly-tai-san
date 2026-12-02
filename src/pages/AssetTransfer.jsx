@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { generateTransferCode, formatDate } from '../utils/formatters';
 import { printElement } from '../utils/printHelpers';
 import { cleanText, canonicalStatus } from '../utils/normalize';
+import { getTodayISO, isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 import Modal from '../components/common/Modal';
 import LocationTreeSelector from '../components/common/LocationTreeSelector';
 import {
@@ -40,12 +41,13 @@ export default function AssetTransfer() {
   const [toLocation, setToLocation] = useState(''); // Để trống không gợi ý theo yêu cầu
   const [receiver, setReceiver] = useState('');
   const [reason, setReason] = useState('');
+  const [updateDate, setUpdateDate] = useState(getTodayISO());
 
   const targetToDept = departments.find(d => d.id === toDeptId);
 
   // Gợi ý thông minh danh sách tài sản (loại trừ tài sản đã thanh lý và giới hạn theo phòng nếu là QL phòng)
   const filteredAssetSuggestions = useMemo(() => {
-    let available = assets.filter(a => canonicalStatus(a.status) !== 'Đã thanh lý');
+    let available = assets.filter(a => isAssetActiveInCatalog(a));
     if (!permissions?.isSuperAdmin) {
       const userDeptId = currentUser?.departmentId;
       const userDeptName = currentUser?.departmentName || currentUser?.department;
@@ -140,6 +142,7 @@ export default function AssetTransfer() {
     setToLocation(''); // Vị trí phòng ốc mới chi tiết để trống không gợi ý
     setReceiver(departments[0]?.manager || '');
     setReason('');
+    setUpdateDate(getTodayISO());
     setIsModalOpen(true);
   };
 
@@ -181,7 +184,8 @@ export default function AssetTransfer() {
       sender: primary.fromUser || currentUser?.name || 'Cán bộ bàn giao',
       receiver: receiver.trim() || 'Cán bộ tiếp nhận',
       reason: reason.trim() || 'Điều chuyển vị trí công tác phục vụ đào tạo',
-      date: new Date().toISOString().slice(0, 10)
+      date: updateDate || getTodayISO(),
+      updateDate: updateDate || getTodayISO()
     };
 
     createTransfer(newTransfer);
@@ -781,15 +785,29 @@ export default function AssetTransfer() {
               placeholder="VD: Cơ sở 1 > Khu B > Tầng 2 > Giảng đường B2.01"
             />
 
-            <div className="form-group">
-              <label className="form-label">Lý do điều chuyển (*)</label>
-              <textarea
-                className="form-textarea"
-                placeholder="Nêu rõ mục đích điều chuyển, số công văn chỉ đạo (nếu có)..."
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                required
-              />
+            <div className="form-grid-2">
+              <div className="form-group">
+                <label className="form-label">Ngày cập nhật điều chuyển (*)</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={updateDate}
+                  onChange={(e) => setUpdateDate(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Lý do điều chuyển (*)</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Nêu rõ mục đích điều chuyển, số công văn (nếu có)..."
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  required
+                />
+              </div>
             </div>
           </div>
         </form>

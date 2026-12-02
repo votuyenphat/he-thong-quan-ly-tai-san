@@ -23,12 +23,13 @@ import AuditLogsPage from './pages/AuditLogsPage';
 import CategoryConfig from './pages/CategoryConfig';
 import UserManagement from './pages/UserManagement';
 import InventorySlipGenerator from './pages/InventorySlipGenerator';
+import InventoryFormC53Page from './pages/InventoryFormC53Page';
 import AssetPublicProfile from './pages/AssetPublicProfile';
 import ForcePasswordChangeModal from './components/common/ForcePasswordChangeModal';
 import ToastContainer from './components/common/ToastContainer';
 
 const VALID_TABS = new Set([
-  'dashboard', 'assets', 'inbound', 'inventory-slips',
+  'dashboard', 'assets', 'inbound', 'inventory-slips', 'c53-form',
   'categories', 'transfer', 'recall', 'liquidation', 'departments', 'locations',
   'reports', 'audit', 'users'
 ]);
@@ -69,6 +70,8 @@ function MainApplication() {
         return <AssetList setActiveTab={setActiveTab} />;
       case 'inbound':
         return <AssetInbound setActiveTab={setActiveTab} />;
+      case 'c53-form':
+        return <InventoryFormC53Page setActiveTab={setActiveTab} />;
       case 'inventory-slips':
         return <InventorySlipGenerator />;
       case 'categories':
@@ -80,7 +83,7 @@ function MainApplication() {
       case 'liquidation':
         return <AssetLiquidation />;
       case 'departments':
-        return <DepartmentTree />;
+        return <DepartmentTree setActiveTab={setActiveTab} />;
       case 'locations':
         return <LocationTree />;
       case 'reports':

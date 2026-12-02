@@ -1,11 +1,12 @@
 // src/pages/LiquidationQuickModal.jsx
-// Modal lập đề nghị thanh lý nhanh từ danh mục tài sản
-import React, { useState } from 'react';
+// Modal lập đề nghị / thực hiện thanh lý nhanh từ danh mục tài sản (kèm Ngày cập nhật & đồng bộ Form C53-HD)
+import React, { useState, useEffect } from 'react';
 import Modal from '../components/common/Modal';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { formatVND, generateLiquidationCode } from '../utils/formatters';
-import { FileX, CheckCircle } from 'lucide-react';
+import { getTodayISO } from '../utils/c53LedgerHelper';
+import { FileX, CheckCircle, Calendar } from 'lucide-react';
 
 const LIQUIDATION_REASONS = [
   'Hết thời hạn sử dụng',
@@ -24,17 +25,31 @@ const LIQUIDATION_METHODS = [
 ];
 
 export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
-  const { liquidations, proposeLiquidation } = useAssets();
+  const { liquidations, proposeLiquidation, applyAssetMovement } = useAssets();
   const { currentUser, permissions } = useAuth();
   const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
 
   const [formData, setFormData] = useState({
     quantity: 1,
+    updateDate: getTodayISO(),
     reason: LIQUIDATION_REASONS[0],
     method: LIQUIDATION_METHODS[0],
     proposedPrice: '',
     notes: ''
   });
+
+  useEffect(() => {
+    if (isOpen && asset) {
+      setFormData({
+        quantity: Number(asset.quantity) || 1,
+        updateDate: getTodayISO(),
+        reason: LIQUIDATION_REASONS[0],
+        method: LIQUIDATION_METHODS[0],
+        proposedPrice: '',
+        notes: ''
+      });
+    }
+  }, [isOpen, asset]);
 
   const [done, setDone] = useState(false);
 
@@ -42,56 +57,70 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
     e.preventDefault();
     if (!asset) return;
 
-    const code = generateLiquidationCode(liquidations);
     const maxQty = Number(asset.quantity) || 1;
     const finalQty = Math.max(1, Math.min(Number(formData.quantity) || 1, maxQty));
     const unitCost = Number(asset.cost) || 0;
+    const combinedNote = [formData.reason, formData.notes?.trim()].filter(Boolean).join(' - ');
 
-    proposeLiquidation({
-      code,
-      reportNumber: code,
-      assetId: asset.id,
-      assetCode: asset.code,
-      assetName: asset.name,
-      quantity: finalQty,
-      unit: asset.unit || 'cái',
-      assetType: asset.type,
-      departmentId: asset.departmentId,
-      departmentName: asset.departmentName,
-      purchaseDate: asset.purchaseDate,
-      cost: unitCost,
-      originalCost: unitCost * finalQty,
-      condition: asset.condition,
-      reason: formData.reason,
-      method: formData.method,
-      proposedPrice: Number(formData.proposedPrice) || 0,
-      liquidationPrice: Number(formData.proposedPrice) || 0,
-      notes: formData.notes,
-      requester: currentUser?.name || 'Người dùng',
-      items: [
-        {
-          assetId: asset.id,
-          assetCode: asset.code,
-          assetName: asset.name,
-          quantity: finalQty,
-          maxQuantity: maxQty,
-          unit: asset.unit || 'cái',
-          cost: unitCost,
-          departmentId: asset.departmentId,
-          departmentName: asset.departmentName,
-          fromLocation: asset.locationPath || 'Chưa phân vị trí',
-          fromUser: asset.currentUser || asset.responsiblePerson || '',
-          condition: asset.condition || 'Hỏng / Hết nhu cầu',
-          brand: asset.brand || ''
-        }
-      ]
-    });
+    if (isSuperAdmin || permissions?.canEditAsset) {
+      applyAssetMovement({
+        assetId: asset.id,
+        reasonType: 'Thanh lý',
+        changeQty: finalQty,
+        updateDate: formData.updateDate || getTodayISO(),
+        liquidationMethod: formData.method,
+        liquidationPrice: Number(formData.proposedPrice) || 0,
+        note: combinedNote
+      });
+    } else {
+      const code = generateLiquidationCode(liquidations);
+      proposeLiquidation({
+        code,
+        reportNumber: code,
+        assetId: asset.id,
+        assetCode: asset.code,
+        assetName: asset.name,
+        quantity: finalQty,
+        unit: asset.unit || 'cái',
+        assetType: asset.type,
+        departmentId: asset.departmentId,
+        departmentName: asset.departmentName,
+        purchaseDate: asset.purchaseDate,
+        updateDate: formData.updateDate || getTodayISO(),
+        cost: unitCost,
+        originalCost: unitCost * finalQty,
+        condition: asset.condition,
+        reason: combinedNote,
+        method: formData.method,
+        proposedPrice: Number(formData.proposedPrice) || 0,
+        liquidationPrice: Number(formData.proposedPrice) || 0,
+        notes: formData.notes,
+        requester: currentUser?.name || 'Người dùng',
+        items: [
+          {
+            assetId: asset.id,
+            assetCode: asset.code,
+            assetName: asset.name,
+            quantity: finalQty,
+            maxQuantity: maxQty,
+            unit: asset.unit || 'cái',
+            cost: unitCost,
+            departmentId: asset.departmentId,
+            departmentName: asset.departmentName,
+            fromLocation: asset.locationPath || 'Chưa phân vị trí',
+            fromUser: asset.currentUser || asset.responsiblePerson || '',
+            condition: asset.condition || 'Hỏng / Hết nhu cầu',
+            brand: asset.brand || ''
+          }
+        ]
+      });
+    }
 
     setDone(true);
     setTimeout(() => {
       setDone(false);
       onClose();
-    }, 1200);
+    }, 600);
   };
 
   if (!asset) return null;
@@ -100,7 +129,7 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={isSuperAdmin ? 'Thanh Lý Nhanh Tài Sản (Hoàn Tất Ngay)' : 'Lập Đề Nghị Thanh Lý Tài Sản'}
+      title="Thanh Lý Tài Sản & Cập Nhật Form C53-HD"
       size="default"
       footer={
         <>
@@ -111,22 +140,19 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
             onClick={handleSubmit}
             disabled={done}
           >
-            {isSuperAdmin ? <CheckCircle size={16} /> : <FileX size={16} />}
-            {done
-              ? (isSuperAdmin ? '✓ Đã thanh lý thành công!' : '✓ Đã gửi đề nghị chờ duyệt!')
-              : (isSuperAdmin ? 'Xác nhận thanh lý ngay' : 'Gửi đề nghị chờ duyệt')}
+            <CheckCircle size={16} />
+            {done ? '✓ Đã thanh lý & cập nhật Form!' : 'Xác nhận thanh lý'}
           </button>
         </>
       }
     >
-      {/* Asset Info */}
       <div style={{
         background: '#fef9c3', border: '1px solid #fde68a', borderRadius: '10px',
-        padding: '14px 16px', marginBottom: 20
+        padding: '14px 16px', marginBottom: 16
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
           <div style={{ fontSize: '0.75rem', color: '#92400e', fontWeight: 700 }}>
-            TÀI SẢN ĐỀ NGHỊ THANH LÝ
+            TÀI SẢN THANH LÝ
           </div>
           <span className="badge badge-warning" style={{ fontSize: '0.725rem' }}>
             Đang chọn: {formData.quantity || 1} / {asset.quantity || 1} {asset.unit || 'cái'}
@@ -138,36 +164,49 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
           Số lượng hiện có: <strong style={{ color: '#b45309' }}>{asset.quantity || 1} {asset.unit || 'cái'}</strong> &nbsp;|&nbsp;
           Nguyên giá: <strong style={{ color: '#059669' }}>{formatVND(asset.cost)}</strong>
         </div>
-        <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: 2 }}>
-          Phòng ban: {asset.departmentName} &nbsp;|&nbsp; Tình trạng: <strong>{asset.condition}</strong>
-        </div>
       </div>
 
       <form onSubmit={handleSubmit}>
-        <div style={{ marginBottom: 14 }}>
-          <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>Số lượng đề nghị thanh lý *</span>
-            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
-              Tối đa: <strong>{asset.quantity || 1}</strong> {asset.unit || 'cái'}
-            </span>
-          </label>
-          <input
-            className="form-input"
-            type="number"
-            min={1}
-            max={Number(asset.quantity) || 1}
-            value={formData.quantity}
-            onChange={e => {
-              const max = Number(asset.quantity) || 1;
-              const val = Number(e.target.value);
-              setFormData(p => ({ ...p, quantity: val > max ? max : val < 1 ? 1 : val }));
-            }}
-            required
-          />
+        <div className="form-grid-2" style={{ marginBottom: 14 }}>
+          <div>
+            <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#1e3a8a' }}>
+              <Calendar size={14} />
+              Ngày cập nhật thanh lý *
+            </label>
+            <input
+              className="form-input"
+              type="date"
+              value={formData.updateDate}
+              onChange={e => setFormData(p => ({ ...p, updateDate: e.target.value }))}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span>Số lượng thanh lý *</span>
+              <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                Tối đa: <strong>{asset.quantity || 1}</strong>
+              </span>
+            </label>
+            <input
+              className="form-input"
+              type="number"
+              min={1}
+              max={Number(asset.quantity) || 1}
+              value={formData.quantity}
+              onChange={e => {
+                const max = Number(asset.quantity) || 1;
+                const val = Number(e.target.value);
+                setFormData(p => ({ ...p, quantity: val > max ? max : val < 1 ? 1 : val }));
+              }}
+              required
+            />
+          </div>
         </div>
 
         <div style={{ marginBottom: 14 }}>
-          <label className="form-label">Lý do đề nghị thanh lý *</label>
+          <label className="form-label">Lý do thanh lý *</label>
           <select
             className="form-select"
             value={formData.reason}
@@ -179,7 +218,7 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
         </div>
 
         <div style={{ marginBottom: 14 }}>
-          <label className="form-label">Hình thức thanh lý đề xuất</label>
+          <label className="form-label">Hình thức thanh lý</label>
           <select
             className="form-select"
             value={formData.method}
@@ -190,7 +229,7 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
         </div>
 
         <div style={{ marginBottom: 14 }}>
-          <label className="form-label">Giá đề xuất thanh lý (VNĐ)</label>
+          <label className="form-label">Giá thu hồi thanh lý (VNĐ)</label>
           <input
             className="form-input"
             type="number"
@@ -202,7 +241,7 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
         </div>
 
         <div style={{ marginBottom: 4 }}>
-          <label className="form-label">Ghi chú thêm</label>
+          <label className="form-label">Ghi chú thêm (ghi vào cột Ghi chú Form C53-HD)</label>
           <textarea
             className="form-input"
             rows={2}
@@ -213,22 +252,6 @@ export default function LiquidationQuickModal({ isOpen, onClose, asset }) {
           />
         </div>
       </form>
-
-      <div style={{
-        marginTop: 16,
-        padding: '10px 14px',
-        background: isSuperAdmin ? '#f0fdf4' : '#fffbeb',
-        border: isSuperAdmin ? '1px solid #bbf7d0' : '1px solid #fde68a',
-        borderRadius: '8px',
-        fontSize: '0.8rem',
-        color: isSuperAdmin ? '#166534' : '#b45309'
-      }}>
-        {isSuperAdmin ? (
-          <>⚡ <strong>Quyền Super Admin:</strong> Tài sản sẽ được hoàn tất thanh lý ngay lập tức và chuyển thẳng sang trạng thái <strong>Đã thanh lý</strong> (bỏ qua bước chờ duyệt).</>
-        ) : (
-          <>⏳ Sau khi gửi, phiếu đề nghị sẽ ở trạng thái <strong>Chờ duyệt</strong> tại mục <strong>Thanh Lý</strong> để Super Admin xem xét và phê duyệt.</>
-        )}
-      </div>
     </Modal>
   );
 }

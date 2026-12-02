@@ -14,10 +14,13 @@ const DEFAULT_DB = {
   recalls: [],
   liquidations: [],
   inventorySessions: [],
+  c53Ledgers: null,
   auditLogs: [],
   assetTypeOptions: [],
   conditionOptions: [],
-  statusOptions: []
+  statusOptions: [],
+  c53Events: [],
+  c53Config: {}
 };
 
 // Đảm bảo thư mục lưu trữ dữ liệu tồn tại
@@ -134,10 +137,13 @@ export function handleSyncRequest(req, res, next) {
             recalls: Array.isArray(payload.recalls) ? payload.recalls : current.recalls,
             liquidations: Array.isArray(payload.liquidations) ? payload.liquidations : current.liquidations,
             inventorySessions: Array.isArray(payload.inventorySessions) ? payload.inventorySessions : current.inventorySessions,
+            c53Ledgers: payload.c53Ledgers && typeof payload.c53Ledgers === 'object' ? payload.c53Ledgers : current.c53Ledgers,
             auditLogs: Array.isArray(payload.auditLogs) ? payload.auditLogs : current.auditLogs,
             assetTypeOptions: Array.isArray(payload.assetTypeOptions) ? payload.assetTypeOptions : current.assetTypeOptions,
             conditionOptions: Array.isArray(payload.conditionOptions) ? payload.conditionOptions : current.conditionOptions,
             statusOptions: Array.isArray(payload.statusOptions) ? payload.statusOptions : current.statusOptions,
+            c53Events: Array.isArray(payload.c53Events) ? payload.c53Events : (current.c53Events || []),
+            c53Config: payload.c53Config && typeof payload.c53Config === 'object' ? payload.c53Config : (current.c53Config || {}),
             lastUpdated: payload.lastUpdated || Date.now()
           };
 

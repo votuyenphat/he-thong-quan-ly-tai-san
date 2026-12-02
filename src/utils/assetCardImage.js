@@ -1,9 +1,11 @@
 // src/utils/assetCardImage.js
 // Bộ kết xuất 1 hình ảnh PNG chất lượng cao duy nhất chứa đầy đủ thông tin Danh mục Hồ sơ Tài sản khi quét Mã QR
+// Hỗ trợ hiển thị nguồn gốc "Đã điều chuyển từ đâu qua + Ngày cập nhật" trong năm điều chuyển (sau 1 năm / sang năm kiểm kê mới sẽ cố định hoàn toàn ở vị trí mới)
 
 import schoolLogoUrl from '../assets/logo.png';
 import { formatVND } from './formatters.js';
 import { cleanText, canonicalCondition, canonicalStatus } from './normalize.js';
+import { getActiveTransferOriginInfo, formatDateVN } from './c53LedgerHelper.js';
 
 let cachedLogoPromise = null;
 
@@ -13,7 +15,6 @@ function loadSchoolLogo() {
       const img = new Image();
       img.onload = () => resolve(img);
       img.onerror = () => {
-        // Thử nạp dự phòng từ /logo.png nếu đường dẫn bundle gặp sự cố
         const fallback = new Image();
         fallback.onload = () => resolve(fallback);
         fallback.onerror = () => resolve(null);
@@ -79,18 +80,25 @@ function getStatusColors(status) {
 /**
  * Vẽ toàn bộ thông tin Danh mục Hồ sơ Tài sản thành 1 hình ảnh PNG sắc nét (Data URL)
  */
-export async function generateAssetCardImageDataUrl(asset) {
+export async function generateAssetCardImageDataUrl(asset, options = {}) {
   if (!asset || typeof document === 'undefined') return '';
 
   const logoImg = await loadSchoolLogo();
 
-  const W = 1080; // Độ phân giải chuẩn HD sắc nét trên mọi màn hình điện thoại & máy tính
+  const W = 1080;
   const PAD_X = 44;
   const CONTENT_W = W - PAD_X * 2;
   const FONT = "'Inter', 'Segoe UI', Arial, sans-serif";
 
   const measureCanvas = document.createElement('canvas');
   const mCtx = measureCanvas.getContext('2d');
+
+  const referenceYear =
+    Number(options.referenceYear) ||
+    Number(options.activeLedgerYear) ||
+    new Date().getFullYear();
+
+  const activeTransferOrigin = getActiveTransferOriginInfo(asset, referenceYear);
 
   const code = cleanText(asset.code) || '---';
   const name = cleanText(asset.name) || '---';
@@ -117,6 +125,7 @@ export async function generateAssetCardImageDataUrl(asset) {
   const maintenanceStatus = cleanText(asset.maintenanceStatus) || 'Bình thường';
   const technicalSpecs = cleanText(asset.technicalSpecs) || 'Chưa có thông số kỹ thuật chi tiết';
   const notes = cleanText(asset.notes) || 'Không có ghi chú thêm';
+  const lastUpdatedText = asset.lastUpdatedDate ? formatDateVN(asset.lastUpdatedDate) : '';
 
   mCtx.font = `800 34px ${FONT}`;
   const titleLines = wrapCanvasText(mCtx, name, CONTENT_W - 10);
@@ -125,6 +134,25 @@ export async function generateAssetCardImageDataUrl(asset) {
   const halfW = (CONTENT_W - colGap) / 2;
   const cellInnerW = halfW - 36;
   const fullCellInnerW = CONTENT_W - 36;
+
+  // Đo kích thước khung nguồn gốc điều chuyển (nếu đang trong năm chuyển giao chưa qua 1 năm)
+  let transferBoxInfo = null;
+  if (activeTransferOrigin) {
+    const fromText = `Chuyển từ: ${activeTransferOrigin.fromDepartmentName} (${activeTransferOrigin.fromLocation})`;
+    const timeAndSettleText = `Ngày cập nhật điều chuyển: ${activeTransferOrigin.transferDateVN}${activeTransferOrigin.note ? ` • Lý do: ${activeTransferOrigin.note}` : ''} — Sang năm ${activeTransferOrigin.settledYear} mới hoàn toàn cố định tại vị trí hiện tại.`;
+
+    mCtx.font = `700 21px ${FONT}`;
+    const fromLines = wrapCanvasText(mCtx, fromText, fullCellInnerW - 10);
+    mCtx.font = `600 18px ${FONT}`;
+    const subLines = wrapCanvasText(mCtx, timeAndSettleText, fullCellInnerW - 10);
+
+    const boxH = 52 + fromLines.length * 29 + subLines.length * 25 + 18;
+    transferBoxInfo = {
+      fromLines,
+      subLines,
+      boxH
+    };
+  }
 
   const measureFieldRows = (rows) => {
     return rows.map(row => {
@@ -167,15 +195,15 @@ export async function generateAssetCardImageDataUrl(asset) {
     },
     {
       left: { label: 'NĂM NHẬP KHO', value: String(importYear), color: '#0f172a' },
-      right: {
-        label: 'NĂM XUẤT KHO',
-        value: exportYearText,
-        color: '#0f172a'
-      }
+      right: { label: 'NĂM XUẤT KHO', value: exportYearText, color: '#0f172a' }
     },
     {
       left: { label: 'THỜI HẠN SỬ DỤNG', value: lifespanText, color: '#0f172a' },
-      right: { label: 'NGUỒN KINH PHÍ', value: fundingSource, color: '#0f172a' }
+      right: {
+        label: lastUpdatedText ? 'NGUỒN KINH PHÍ (CẬP NHẬT)' : 'NGUỒN KINH PHÍ',
+        value: lastUpdatedText ? `${fundingSource} • Cập nhật: ${lastUpdatedText}` : fundingSource,
+        color: '#0f172a'
+      }
     }
   ]);
 
@@ -183,14 +211,14 @@ export async function generateAssetCardImageDataUrl(asset) {
   const locationRows = measureFieldRows([
     {
       fullWidth: true,
-      label: 'PHÒNG / KHOA QUẢN LÝ',
+      label: activeTransferOrigin ? 'PHÒNG / KHOA TIẾP NHẬN HIỆN TẠI (ĐANG TRONG NĂM ĐIỀU CHUYỂN)' : 'PHÒNG / KHOA QUẢN LÝ',
       value: deptName,
       color: '#1e3a8a',
       bold: true
     },
     {
       fullWidth: true,
-      label: 'VỊ TRÍ VẬT LÝ CỤ THỂ',
+      label: activeTransferOrigin ? 'VỊ TRÍ ĐẶT TÀI SẢN HIỆN TẠI' : 'VỊ TRÍ VẬT LÝ CỤ THỂ',
       value: locationPath,
       color: '#2563eb',
       bold: true
@@ -225,6 +253,7 @@ export async function generateAssetCardImageDataUrl(asset) {
 
   const headerH = 156;
   const identityBlockH = 48 + titleLines.length * 44 + 62;
+  const transferBannerBlockH = transferBoxInfo ? transferBoxInfo.boxH + 16 : 0;
   const secTitleH = 44;
   const secGap = 24;
   const footerH = 74;
@@ -235,10 +264,11 @@ export async function generateAssetCardImageDataUrl(asset) {
     identityBlockH +
     secGap +
     secTitleH +
-    sumHeight(generalRows) +
+    transferBannerBlockH +
+    sumHeight(locationRows) +
     secGap +
     secTitleH +
-    sumHeight(locationRows) +
+    sumHeight(generalRows) +
     secGap +
     secTitleH +
     sumHeight(techRows) +
@@ -254,7 +284,7 @@ export async function generateAssetCardImageDataUrl(asset) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, W, totalH);
 
-  // 1. BANNER THƯƠNG HIỆU NHÀ TRƯỜNG KÈM LOGO MỚI NHẤT
+  // 1. BANNER THƯƠNG HIỆU NHÀ TRƯỜNG KÈM LOGO
   const bannerGrad = ctx.createLinearGradient(0, 0, W, headerH);
   bannerGrad.addColorStop(0, '#0f172a');
   bannerGrad.addColorStop(0.55, '#1e3a8a');
@@ -265,7 +295,6 @@ export async function generateAssetCardImageDataUrl(asset) {
   ctx.fillStyle = '#f59e0b';
   ctx.fillRect(0, headerH - 5, W, 5);
 
-  // Vẽ Logo mới nhất của Trường CĐBK Nam Sài Gòn trong vòng tròn trắng sắc nét
   const logoR = 50;
   const logoCenterX = PAD_X + logoR;
   const logoCenterY = (headerH - 5) / 2;
@@ -342,8 +371,16 @@ export async function generateAssetCardImageDataUrl(asset) {
   };
 
   const badgeY = titleY - 14;
-  const nextPillX = drawBadgePill(`Tình trạng: ${condition}`, getConditionColors(condition), PAD_X + 24, badgeY);
-  drawBadgePill(`Trạng thái: ${status}`, getStatusColors(status), nextPillX, badgeY);
+  let nextPillX = drawBadgePill(`Tình trạng: ${condition}`, getConditionColors(condition), PAD_X + 24, badgeY);
+  nextPillX = drawBadgePill(`Trạng thái: ${status}`, getStatusColors(status), nextPillX, badgeY);
+  if (activeTransferOrigin) {
+    drawBadgePill(
+      `Điều chuyển năm ${activeTransferOrigin.transferYear}`,
+      { bg: '#fef9c3', text: '#854d0e', border: '#fde047' },
+      nextPillX,
+      badgeY
+    );
+  }
 
   curY += identityBlockH + secGap;
 
@@ -398,13 +435,44 @@ export async function generateAssetCardImageDataUrl(asset) {
     });
   };
 
-  // 3. VẼ 3 PHẦN THÔNG TIN ĐẦY ĐỦ
-  drawSectionHeader('I. THÔNG TIN CHUNG DANH MỤC TÀI SẢN');
-  drawRowsList(generalRows);
+  // 3. VẼ ĐƠN VỊ QUẢN LÝ & NGUỒN GỐC ĐIỀU CHUYỂN (LÊN ĐẦU ĐỂ QUÉT QR NHÌN THẤY NGAY VỊ TRÍ & CHUYỂN TỪ ĐÂU QUA)
+  drawSectionHeader('I. ĐƠN VỊ QUẢN LÝ & VỊ TRÍ ĐẶT TÀI SẢN');
+
+  if (transferBoxInfo) {
+    drawRoundedRect(ctx, PAD_X, curY, CONTENT_W, transferBoxInfo.boxH, 14);
+    ctx.fillStyle = '#fefce8';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#eab308';
+    ctx.stroke();
+
+    ctx.fillStyle = '#a16207';
+    ctx.font = `800 16px ${FONT}`;
+    ctx.fillText('LỊCH SỬ ĐIỀU CHUYỂN VỊ TRÍ (TRONG THỜI HẠN 1 NĂM KIỂM KÊ)', PAD_X + 20, curY + 30);
+
+    ctx.fillStyle = '#713f12';
+    ctx.font = `700 21px ${FONT}`;
+    let ty = curY + 62;
+    transferBoxInfo.fromLines.forEach(line => {
+      ctx.fillText(line, PAD_X + 20, ty);
+      ty += 29;
+    });
+
+    ctx.fillStyle = '#92400e';
+    ctx.font = `600 18px ${FONT}`;
+    transferBoxInfo.subLines.forEach(line => {
+      ctx.fillText(line, PAD_X + 20, ty);
+      ty += 25;
+    });
+
+    curY += transferBoxInfo.boxH + 16;
+  }
+
+  drawRowsList(locationRows);
 
   curY += secGap - 12;
-  drawSectionHeader('II. ĐƠN VỊ QUẢN LÝ & VỊ TRÍ ĐẶT TÀI SẢN');
-  drawRowsList(locationRows);
+  drawSectionHeader('II. THÔNG TIN CHUNG DANH MỤC TÀI SẢN');
+  drawRowsList(generalRows);
 
   curY += secGap - 12;
   drawSectionHeader('III. ĐÁNH GIÁ KỸ THUẬT & GHI CHÚ HỒ SƠ');

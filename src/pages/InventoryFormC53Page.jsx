@@ -1,0 +1,1234 @@
+// src/pages/InventoryFormC53Page.jsx
+// Trang Quản Lý, Xem Trực Tiếp, Lưu Lịch Sử Hằng Năm & Xuất "BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH" (Mẫu số: C53-HD)
+// Tự động đồng bộ theo thời gian thực với mọi thao tác thêm, xóa, sửa số lượng, điều chuyển, thu hồi, thanh lý tại Danh mục tài sản
+
+import React, { useState, useMemo, useEffect } from 'react';
+import { useAssets } from '../context/AssetContext';
+import { useAuth } from '../context/AuthContext';
+import Modal from '../components/common/Modal';
+import { cleanText, sortDepartments, isKhoaDepartment } from '../utils/normalize';
+import {
+  DEFAULT_C53_COMMITTEE,
+  defaultInspectionTimeText,
+  getDefaultRepresentative,
+  computeDepartmentC53Form,
+  printC53Form,
+  exportC53ToExcel,
+  exportC53ToWord
+} from '../utils/c53LedgerHelper';
+import { showToast } from '../utils/toastBus';
+import {
+  ClipboardCheck,
+  Printer,
+  FileSpreadsheet,
+  FileText,
+  Calendar,
+  Building2,
+  Settings,
+  Archive,
+  ArrowRightCircle,
+  RotateCcw,
+  Plus,
+  Trash2,
+  History,
+  CheckCircle,
+  Edit3
+} from 'lucide-react';
+
+export default function InventoryFormC53Page({ setActiveTab }) {
+  const {
+    assets = [],
+    departments = [],
+    c53Events = [],
+    c53Config = {},
+    c53TargetDept,
+    setC53TargetDept,
+    updateC53CommitteeForYear,
+    updateC53DeptMeta,
+    archiveAndRolloverC53Year,
+    reopenC53Year,
+    deleteC53ArchivedSnapshot,
+    clearC53ArchivedSnapshots
+  } = useAssets();
+  const { currentUser, permissions } = useAuth();
+  const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
+
+  const activeLedgerYear = Number(c53Config?.activeLedgerYear) || new Date().getFullYear();
+
+  // Tổng hợp danh sách tất cả Phòng/Khoa (cả từ cây phòng ban lẫn từ dữ liệu tài sản/sự kiện)
+  const allDepartments = useMemo(() => {
+    const map = new Map();
+    (departments || []).forEach(d => {
+      if (d?.name) {
+        map.set(cleanText(d.name).toLowerCase(), d);
+      }
+    });
+    (assets || []).forEach(a => {
+      const dName = cleanText(a?.departmentName);
+      if (!dName || cleanText(a?.departmentId).toUpperCase() === 'KHO_TONG') return;
+      const key = dName.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          id: a.departmentId || `dept-auto-${key}`,
+          code: '',
+          name: dName,
+          manager: a.responsiblePerson || ''
+        });
+      }
+    });
+    (c53Events || []).forEach(ev => {
+      const dName = cleanText(ev?.departmentName);
+      if (!dName || cleanText(ev?.departmentId).toUpperCase() === 'KHO_TONG') return;
+      const key = dName.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          id: ev.departmentId || `dept-ev-${key}`,
+          code: '',
+          name: dName,
+          manager: ''
+        });
+      }
+    });
+
+    const sorted = sortDepartments(Array.from(map.values()), assets);
+
+    if (!isSuperAdmin) {
+      const uId = cleanText(currentUser?.departmentId).toLowerCase();
+      const uName = cleanText(currentUser?.departmentName || currentUser?.department).toLowerCase();
+      return sorted.filter(
+        d =>
+          (uId && cleanText(d.id).toLowerCase() === uId) ||
+          (uName && cleanText(d.name).toLowerCase() === uName)
+      );
+    }
+
+    return sorted;
+  }, [departments, assets, c53Events, isSuperAdmin, currentUser]);
+
+  const { phongList, khoaList } = useMemo(() => {
+    const phong = [];
+    const khoa = [];
+    allDepartments.forEach(d => {
+      if (isKhoaDepartment(d.name)) khoa.push(d);
+      else phong.push(d);
+    });
+    return { phongList: phong, khoaList: khoa };
+  }, [allDepartments]);
+
+  const [selectedDeptKey, setSelectedDeptKey] = useState('');
+  const [selectedYear, setSelectedYear] = useState(activeLedgerYear);
+  const [groupMode, setGroupMode] = useState('auto'); // 'auto' | 'single' | 'by_room'
+  const [highlightChanges, setHighlightChanges] = useState(true);
+  const [showCostValues, setShowCostValues] = useState(false); // Mẫu C53-HD mặc định gọn như hình 1, có thể bật hiện Nguyên giá 1 chạm
+
+  // Nhận chuyển hướng mở nhanh đúng Phòng/Khoa từ Danh mục tài sản hoặc Cây Phòng/Ban
+  useEffect(() => {
+    if (c53TargetDept && allDepartments.length > 0) {
+      const norm = cleanText(c53TargetDept).toLowerCase();
+      const found = allDepartments.find(
+        d => cleanText(d.id).toLowerCase() === norm || cleanText(d.name).toLowerCase() === norm
+      );
+      if (found) {
+        setSelectedDeptKey(found.id || found.name);
+      }
+      setC53TargetDept('');
+    }
+  }, [c53TargetDept, allDepartments, setC53TargetDept]);
+
+  // Đồng bộ năm khi chốt sổ sang năm mới
+  useEffect(() => {
+    setSelectedYear(activeLedgerYear);
+  }, [activeLedgerYear]);
+
+  const activeDept = useMemo(() => {
+    if (selectedDeptKey) {
+      const found = allDepartments.find(
+        d => d.id === selectedDeptKey || cleanText(d.name).toLowerCase() === cleanText(selectedDeptKey).toLowerCase()
+      );
+      if (found) return found;
+    }
+    return allDepartments[0] || null;
+  }, [allDepartments, selectedDeptKey]);
+
+  // Danh sách các năm kiểm kê (bao gồm các năm lịch sử trước đây, năm hiện hành, và năm kế tiếp để xem kết chuyển)
+  const yearOptions = useMemo(() => {
+    const currentRealYear = new Date().getFullYear();
+    const minBase = Math.min(currentRealYear - 2, activeLedgerYear - 2);
+    const maxBase = Math.max(currentRealYear + 2, activeLedgerYear + 2);
+    const set = new Set();
+    for (let y = minBase; y <= maxBase; y++) set.add(y);
+    (c53Events || []).forEach(ev => {
+      if (ev?.year && !isNaN(Number(ev.year))) set.add(Number(ev.year));
+    });
+    (c53Config?.archivedSnapshots || []).forEach(sn => {
+      if (sn?.year && !isNaN(Number(sn.year))) set.add(Number(sn.year));
+    });
+    return Array.from(set).sort((a, b) => a - b);
+  }, [c53Events, c53Config?.archivedSnapshots, activeLedgerYear]);
+
+  const deptLookupKey = useMemo(
+    () => cleanText(activeDept?.id || activeDept?.name || 'default').toLowerCase(),
+    [activeDept]
+  );
+
+  const currentDeptMeta = useMemo(() => {
+    const fullKey = `${selectedYear}|||${deptLookupKey}`;
+    return (c53Config?.deptMetaByYear || {})[fullKey] || {};
+  }, [c53Config?.deptMetaByYear, selectedYear, deptLookupKey]);
+
+  const currentYearCommitteeObj = useMemo(() => {
+    return (c53Config?.committeeByYear || {})[String(selectedYear)] || {};
+  }, [c53Config?.committeeByYear, selectedYear]);
+
+  const effectiveCommittee = useMemo(() => {
+    if (Array.isArray(currentYearCommitteeObj.members) && currentYearCommitteeObj.members.length > 0) {
+      return currentYearCommitteeObj.members;
+    }
+    return DEFAULT_C53_COMMITTEE;
+  }, [currentYearCommitteeObj]);
+
+  const effectiveTimeText = useMemo(() => {
+    return (
+      cleanText(currentDeptMeta.timeText) ||
+      cleanText(currentYearCommitteeObj.timeText) ||
+      defaultInspectionTimeText(selectedYear)
+    );
+  }, [currentDeptMeta.timeText, currentYearCommitteeObj.timeText, selectedYear]);
+
+  const effectiveRepInfo = useMemo(() => {
+    const def = getDefaultRepresentative(activeDept);
+    return {
+      repPrefix: currentDeptMeta.repPrefix || def.repPrefix,
+      repName: currentDeptMeta.repName || def.repName,
+      repPosition: currentDeptMeta.repPosition || def.repPosition,
+      signatureTitle: currentDeptMeta.signatureTitle || def.signatureTitle
+    };
+  }, [activeDept, currentDeptMeta]);
+
+  // Tính toán dữ liệu bảng Form C53-HD của Phòng/Khoa tại Năm đang chọn
+  const formResult = useMemo(() => {
+    return computeDepartmentC53Form({
+      dept: activeDept,
+      year: selectedYear,
+      assets,
+      c53Events,
+      c53Meta: currentDeptMeta,
+      groupMode
+    });
+  }, [activeDept, selectedYear, assets, c53Events, currentDeptMeta, groupMode]);
+
+  // Modal cấu hình Ban kiểm kê & Đại diện đơn vị
+  const [isConfigOpen, setIsConfigOpen] = useState(false);
+  const [draftTimeText, setDraftTimeText] = useState('');
+  const [draftMembers, setDraftMembers] = useState([]);
+  const [draftRep, setDraftRep] = useState({ repPrefix: 'Ông/Bà:', repName: '', repPosition: '', signatureTitle: '' });
+
+  // Modal xem lịch sử các bản chốt sổ & xác nhận Chốt sổ sang năm sau
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isRolloverConfirmOpen, setIsRolloverConfirmOpen] = useState(false);
+
+  // Chỉnh sửa nhanh ô Năm sử dụng / Ghi chú / % Giá trị còn lại ngay trên bảng
+  const [editingNoteRow, setEditingNoteRow] = useState(null);
+  const [useYearInputVal, setUseYearInputVal] = useState('');
+  const [noteInputVal, setNoteInputVal] = useState('');
+  const [pctInputVal, setPctInputVal] = useState('');
+
+  const handleOpenConfig = () => {
+    setDraftTimeText(effectiveTimeText);
+    setDraftMembers(effectiveCommittee.map(m => ({ ...m })));
+    setDraftRep({ ...effectiveRepInfo });
+    setIsConfigOpen(true);
+  };
+
+  const handleSaveConfig = (e) => {
+    e.preventDefault();
+    updateC53CommitteeForYear(selectedYear, {
+      timeText: draftTimeText,
+      members: draftMembers.filter(m => cleanText(m.name))
+    });
+    updateC53DeptMeta(selectedYear, deptLookupKey, {
+      timeText: draftTimeText,
+      repPrefix: draftRep.repPrefix,
+      repName: draftRep.repName,
+      repPosition: draftRep.repPosition,
+      signatureTitle: draftRep.signatureTitle
+    });
+    setIsConfigOpen(false);
+  };
+
+  const handleOpenRowEdit = (row) => {
+    setEditingNoteRow(row);
+    setUseYearInputVal(row.useYear || '');
+    setNoteInputVal(row.note || '');
+    setPctInputVal(row.bookRemainingPct || '');
+  };
+
+  const handleSaveRowEdit = (e) => {
+    e.preventDefault();
+    if (!editingNoteRow) return;
+    const trimmedNote = noteInputVal.trim();
+    const trimmedUseYear = useYearInputVal.trim();
+    const trimmedPct = pctInputVal.trim();
+
+    updateC53DeptMeta(selectedYear, deptLookupKey, {
+      customNotesByRowKey: {
+        [editingNoteRow.rowKey]: trimmedNote === (editingNoteRow.autoNote || '') ? null : trimmedNote
+      },
+      customUseYearByRowKey: {
+        [editingNoteRow.rowKey]: trimmedUseYear === (editingNoteRow.autoUseYear || '') ? null : trimmedUseYear
+      },
+      customRemainingPctByRowKey: {
+        [editingNoteRow.rowKey]: trimmedPct === '' ? null : trimmedPct
+      }
+    });
+    showToast('Đã cập nhật Năm sử dụng / Ghi chú / Giá trị còn lại trên Form C53-HD', 'success');
+    setEditingNoteRow(null);
+  };
+
+  const handleResetRowNoteToAuto = () => {
+    if (!editingNoteRow) return;
+    setUseYearInputVal(editingNoteRow.autoUseYear || '');
+    setNoteInputVal(editingNoteRow.autoNote || '');
+    updateC53DeptMeta(selectedYear, deptLookupKey, {
+      customNotesByRowKey: { [editingNoteRow.rowKey]: null },
+      customUseYearByRowKey: { [editingNoteRow.rowKey]: null }
+    });
+    showToast('Đã khôi phục mặc định cho dòng trên Form C53-HD', 'info');
+  };
+
+  const exportPayload = {
+    dept: activeDept,
+    year: selectedYear,
+    sections: formResult.sections,
+    totals: formResult.totals,
+    committee: effectiveCommittee,
+    timeText: effectiveTimeText,
+    repInfo: effectiveRepInfo,
+    highlightChanges,
+    showCostValues
+  };
+
+  const handlePrint = () => {
+    printC53Form(exportPayload);
+  };
+
+  const handleExportExcel = () => {
+    const fName = exportC53ToExcel(exportPayload);
+    showToast(`Đã tải xuống file Excel: ${fName} (đã gắn sẵn công thức Chênh lệch = Kiểm kê - Sổ KT)`, 'success', {
+      title: 'Xuất Excel C53-HD thành công'
+    });
+  };
+
+  const handleExportWord = () => {
+    const fName = exportC53ToWord(exportPayload);
+    showToast(`Đã tải xuống file Word: ${fName}`, 'success', {
+      title: 'Xuất Word C53-HD thành công'
+    });
+  };
+
+  const handleSaveHistoryOnly = () => {
+    if (!activeDept) return;
+    archiveAndRolloverC53Year({
+      year: selectedYear,
+      advanceToNextYear: false,
+      deptName: activeDept.name,
+      summary: {
+        rowCount: formResult.flatRows.length,
+        bookQty: formResult.totals.bookQty,
+        actualQty: formResult.totals.actualQty,
+        diffQty: formResult.totals.diffQty
+      }
+    });
+  };
+
+  const handleConfirmRollover = () => {
+    archiveAndRolloverC53Year({
+      year: selectedYear,
+      advanceToNextYear: true,
+      deptName: 'Toàn trường',
+      summary: {
+        rowCount: formResult.flatRows.length,
+        bookQty: formResult.totals.bookQty,
+        actualQty: formResult.totals.actualQty,
+        diffQty: formResult.totals.diffQty
+      }
+    });
+    setIsRolloverConfirmOpen(false);
+    setSelectedYear(selectedYear + 1);
+  };
+
+  const formatNum = (val) => {
+    if (!showCostValues) return '';
+    const n = Number(val) || 0;
+    if (n === 0) return '';
+    return new Intl.NumberFormat('vi-VN').format(n);
+  };
+
+  const yearStatusBadge = (() => {
+    if (selectedYear < activeLedgerYear) {
+      return { text: `Lịch sử đã chốt (Năm ${selectedYear})`, bg: '#f1f5f9', color: '#334155', border: '#cbd5e1' };
+    }
+    if (selectedYear === activeLedgerYear) {
+      return { text: `Kỳ kiểm kê hiện hành (Năm ${selectedYear})`, bg: '#dcfce7', color: '#15803d', border: '#86efac' };
+    }
+    return { text: `Xem trước kết chuyển sang Năm ${selectedYear}`, bg: '#eff6ff', color: '#1d4ed8', border: '#93c5fd' };
+  })();
+
+  return (
+    <div className="page-body">
+      {/* Header */}
+      <div className="page-header no-print">
+        <div>
+          <h2 className="page-title">
+            <ClipboardCheck size={26} color="#1e3a8a" />
+            Biên Bản Kiểm Kê Tài Sản Cố Định (Mẫu C53-HD)
+          </h2>
+          <p className="page-subtitle">
+            Mỗi Phòng/Khoa có 1 Form chuẩn C53-HD tự động cập nhật theo Danh mục tài sản, tính Chênh lệch = Kiểm kê - Sổ kế toán & lưu lịch sử từng năm
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setIsHistoryOpen(true)}
+            title="Xem danh sách các bản lưu lịch sử Form theo từng năm"
+          >
+            <History size={16} color="#475569" />
+            Lịch sử lưu ({c53Config?.archivedSnapshots?.length || 0})
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleOpenConfig}
+            title="Chỉnh sửa danh sách Ban kiểm kê, Thời điểm kiểm kê và Đại diện Phòng/Khoa"
+          >
+            <Settings size={16} color="#1e3a8a" />
+            Ban kiểm kê & Đại diện
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleExportWord}
+            disabled={!activeDept}
+          >
+            <FileText size={16} color="#2563eb" />
+            Word (.doc)
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-success"
+            onClick={handleExportExcel}
+            disabled={!activeDept}
+            title="Tải file Excel chuẩn C53-HD có sẵn công thức =Theo kiểm kê - Theo sổ kế toán"
+          >
+            <FileSpreadsheet size={16} />
+            Xuất Excel (.xls)
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handlePrint}
+            disabled={!activeDept}
+          >
+            <Printer size={16} />
+            In A4 / Lưu PDF
+          </button>
+        </div>
+      </div>
+
+      {/* Thanh điều khiển chọn Phòng/Khoa, Năm lịch sử & Chốt sổ */}
+      <div className="card no-print" style={{ marginBottom: 18, padding: '16px 20px' }}>
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gap: 14,
+          alignItems: 'end'
+        }}>
+          {/* Chọn Phòng / Khoa */}
+          <div>
+            <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a', fontWeight: 700 }}>
+              <Building2 size={15} />
+              1. Chọn Phòng / Khoa kiểm kê (*)
+            </label>
+            <select
+              className="form-select"
+              value={activeDept ? (activeDept.id || activeDept.name) : ''}
+              onChange={(e) => setSelectedDeptKey(e.target.value)}
+              disabled={!isSuperAdmin && allDepartments.length <= 1}
+              style={{ fontWeight: 700 }}
+            >
+              {phongList.length > 0 && (
+                <optgroup label="── KHỐI PHÒNG / BAN CHỨC NĂNG ──">
+                  {phongList.map(d => (
+                    <option key={d.id || d.name} value={d.id || d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {khoaList.length > 0 && (
+                <optgroup label="── KHỐI KHOA ĐÀO TẠO ──">
+                  {khoaList.map(d => (
+                    <option key={d.id || d.name} value={d.id || d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+          </div>
+
+          {/* Chọn Năm kiểm kê (xem hiện tại, quá khứ hoặc xem trước năm sau) */}
+          <div>
+            <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a', fontWeight: 700 }}>
+              <Calendar size={15} />
+              2. Năm Biên bản (Xem hiện tại & lịch sử)
+            </label>
+            <select
+              className="form-select"
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              style={{ fontWeight: 700 }}
+            >
+              {yearOptions.map(y => (
+                <option key={y} value={y}>
+                  Năm {y} {y === activeLedgerYear ? '(Hiện hành)' : y < activeLedgerYear ? '(Lịch sử)' : '(Kết chuyển năm sau)'}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Chế độ chia mục I, II, III... */}
+          <div>
+            <label className="form-label" style={{ fontWeight: 700, color: '#334155' }}>
+              3. Cách chia mục trong bảng
+            </label>
+            <select
+              className="form-select"
+              value={groupMode}
+              onChange={(e) => setGroupMode(e.target.value)}
+            >
+              <option value="auto">Tự động (Chia theo Phòng nếu &gt; 1 phòng)</option>
+              <option value="single">Gộp chung 1 mục "I. TRANG THIẾT BỊ:"</option>
+              <option value="by_room">Luôn chia mục I, II... theo từng Phòng</option>
+            </select>
+          </div>
+
+          {/* Nút lưu lịch sử & Chốt sổ chuyển sang năm sau */}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleSaveHistoryOnly}
+              title="Lưu bản ghi lịch sử Form hiện tại"
+              style={{ flex: 1, justifyContent: 'center' }}
+            >
+              <Archive size={15} />
+              Lưu lịch sử
+            </button>
+
+            {isSuperAdmin && selectedYear === activeLedgerYear && (
+              <button
+                type="button"
+                className="btn"
+                style={{
+                  flex: 1.3,
+                  justifyContent: 'center',
+                  background: '#059669',
+                  color: '#ffffff',
+                  fontWeight: 700
+                }}
+                onClick={() => setIsRolloverConfirmOpen(true)}
+                title={`Chốt sổ năm ${selectedYear} và chuyển cột Theo kiểm kê sang cột Theo sổ kế toán của năm ${selectedYear + 1}`}
+              >
+                <ArrowRightCircle size={15} />
+                Chốt sang năm {selectedYear + 1}
+              </button>
+            )}
+
+            {isSuperAdmin && selectedYear < activeLedgerYear && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ color: '#b45309', borderColor: '#fcd34d', background: '#fffbeb' }}
+                onClick={() => reopenC53Year(selectedYear)}
+                title={`Mở lại kỳ sổ năm ${selectedYear}`}
+              >
+                <RotateCcw size={15} />
+                Mở lại năm {selectedYear}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Hàng tùy chọn hiển thị & Thống kê nhanh */}
+        <div style={{
+          marginTop: 14,
+          paddingTop: 12,
+          borderTop: '1px dashed #e2e8f0',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 12,
+          fontSize: '0.83rem'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            <span style={{
+              padding: '3px 10px',
+              borderRadius: 14,
+              fontWeight: 700,
+              fontSize: '0.78rem',
+              background: yearStatusBadge.bg,
+              color: yearStatusBadge.color,
+              border: `1px solid ${yearStatusBadge.border}`
+            }}>
+              {yearStatusBadge.text}
+            </span>
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600, color: '#334155' }}>
+              <input
+                type="checkbox"
+                checked={highlightChanges}
+                onChange={(e) => setHighlightChanges(e.target.checked)}
+              />
+              Tô vàng dòng mới trong năm / có biến động ({formResult.totals.changedCount})
+            </label>
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600, color: '#334155' }}>
+              <input
+                type="checkbox"
+                checked={showCostValues}
+                onChange={(e) => setShowCostValues(e.target.checked)}
+              />
+              Hiển thị cột Nguyên giá (VNĐ)
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', color: '#475569' }}>
+            <span>Danh mục: <strong style={{ color: '#0f172a' }}>{formResult.flatRows.length}</strong> dòng</span>
+            <span>Theo sổ KT: <strong style={{ color: '#1e3a8a' }}>{formResult.totals.bookQty}</strong></span>
+            <span>Theo kiểm kê: <strong style={{ color: '#059669' }}>{formResult.totals.actualQty}</strong></span>
+            <span>
+              Chênh lệch:{' '}
+              <strong style={{ color: formResult.totals.diffQty < 0 ? '#dc2626' : formResult.totals.diffQty > 0 ? '#15803d' : '#334155' }}>
+                {formResult.totals.diffQty > 0 ? `+${formResult.totals.diffQty}` : formResult.totals.diffQty}
+              </strong>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Khung Xem Trước Tờ Giấy A4 Chuẩn Mẫu Số C53-HD */}
+      {!activeDept ? (
+        <div className="card" style={{ textAlign: 'center', padding: 50, color: '#64748b' }}>
+          Chưa có Phòng/Khoa nào trong hệ thống. Hãy thêm Phòng/Khoa hoặc nhập tài sản tại{' '}
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            style={{ marginLeft: 6 }}
+            onClick={() => setActiveTab && setActiveTab('assets')}
+          >
+            Danh mục tài sản
+          </button>
+        </div>
+      ) : (
+        <div style={{ overflowX: 'auto', paddingBottom: 24 }}>
+          <div
+            style={{
+              background: '#ffffff',
+              maxWidth: 1080,
+              minWidth: 860,
+              margin: '0 auto',
+              padding: '28px 32px 36px',
+              borderRadius: 6,
+              border: '1px solid #cbd5e1',
+              boxShadow: '0 8px 28px rgba(15, 23, 42, 0.08)',
+              fontFamily: "'Times New Roman', 'Tinos', Times, serif",
+              color: '#000000',
+              fontSize: '12pt',
+              lineHeight: 1.38
+            }}
+          >
+            {/* Quốc hiệu / Tiêu đề trái & Mẫu số C53-HD bên phải */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
+              <div style={{ textAlign: 'center', minWidth: 270 }}>
+                <div style={{ fontSize: '11.5pt' }}>TRƯỜNG CAO ĐẲNG BÁCH KHOA</div>
+                <div style={{ fontSize: '11.5pt' }}>NAM SÀI GÒN</div>
+                <div style={{ fontSize: '11.5pt', fontWeight: 'bold' }}>PHÒNG QTTB - CSVC</div>
+              </div>
+              <div style={{ fontWeight: 'bold', fontSize: '11.5pt', textAlign: 'right' }}>
+                Mẫu số: C53-HD
+              </div>
+            </div>
+
+            {/* Tên biên bản & Thời điểm kiểm kê */}
+            <div style={{ textAlign: 'center', margin: '10px 0 10px' }}>
+              <div style={{ fontSize: '14.5pt', fontWeight: 'bold', textTransform: 'uppercase' }}>
+                BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH
+              </div>
+              <div style={{ fontSize: '11.5pt', marginTop: 2 }}>
+                {effectiveTimeText}
+              </div>
+            </div>
+
+            {/* Ban kiểm kê & Đại diện Phòng/Khoa */}
+            <div style={{ fontSize: '11.5pt', marginBottom: 10 }}>
+              <div style={{ fontWeight: 'bold', paddingLeft: 14 }}>Ban kiểm kê gồm:</div>
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <tbody>
+                  {effectiveCommittee.map((m, idx) => (
+                    <tr key={idx}>
+                      <td style={{ padding: '1px 6px 1px 22px', width: '35%' }}>{m.prefix} {m.name}</td>
+                      <td style={{ padding: '1px 6px', width: '12%' }}>{m.positionLabel || 'Chức vụ'}</td>
+                      <td style={{ padding: '1px 6px', width: '34%' }}>{m.position}</td>
+                      <td style={{ padding: '1px 6px', width: '19%' }}>{m.role}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <div style={{ fontWeight: 'bold', paddingLeft: 14, marginTop: 4 }}>
+                Đại diện {activeDept.name}
+              </div>
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <tbody>
+                  <tr>
+                    <td style={{ padding: '1px 6px 1px 22px', width: '35%' }}>
+                      {effectiveRepInfo.repPrefix} {effectiveRepInfo.repName}
+                    </td>
+                    <td style={{ padding: '1px 6px', width: '12%' }}>Chức vụ</td>
+                    <td style={{ padding: '1px 6px', width: '53%' }}>{effectiveRepInfo.repPosition}</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div style={{ paddingLeft: 14, marginTop: 3 }}>
+                Đã tiến hành kiểm kê tài sản cố định {activeDept.name} và kết quả như sau:
+              </div>
+            </div>
+
+            {/* Bảng dữ liệu chuẩn C53-HD (15 cột) */}
+            <table
+              style={{
+                width: '100%',
+                borderCollapse: 'collapse',
+                fontSize: '10.5pt',
+                border: '1px solid #000'
+              }}
+            >
+              <thead>
+                <tr style={{ fontWeight: 'bold', textAlign: 'center' }}>
+                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 36 }}>STT</th>
+                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 6px', minWidth: 180 }}>DANH MỤC TÀI SẢN</th>
+                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 54 }}>NĂM<br />SỬ<br />DỤNG</th>
+                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 82 }}>MÃ SỐ<br />TSCĐ</th>
+                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 44 }}>ĐVT</th>
+                  <th colSpan={3} style={{ border: '1px solid #000', padding: '4px' }}>Theo sổ kế toán</th>
+                  <th colSpan={3} style={{ border: '1px solid #000', padding: '4px' }}>Theo kiểm kê</th>
+                  <th colSpan={3} style={{ border: '1px solid #000', padding: '4px' }}>Chênh lệch</th>
+                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 6px', minWidth: 120 }}>GHI CHÚ</th>
+                </tr>
+                <tr style={{ fontWeight: 'bold', textAlign: 'center', fontSize: '9.5pt' }}>
+                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 44 }}>Số<br />lượng</th>
+                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 70 }}>Nguyên<br />giá</th>
+                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 50 }}>Giá trị<br />còn lại<br />%</th>
+                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 44 }}>Số<br />lượng</th>
+                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 70 }}>Nguyên<br />giá</th>
+                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 50 }}>Giá trị<br />còn lại<br />%</th>
+                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 44 }}>Số<br />lượng</th>
+                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 70 }}>Nguyên<br />giá</th>
+                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 50 }}>Giá trị<br />còn lại<br />%</th>
+                </tr>
+              </thead>
+              <tbody>
+                {formResult.flatRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={15} style={{ border: '1px solid #000', padding: '24px', textAlign: 'center', fontStyle: 'italic', color: '#475569' }}>
+                      Không có tài sản nào ghi nhận trên Biên bản năm {selectedYear} của {activeDept.name}.
+                    </td>
+                  </tr>
+                ) : (
+                  <>
+                    {formResult.sections.map((sec, sIdx) => (
+                      <React.Fragment key={sec.roman || sIdx}>
+                        <tr>
+                          <td
+                            colSpan={15}
+                            style={{
+                              border: '1px solid #000',
+                              padding: '5px 8px',
+                              fontWeight: 'bold',
+                              background: '#ffffff'
+                            }}
+                          >
+                            {sec.title}
+                          </td>
+                        </tr>
+                        {sec.rows.map(row => {
+                          const bgRow = highlightChanges && row.isHighlighted ? '#fef08a' : '#ffffff';
+                          return (
+                            <tr key={row.rowKey} style={{ background: bgRow }}>
+                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.stt}</td>
+                              <td style={{ border: '1px solid #000', padding: '4px 6px' }}>{row.name}</td>
+                              <td
+                                onClick={() => handleOpenRowEdit(row)}
+                                title="Nhấn để nhập/sửa Năm sử dụng, % giá trị còn lại hoặc Ghi chú"
+                                style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', cursor: 'pointer' }}
+                              >
+                                {row.useYear}
+                              </td>
+                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', fontSize: '9.5pt' }}>{row.code}</td>
+                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.unit}</td>
+
+                              {/* Theo sổ kế toán */}
+                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.bookQty}</td>
+                              <td style={{ border: '1px solid #000', padding: '4px 5px', textAlign: 'right' }}>{formatNum(row.bookValue)}</td>
+                              <td
+                                onClick={() => handleOpenRowEdit(row)}
+                                title="Nhấn để nhập % giá trị còn lại hoặc sửa ghi chú"
+                                style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', cursor: 'pointer' }}
+                              >
+                                {row.bookRemainingPct}
+                              </td>
+
+                              {/* Theo kiểm kê */}
+                              <td style={{
+                                border: '1px solid #000',
+                                padding: '4px',
+                                textAlign: 'center',
+                                fontWeight: row.diffQty !== 0 ? 'bold' : 'normal',
+                                color: row.actualQty === 0 ? '#b91c1c' : '#000'
+                              }}>
+                                {row.actualQty}
+                              </td>
+                              <td style={{ border: '1px solid #000', padding: '4px 5px', textAlign: 'right' }}>{formatNum(row.actualValue)}</td>
+                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.actualRemainingPct}</td>
+
+                              {/* Chênh lệch (= Theo kiểm kê - Theo sổ kế toán) */}
+                              <td
+                                title={`Công thức: Theo kiểm kê (${row.actualQty}) - Theo sổ kế toán (${row.bookQty}) = ${row.diffQty}`}
+                                style={{
+                                  border: '1px solid #000',
+                                  padding: '4px',
+                                  textAlign: 'center',
+                                  fontWeight: row.diffQty !== 0 ? 'bold' : 'normal',
+                                  color: row.diffQty < 0 ? '#b91c1c' : row.diffQty > 0 ? '#15803d' : '#000'
+                                }}
+                              >
+                                {row.diffQty}
+                              </td>
+                              <td style={{ border: '1px solid #000', padding: '4px 5px', textAlign: 'right' }}>
+                                {row.diffValue !== 0 ? formatNum(row.diffValue) : ''}
+                              </td>
+                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.diffRemainingPct}</td>
+
+                              {/* GHI CHÚ */}
+                              <td
+                                onClick={() => handleOpenRowEdit(row)}
+                                title="Nhấn để chỉnh sửa thêm ghi chú hiển thị trên Form"
+                                style={{
+                                  border: '1px solid #000',
+                                  padding: '4px 6px',
+                                  cursor: 'pointer',
+                                  position: 'relative'
+                                }}
+                              >
+                                <span>{row.note}</span>
+                                <Edit3
+                                  size={11}
+                                  color="#94a3b8"
+                                  className="no-print"
+                                  style={{ marginLeft: 5, verticalAlign: 'middle', opacity: 0.6 }}
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </React.Fragment>
+                    ))}
+
+                    {/* Dòng TỔNG CỘNG */}
+                    <tr style={{ fontWeight: 'bold', background: '#f8fafc' }}>
+                      <td colSpan={5} style={{ border: '1px solid #000', padding: '6px', textAlign: 'center' }}>
+                        TỔNG CỘNG
+                      </td>
+                      <td style={{ border: '1px solid #000', padding: '6px 4px', textAlign: 'center' }}>{formResult.totals.bookQty}</td>
+                      <td style={{ border: '1px solid #000', padding: '6px 5px', textAlign: 'right' }}>{formatNum(formResult.totals.bookValue)}</td>
+                      <td style={{ border: '1px solid #000' }}></td>
+                      <td style={{ border: '1px solid #000', padding: '6px 4px', textAlign: 'center' }}>{formResult.totals.actualQty}</td>
+                      <td style={{ border: '1px solid #000', padding: '6px 5px', textAlign: 'right' }}>{formatNum(formResult.totals.actualValue)}</td>
+                      <td style={{ border: '1px solid #000' }}></td>
+                      <td style={{ border: '1px solid #000', padding: '6px 4px', textAlign: 'center' }}>{formResult.totals.diffQty}</td>
+                      <td style={{ border: '1px solid #000', padding: '6px 5px', textAlign: 'right' }}>
+                        {formResult.totals.diffValue !== 0 ? formatNum(formResult.totals.diffValue) : ''}
+                      </td>
+                      <td style={{ border: '1px solid #000' }}></td>
+                      <td style={{ border: '1px solid #000' }}></td>
+                    </tr>
+                  </>
+                )}
+              </tbody>
+            </table>
+
+            {/* Chân chữ ký 4 cột chuẩn Mẫu C53-HD */}
+            <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 22, textAlign: 'center', fontWeight: 'bold', fontSize: '11.5pt' }}>
+              <tbody>
+                <tr>
+                  <td style={{ width: '25%', verticalAlign: 'top' }}>BAN KIỂM KÊ</td>
+                  <td style={{ width: '25%', verticalAlign: 'top' }}>P.KH-TC</td>
+                  <td style={{ width: '25%', verticalAlign: 'top' }}>P.QTTB - CSVC</td>
+                  <td style={{ width: '25%', verticalAlign: 'top' }}>{effectiveRepInfo.signatureTitle}</td>
+                </tr>
+                <tr>
+                  <td style={{ height: 76 }}></td>
+                  <td style={{ height: 76 }}></td>
+                  <td style={{ height: 76 }}></td>
+                  <td style={{ height: 76 }}></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Cấu hình Ban kiểm kê & Đại diện Phòng/Khoa */}
+      <Modal
+        isOpen={isConfigOpen}
+        onClose={() => setIsConfigOpen(false)}
+        size="lg"
+        title={`Cấu Hình Ban Kiểm Kê & Đại Diện (Năm ${selectedYear})`}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setDraftMembers(DEFAULT_C53_COMMITTEE.map(m => ({ ...m })))}
+            >
+              Khôi phục mặc định
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => setIsConfigOpen(false)}>
+              Hủy
+            </button>
+            <button type="button" className="btn btn-primary" onClick={handleSaveConfig}>
+              <CheckCircle size={16} />
+              Lưu cấu hình
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleSaveConfig}>
+          <div style={{ marginBottom: 14 }}>
+            <label className="form-label">Dòng thời điểm kiểm kê</label>
+            <input
+              type="text"
+              className="form-input"
+              value={draftTimeText}
+              onChange={(e) => setDraftTimeText(e.target.value)}
+              placeholder="VD: Thời điểm kiểm kê 13 giờ 00 phút, ngày 09 tháng 12 năm 2026"
+            />
+          </div>
+
+          <div style={{
+            background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 8,
+            padding: 12, marginBottom: 16
+          }}>
+            <div style={{ fontWeight: 700, color: '#1e3a8a', fontSize: '0.86rem', marginBottom: 8 }}>
+              Đại diện đơn vị được kiểm kê ({activeDept?.name})
+            </div>
+            <div className="form-grid-4">
+              <div>
+                <label className="form-label">Danh xưng</label>
+                <select
+                  className="form-select"
+                  value={draftRep.repPrefix}
+                  onChange={(e) => setDraftRep(p => ({ ...p, repPrefix: e.target.value }))}
+                >
+                  <option value="Ông:">Ông:</option>
+                  <option value="Bà:">Bà:</option>
+                  <option value="Ông/Bà:">Ông/Bà:</option>
+                </select>
+              </div>
+              <div>
+                <label className="form-label">Họ và tên đại diện</label>
+                <input
+                  className="form-input"
+                  value={draftRep.repName}
+                  onChange={(e) => setDraftRep(p => ({ ...p, repName: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="form-label">Chức vụ</label>
+                <input
+                  className="form-input"
+                  value={draftRep.repPosition}
+                  onChange={(e) => setDraftRep(p => ({ ...p, repPosition: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className="form-label">Tiêu đề ký cuối trang</label>
+                <input
+                  className="form-input"
+                  value={draftRep.signatureTitle}
+                  onChange={(e) => setDraftRep(p => ({ ...p, signatureTitle: e.target.value }))}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <label className="form-label" style={{ margin: 0, fontWeight: 700 }}>
+              Danh sách thành viên Ban kiểm kê ({draftMembers.length})
+            </label>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() =>
+                setDraftMembers(prev => [
+                  ...prev,
+                  { prefix: 'Ông:', name: '', positionLabel: 'Chức vụ', position: '', role: 'Thành viên' }
+                ])
+              }
+            >
+              <Plus size={14} /> Thêm thành viên
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 300, overflowY: 'auto', paddingRight: 4 }}>
+            {draftMembers.map((m, idx) => (
+              <div key={idx} style={{ display: 'grid', gridTemplateColumns: '85px 1.2fr 1.3fr 1fr 34px', gap: 6, alignItems: 'center' }}>
+                <select
+                  className="form-select"
+                  value={m.prefix}
+                  onChange={(e) =>
+                    setDraftMembers(prev => prev.map((it, i) => (i === idx ? { ...it, prefix: e.target.value } : it)))
+                  }
+                >
+                  <option value="Ông:">Ông:</option>
+                  <option value="Bà:">Bà:</option>
+                </select>
+                <input
+                  className="form-input"
+                  placeholder="Họ và tên..."
+                  value={m.name}
+                  onChange={(e) =>
+                    setDraftMembers(prev => prev.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it)))
+                  }
+                />
+                <input
+                  className="form-input"
+                  placeholder="Chức vụ..."
+                  value={m.position}
+                  onChange={(e) =>
+                    setDraftMembers(prev => prev.map((it, i) => (i === idx ? { ...it, position: e.target.value } : it)))
+                  }
+                />
+                <input
+                  className="form-input"
+                  placeholder="Vai trò..."
+                  value={m.role}
+                  onChange={(e) =>
+                    setDraftMembers(prev => prev.map((it, i) => (i === idx ? { ...it, role: e.target.value } : it)))
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn-icon"
+                  style={{ color: '#dc2626' }}
+                  onClick={() => setDraftMembers(prev => prev.filter((_, i) => i !== idx))}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Chỉnh sửa nhanh Năm sử dụng / Ghi chú / Giá trị còn lại % của dòng */}
+      <Modal
+        isOpen={Boolean(editingNoteRow)}
+        onClose={() => setEditingNoteRow(null)}
+        title={`Cập Nhật Dòng Trên Form: ${editingNoteRow?.name || ''}`}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={handleResetRowNoteToAuto}>
+              Khôi phục tự động
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => setEditingNoteRow(null)}>
+              Hủy
+            </button>
+            <button type="button" className="btn btn-primary" onClick={handleSaveRowEdit}>
+              Lưu lên Form
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={handleSaveRowEdit}>
+          <div className="form-grid-2" style={{ marginBottom: 14 }}>
+            <div>
+              <label className="form-label">Năm sử dụng</label>
+              <input
+                type="text"
+                className="form-input"
+                value={useYearInputVal}
+                onChange={(e) => setUseYearInputVal(e.target.value)}
+                placeholder="Để trống nếu không ghi (VD: 2026)"
+              />
+            </div>
+            <div>
+              <label className="form-label">Giá trị còn lại (%)</label>
+              <input
+                type="text"
+                className="form-input"
+                value={pctInputVal}
+                onChange={(e) => setPctInputVal(e.target.value)}
+                placeholder="VD: 85% (để trống nếu không ghi)"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="form-label">Nội dung cột GHI CHÚ</label>
+            <textarea
+              className="form-input"
+              rows={3}
+              value={noteInputVal}
+              onChange={(e) => setNoteInputVal(e.target.value)}
+              placeholder="Để trống mặc định; nhập khi có chỉnh sửa hoặc cần ghi chú thêm..."
+            />
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal Xác nhận Chốt sổ chuyển sang năm mới */}
+      <Modal
+        isOpen={isRolloverConfirmOpen}
+        onClose={() => setIsRolloverConfirmOpen(false)}
+        title={`Chốt Sổ Kiểm Kê Năm ${selectedYear} & Chuyển Sang Năm ${selectedYear + 1}`}
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setIsRolloverConfirmOpen(false)}>
+              Hủy
+            </button>
+            <button
+              type="button"
+              className="btn"
+              style={{ background: '#059669', color: '#fff', fontWeight: 700 }}
+              onClick={handleConfirmRollover}
+            >
+              <CheckCircle size={16} />
+              Xác nhận chốt sổ sang năm {selectedYear + 1}
+            </button>
+          </>
+        }
+      >
+        <div style={{ fontSize: '0.88rem', color: '#334155', lineHeight: 1.55 }}>
+          <p style={{ marginTop: 0 }}>
+            Khi thực hiện <strong>Chốt sổ kiểm kê năm {selectedYear}</strong> sang <strong>năm {selectedYear + 1}</strong>, hệ thống sẽ tự động:
+          </p>
+          <ul style={{ paddingLeft: 20, margin: '8px 0 14px' }}>
+            <li><strong>Lưu giữ nguyên vẹn</strong> toàn bộ lịch sử Form C53-HD năm {selectedYear} của tất cả các Phòng/Khoa (bạn có thể chọn lại Năm {selectedYear} để xem/in bất cứ lúc nào).</li>
+            <li>Chuyển số lượng ở cột <strong>Theo kiểm kê</strong> của năm {selectedYear} sang làm cột <strong>Theo sổ kế toán</strong> của năm {selectedYear + 1}.</li>
+            <li>Các tài sản đã điều chuyển hết, thanh lý hoặc thu hồi có <strong>Theo kiểm kê = 0</strong> ở năm {selectedYear} sẽ tự động biến mất trên Form năm {selectedYear + 1}.</li>
+            <li>Các tài sản điều chuyển trong năm {selectedYear} sẽ hoàn tất thời gian chuyển giao 1 năm và cố định hoàn toàn ở vị trí mới trên ảnh quét Mã QR.</li>
+          </ul>
+        </div>
+      </Modal>
+
+      {/* Modal Xem Lịch Sử Các Lần Lưu Biên Bản */}
+      <Modal
+        isOpen={isHistoryOpen}
+        onClose={() => setIsHistoryOpen(false)}
+        size="lg"
+        title="Lịch Sử Lưu & Chốt Biên Bản Kiểm Kê C53-HD Theo Năm"
+        footer={
+          <>
+            {(c53Config?.archivedSnapshots?.length || 0) > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2', marginRight: 'auto' }}
+                onClick={() => {
+                  if (window.confirm(`Bạn có chắc chắn muốn xóa toàn bộ ${c53Config.archivedSnapshots.length} bản ghi lịch sử lưu không?`)) {
+                    clearC53ArchivedSnapshots();
+                  }
+                }}
+              >
+                <Trash2 size={14} />
+                Xóa tất cả
+              </button>
+            )}
+            <button type="button" className="btn btn-secondary" onClick={() => setIsHistoryOpen(false)}>
+              Đóng
+            </button>
+          </>
+        }
+      >
+        {(!c53Config?.archivedSnapshots || c53Config.archivedSnapshots.length === 0) ? (
+          <div style={{ padding: 28, textAlign: 'center', color: '#64748b' }}>
+            Chưa có bản ghi chốt lưu thủ công nào. Bạn vẫn có thể chọn bất kỳ <strong>Năm</strong> nào ở thanh công cụ để xem trực tiếp lịch sử biến động tự động của năm đó!
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 360, overflowY: 'auto' }}>
+            {c53Config.archivedSnapshots.map(sn => (
+              <div
+                key={sn.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '12px 14px',
+                  borderRadius: 8,
+                  border: '1px solid #e2e8f0',
+                  background: '#f8fafc'
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 700, color: '#0f172a' }}>
+                    Năm kiểm kê {sn.year} — {sn.deptName}
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: 2 }}>
+                    Người lưu: {sn.savedBy} • Thời gian: {new Date(sn.savedAt).toLocaleString('vi-VN')}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      setSelectedYear(Number(sn.year));
+                      setIsHistoryOpen(false);
+                    }}
+                  >
+                    Xem Năm {sn.year}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ color: '#dc2626', borderColor: '#fecaca', background: '#fef2f2' }}
+                    title="Xóa bản ghi lịch sử lưu này"
+                    onClick={() => {
+                      if (window.confirm(`Xóa bản ghi lịch sử lưu "Năm ${sn.year} — ${sn.deptName}"?`)) {
+                        deleteC53ArchivedSnapshot(sn.id);
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    Xóa
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}

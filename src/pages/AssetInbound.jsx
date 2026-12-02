@@ -14,8 +14,9 @@ import {
   Sliders,
   Shield
 } from 'lucide-react';
-import { cleanText, canonicalStatus, canonicalCondition, sortDepartments } from '../utils/normalize';
+import { cleanText, canonicalStatus, canonicalCondition, sortDepartments, resolveValidYear } from '../utils/normalize';
 import { buildEffectiveLocationTree } from '../utils/locationTreeHelper';
+import { getTodayISO } from '../utils/c53LedgerHelper';
 
 
 export default function AssetInbound({ setActiveTab }) {
@@ -72,7 +73,8 @@ export default function AssetInbound({ setActiveTab }) {
     brand: '',
     quantity: 1,
     unit: 'Cái',
-    importYear: new Date().getFullYear(),
+    updateDate: getTodayISO(),
+    importYear: '',
     exportYear: '',
     cost: '',
     lifespanYears: '', // để trống = vô hạn
@@ -139,8 +141,9 @@ export default function AssetInbound({ setActiveTab }) {
     }
 
     const newCode = generateAssetCode('TS', assets);
-    const impYear = Number(formData.importYear) || new Date().getFullYear();
-    const expYear = formData.exportYear ? Number(formData.exportYear) : impYear;
+    const impYear = resolveValidYear(formData.importYear);
+    const expYear = resolveValidYear(formData.exportYear) || impYear || null;
+    const c53UseYear = expYear ? String(expYear) : '';
     const lifespanVal = formData.lifespanYears === '' ? null : (Number(formData.lifespanYears) || null);
 
     const newAsset = {
@@ -153,8 +156,10 @@ export default function AssetInbound({ setActiveTab }) {
       importYear: impYear,
       purchaseYear: impYear,
       exportYear: expYear,
-      purchaseDate: `${impYear}-01-01`,
-      importDate: `${impYear}-01-01`,
+      c53UseYear,
+      purchaseDate: impYear ? `${impYear}-01-01` : '',
+      importDate: impYear ? `${impYear}-01-01` : '',
+      updateDate: formData.updateDate || getTodayISO(),
       qrValue: newCode,
       locationPath: formData.locationPath.trim(),
       responsiblePerson: formData.responsiblePerson.trim() || currentUser?.name || '',
@@ -173,6 +178,7 @@ export default function AssetInbound({ setActiveTab }) {
       unit: 'Cái',
       cost: '',
       lifespanYears: '',
+      importYear: '',
       exportYear: '',
       notes: ''
     }));
@@ -194,8 +200,8 @@ export default function AssetInbound({ setActiveTab }) {
       'Đơn vị tính (*)',
       'Đơn giá (VNĐ) (*)',
       'Thành tiền (VNĐ)',
-      'Năm nhập kho (*)',
-      'Năm xuất kho',
+      'Năm nhập kho',
+      'Năm xuất kho / Năm sử dụng',
       'Thời gian SD (Năm)',
       'Nguồn kinh phí (*)',
       'Phòng ban tiếp nhận (*)',
@@ -271,17 +277,17 @@ export default function AssetInbound({ setActiveTab }) {
       },
       {
         'STT': 9,
-        'Tên cột trên mẫu nhập': 'Năm nhập kho (*)',
-        'Bắt buộc nhập': 'BẮT BUỘC (*)',
-        'Kiểu / Cú pháp dữ liệu': 'Năm 4 chữ số (1990 - 2100)',
-        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Năm mua sắm / tiếp nhận đưa tài sản vào quản lý. Phục vụ lọc tài sản theo năm nhập, hiển thị thời điểm kiểm kê và tổng hợp Báo cáo biến động tài sản.'
+        'Tên cột trên mẫu nhập': 'Năm nhập kho',
+        'Bắt buộc nhập': 'Tùy chọn',
+        'Kiểu / Cú pháp dữ liệu': 'Năm 4 chữ số (1990 - 2100) hoặc để trống',
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Năm mua sắm / tiếp nhận đưa tài sản vào quản lý. Để trống nếu không ghi năm (cột Năm sử dụng trên Biên bản kiểm kê C53-HD sẽ để trống); chỉ khi điền năm thì mới hiển thị ở cột Năm sử dụng.'
       },
       {
         'STT': 10,
-        'Tên cột trên mẫu nhập': 'Năm xuất kho',
+        'Tên cột trên mẫu nhập': 'Năm xuất kho / Năm sử dụng',
         'Bắt buộc nhập': 'Tùy chọn',
         'Kiểu / Cú pháp dữ liệu': 'Năm 4 chữ số (hoặc để trống)',
-        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Năm xuất kho bàn giao tài sản đưa vào sử dụng. Nếu để trống (chưa nhập), phần mềm TỰ ĐỘNG lấy theo dữ liệu của cột Năm nhập kho.'
+        'Hướng dẫn nhập & Cơ chế xử lý trên phần mềm mới nhất': 'Năm đưa tài sản vào sử dụng (hiển thị tại cột Năm sử dụng trên Biên bản kiểm kê C53-HD). Nếu để trống sẽ lấy theo Năm nhập kho (nếu có) hoặc để trống hoàn toàn.'
       },
       {
         'STT': 11,
@@ -628,10 +634,10 @@ export default function AssetInbound({ setActiveTab }) {
           missingFields.push('Đơn giá (VNĐ) (*)');
         }
 
-        const rawYear = extractVal(row, ['Năm nhập kho (*)', 'Năm nhập (*)', 'Năm nhập kho', 'Năm nhập', 'Năm mua', 'Ngày nhập', 'importYear']);
+        const rawYear = extractVal(row, ['Năm nhập kho (*)', 'Năm nhập (*)', 'Năm nhập kho', 'Năm nhập', 'Năm sử dụng', 'Năm mua', 'Ngày nhập', 'importYear', 'useYear']);
         const parsedImpYear = parseValidYear(rawYear);
-        if (!parsedImpYear) {
-          missingFields.push('Năm nhập kho (*)');
+        if (rawYear && !parsedImpYear) {
+          missingFields.push('Năm nhập kho (năm 4 chữ số hợp lệ)');
         }
 
         const rawFunding = cleanText(extractVal(row, ['Nguồn kinh phí (*)', 'Nguồn kinh phí', 'Nguồn vốn', 'fundingSource']));
@@ -666,7 +672,7 @@ export default function AssetInbound({ setActiveTab }) {
           quantity: Math.max(1, Math.floor(parsedQty) || 1),
           rawUnit,
           cost: parsedCost || 0,
-          impYear: parsedImpYear || new Date().getFullYear(),
+          impYear: parsedImpYear || null,
           rawFunding,
           rawDept,
           rawLocation,
@@ -713,8 +719,9 @@ export default function AssetInbound({ setActiveTab }) {
         }
         usedCodes.add(generatedCode.toUpperCase());
 
-        const rawExp = extractVal(row, ['Năm xuất kho', 'Năm xuất', 'exportYear']);
-        const expYear = parseValidYear(rawExp) || item.impYear;
+        const rawExp = extractVal(row, ['Năm xuất kho / Năm sử dụng', 'Năm xuất kho', 'Năm xuất', 'Năm sử dụng', 'exportYear', 'useYear', 'c53UseYear']);
+        const expYear = parseValidYear(rawExp) || item.impYear || null;
+        const c53UseYear = expYear ? String(expYear) : '';
 
         const lifespanRaw = extractVal(row, ['Thời gian SD (Năm)', 'Thời gian sử dụng (Năm)', 'Hạn SD (Năm)', 'Thời gian sử dụng', 'Khấu hao (năm)', 'lifespanYears']);
         const lifespanVal = (lifespanRaw !== '' && !isNaN(Number(lifespanRaw)) && Number(lifespanRaw) > 0)
@@ -778,8 +785,9 @@ export default function AssetInbound({ setActiveTab }) {
           importYear: item.impYear,
           purchaseYear: item.impYear,
           exportYear: expYear,
-          purchaseDate: `${item.impYear}-01-01`,
-          importDate: `${item.impYear}-01-01`,
+          c53UseYear,
+          purchaseDate: item.impYear ? `${item.impYear}-01-01` : '',
+          importDate: item.impYear ? `${item.impYear}-01-01` : '',
           cost: item.cost,
           lifespanYears: lifespanVal,
           fundingSource: item.rawFunding,
@@ -799,7 +807,7 @@ export default function AssetInbound({ setActiveTab }) {
         };
       });
 
-      importAssetsBatch(formatted);
+      importAssetsBatch(formatted, formData.updateDate || getTodayISO());
       setNotification(`Đã nhập thành công ${formatted.length} tài sản từ file Excel vào hệ thống!`);
       alert(`Đã nhập thành công ${formatted.length} tài sản từ file Excel!`);
       setActiveTab('assets');
@@ -1028,26 +1036,37 @@ export default function AssetInbound({ setActiveTab }) {
               </div>
 
               <div className="form-group">
+                <label className="form-label">Ngày cập nhật vào sổ (*)</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={formData.updateDate}
+                  onChange={(e) => setFormData({ ...formData, updateDate: e.target.value })}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
                 <label className="form-label">Năm nhập kho</label>
                 <input
                   type="number"
                   className="form-input"
                   min="1990"
                   max="2100"
-                  placeholder="VD: 2026 (tùy chọn)"
+                  placeholder="Để trống nếu không ghi năm (VD: 2026)"
                   value={formData.importYear}
                   onChange={(e) => setFormData({ ...formData, importYear: e.target.value })}
                 />
               </div>
 
               <div className="form-group">
-                <label className="form-label">Năm xuất kho</label>
+                <label className="form-label">Năm xuất kho / Năm sử dụng (C53-HD)</label>
                 <input
                   type="number"
                   className="form-input"
                   min="1990"
                   max="2100"
-                  placeholder="Để trống = lấy theo năm nhập kho"
+                  placeholder="Nhập năm nếu muốn hiện ở cột Năm sử dụng"
                   value={formData.exportYear}
                   onChange={(e) => setFormData({ ...formData, exportYear: e.target.value })}
                 />

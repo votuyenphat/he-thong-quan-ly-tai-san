@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 
 export default function QRModal({ isOpen, onClose, asset }) {
-  const { departments = [], inventorySessions = [] } = useAssets();
+  const { departments = [], inventorySessions = [], c53Config } = useAssets();
 
   const yearOptions = useMemo(() => {
     const baseYear = new Date().getFullYear();
@@ -110,7 +110,8 @@ export default function QRModal({ isOpen, onClose, asset }) {
   };
 
   const handlePreviewQrImage = async () => {
-    const pngUrl = await generateAssetCardImageDataUrl(asset);
+    const refYear = Math.max(Number(inventoryYear) || 0, Number(c53Config?.activeLedgerYear) || 0);
+    const pngUrl = await generateAssetCardImageDataUrl(asset, { referenceYear: refYear });
     setPreviewCardImgUrl(pngUrl);
   };
 

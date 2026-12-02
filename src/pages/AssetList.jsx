@@ -8,7 +8,15 @@ import AssetDetailModal from './AssetDetailModal';
 import QRModal from '../components/common/QRModal';
 import AssetFormModal from './AssetFormModal';
 import LiquidationQuickModal from './LiquidationQuickModal';
+import AssetChangeModal from './AssetChangeModal';
+import LocationTreeSelector from '../components/common/LocationTreeSelector';
+import Modal from '../components/common/Modal';
 import { exportToExcel } from '../utils/exportExcel';
+import {
+  isAssetActiveInCatalog,
+  getTodayISO,
+  getActiveTransferOriginInfo
+} from '../utils/c53LedgerHelper';
 import {
   Search,
   Plus,
@@ -25,6 +33,9 @@ import {
   X,
   RotateCcw,
   Filter,
+  ArrowLeftRight,
+  ClipboardCheck,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -57,6 +68,8 @@ export default function AssetList({ setActiveTab }) {
     highlightedAssetIds,
     departments,
     deleteAsset,
+    c53Config,
+    setC53TargetDept,
     assetTypeOptions,
     conditionOptions,
     statusOptions
@@ -86,8 +99,18 @@ export default function AssetList({ setActiveTab }) {
   const [isLiquidationOpen, setIsLiquidationOpen] = useState(false);
   const [liquidationAsset, setLiquidationAsset] = useState(null);
 
-  // Delete confirmation state
+  // Quick Change Quantity / Transfer / Recall / Liquidation modal state
+  const [isChangeModalOpen, setIsChangeModalOpen] = useState(false);
+  const [changeTargetAsset, setChangeTargetAsset] = useState(null);
+
+  // Delete confirmation with reason & updateDate state
   const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [deleteReasonType, setDeleteReasonType] = useState('Thanh lý');
+  const [deleteDate, setDeleteDate] = useState(getTodayISO());
+  const [deleteNote, setDeleteNote] = useState('');
+  const [deleteToDeptId, setDeleteToDeptId] = useState('');
+  const [deleteToLocation, setDeleteToLocation] = useState('');
+  const [deleteError, setDeleteError] = useState('');
 
   // Extract list of all unique years available from assets
   const availableYears = useMemo(() => {
@@ -149,6 +172,15 @@ export default function AssetList({ setActiveTab }) {
         if (!matchDeptId && !matchDeptName) {
           return false;
         }
+      }
+
+      // Mặc định chỉ hiển thị tài sản đang hiện diện hoạt động trong Danh mục của đơn vị
+      // (Các tài sản đã Thanh lý hết / Thu hồi hết / Giảm hết đã rời khỏi Danh mục nhưng vẫn giữ trên Form C53-HD năm hiện tại)
+      const isViewingArchivedStatuses =
+        quickFilter === 'liquidated' ||
+        ['Đã thanh lý', 'Chờ thanh lý', 'Đã thu hồi'].includes(canonicalStatus(selectedStatus));
+      if (!isViewingArchivedStatuses && !isAssetActiveInCatalog(a)) {
+        return false;
       }
 
       // Quick filter chips — chuẩn hóa trạng thái & tình trạng
@@ -307,15 +339,63 @@ export default function AssetList({ setActiveTab }) {
     setIsLiquidationOpen(true);
   };
 
+  const handleOpenChangeModal = (asset) => {
+    setChangeTargetAsset(asset);
+    setIsChangeModalOpen(true);
+  };
+
+  const handleOpenC53Form = () => {
+    if (!permissions?.isSuperAdmin) {
+      setC53TargetDept(currentUser?.departmentName || currentUser?.departmentId || '');
+    } else if (selectedDept && selectedDept !== 'ALL') {
+      setC53TargetDept(selectedDept);
+    }
+    setActiveTab('c53-form');
+  };
+
   const handleDeleteConfirm = (asset) => {
     setDeleteConfirm(asset);
+    setDeleteReasonType('Thanh lý');
+    setDeleteDate(getTodayISO());
+    setDeleteNote('');
+    const otherDept = departments.find(d => d.id !== asset.departmentId) || departments[0];
+    setDeleteToDeptId(otherDept?.id || '');
+    setDeleteToLocation('');
+    setDeleteError('');
   };
 
   const handleDeleteExecute = () => {
-    if (deleteConfirm) {
-      deleteAsset(deleteConfirm.id);
-      setDeleteConfirm(null);
+    if (!deleteConfirm) return;
+    setDeleteError('');
+
+    if (!deleteDate) {
+      setDeleteError('Vui lòng chọn ngày cập nhật!');
+      return;
     }
+
+    if (deleteReasonType === 'Điều chuyển') {
+      if (!deleteToDeptId) {
+        setDeleteError('Vui lòng chọn Phòng/Khoa nhận điều chuyển!');
+        return;
+      }
+      if (!cleanText(deleteToLocation)) {
+        setDeleteError('Vui lòng chọn nhánh vị trí điều chuyển đến!');
+        return;
+      }
+    }
+
+    const toDeptObj = departments.find(d => d.id === deleteToDeptId);
+    deleteAsset(deleteConfirm.id, {
+      reasonType: deleteReasonType,
+      changeQty: Math.max(1, Number(deleteConfirm.quantity) || 1),
+      updateDate: deleteDate,
+      toDepartmentId: deleteToDeptId,
+      toDepartmentName: toDeptObj?.name || '',
+      toLocation: cleanText(deleteToLocation),
+      receiver: toDeptObj?.manager || '',
+      note: cleanText(deleteNote)
+    });
+    setDeleteConfirm(null);
   };
 
   const quickFilterChips = [
@@ -343,7 +423,16 @@ export default function AssetList({ setActiveTab }) {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            className="btn btn-secondary"
+            onClick={handleOpenC53Form}
+            style={{ borderColor: '#93c5fd', background: '#eff6ff', color: '#1e3a8a', fontWeight: 700 }}
+            title="Xem Biên bản kiểm kê Mẫu C53-HD của Phòng/Khoa (tự động đồng bộ theo mọi biến động)"
+          >
+            <ClipboardCheck size={16} />
+            Biên bản C53-HD
+          </button>
           {permissions?.canExportExcel && (
             <button className="btn btn-secondary" onClick={handleExportExcel}>
               <FileSpreadsheet size={16} />
@@ -645,16 +734,21 @@ export default function AssetList({ setActiveTab }) {
                       </span>
                     </td>
                     <td style={{ textAlign: 'center' }}>
-                      <span style={{
-                        display: 'inline-block',
-                        padding: '3px 8px',
-                        borderRadius: '12px',
-                        fontWeight: 700,
-                        fontSize: '0.8rem',
-                        background: (asset.quantity || 1) > 1 ? '#dbeafe' : '#f1f5f9',
-                        color: (asset.quantity || 1) > 1 ? '#1d4ed8' : '#475569',
-                        border: (asset.quantity || 1) > 1 ? '1px solid #bfdbfe' : '1px solid #e2e8f0'
-                      }}>
+                      <span
+                        onClick={() => permissions?.canEditAsset && handleOpenChangeModal(asset)}
+                        title={permissions?.canEditAsset ? 'Nhấn để đổi số lượng / điều chuyển / thu hồi / thanh lý (đồng bộ Form C53-HD)' : ''}
+                        style={{
+                          display: 'inline-block',
+                          padding: '3px 8px',
+                          borderRadius: '12px',
+                          fontWeight: 700,
+                          fontSize: '0.8rem',
+                          cursor: permissions?.canEditAsset ? 'pointer' : 'default',
+                          background: (asset.quantity || 1) > 1 ? '#dbeafe' : '#f1f5f9',
+                          color: (asset.quantity || 1) > 1 ? '#1d4ed8' : '#475569',
+                          border: (asset.quantity || 1) > 1 ? '1px solid #bfdbfe' : '1px solid #e2e8f0'
+                        }}
+                      >
                         {asset.quantity || 1} {asset.unit || 'Cái'}
                       </span>
                     </td>
@@ -667,6 +761,25 @@ export default function AssetList({ setActiveTab }) {
                         <MapPin size={12} />
                         {asset.locationPath}
                       </div>
+                      {(() => {
+                        const tfOrigin = getActiveTransferOriginInfo(asset, c53Config?.activeLedgerYear);
+                        if (!tfOrigin) return null;
+                        return (
+                          <div style={{
+                            marginTop: 4,
+                            display: 'inline-block',
+                            padding: '2px 7px',
+                            borderRadius: 6,
+                            fontSize: '0.7rem',
+                            fontWeight: 600,
+                            background: '#fef9c3',
+                            color: '#854d0e',
+                            border: '1px solid #fde047'
+                          }}>
+                            🔄 Chuyển từ: {tfOrigin.fromDepartmentName} ({tfOrigin.transferDateVN})
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{asset.currentUser}</div>
@@ -709,6 +822,18 @@ export default function AssetList({ setActiveTab }) {
                             onClick={() => handleOpenQR(asset)}
                           >
                             <QrCode size={15} color="#2563eb" />
+                          </button>
+                        )}
+
+                        {/* Biến động số lượng / Điều chuyển / Thu hồi / Thanh lý */}
+                        {permissions?.canEditAsset && (
+                          <button
+                            className="btn-icon"
+                            title="Thay đổi số lượng / Điều chuyển / Thu hồi / Thanh lý (Đồng bộ Form C53-HD)"
+                            onClick={() => handleOpenChangeModal(asset)}
+                            style={{ color: '#7c3aed' }}
+                          >
+                            <ArrowLeftRight size={15} />
                           </button>
                         )}
 
@@ -919,51 +1044,25 @@ export default function AssetList({ setActiveTab }) {
         />
       )}
 
-      {/* Delete Confirmation Dialog */}
+      {/* Quick Change Quantity / Transfer / Recall / Liquidation Modal */}
+      {isChangeModalOpen && changeTargetAsset && (
+        <AssetChangeModal
+          isOpen={isChangeModalOpen}
+          onClose={() => { setIsChangeModalOpen(false); setChangeTargetAsset(null); }}
+          asset={changeTargetAsset}
+        />
+      )}
+
+      {/* Delete Confirmation Dialog with Reason & Date */}
       {deleteConfirm && (
-        <div
-          className="modal-overlay"
-          style={{ zIndex: 9999 }}
-          onClick={() => setDeleteConfirm(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: '#fff', borderRadius: '16px', padding: '32px', maxWidth: '440px', width: '90%',
-              boxShadow: '0 25px 50px rgba(0,0,0,0.25)',
-              animation: 'modalPop 240ms cubic-bezier(0.16, 1, 0.3, 1)'
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-              <div style={{
-                width: 44, height: 44, borderRadius: '50%', background: '#fef2f2',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
-              }}>
-                <AlertTriangle size={22} color="#dc2626" />
-              </div>
-              <div>
-                <h3 style={{ fontWeight: 800, color: '#0f172a', fontSize: '1rem', margin: 0 }}>
-                  Xác nhận xóa tài sản
-                </h3>
-                <p style={{ color: '#dc2626', fontSize: '0.8rem', margin: '2px 0 0' }}>
-                  Hành động này không thể hoàn tác!
-                </p>
-              </div>
-            </div>
-            <div style={{
-              background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px',
-              padding: '14px 16px', marginBottom: 20, fontSize: '0.875rem'
-            }}>
-              <strong>{deleteConfirm.code}</strong> — {deleteConfirm.name}<br />
-              <span style={{ color: '#64748b', fontSize: '0.8rem' }}>
-                Toàn bộ lịch sử và hồ sơ của tài sản này sẽ bị xóa vĩnh viễn.
-              </span>
-            </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={() => setDeleteConfirm(null)}
-              >
+        <Modal
+          isOpen={Boolean(deleteConfirm)}
+          onClose={() => setDeleteConfirm(null)}
+          size="default"
+          title={`Xóa / Giảm Tài Sản: ${deleteConfirm.code}`}
+          footer={
+            <>
+              <button className="btn btn-secondary" onClick={() => setDeleteConfirm(null)}>
                 Hủy
               </button>
               <button
@@ -972,11 +1071,101 @@ export default function AssetList({ setActiveTab }) {
                 onClick={handleDeleteExecute}
               >
                 <Trash2 size={15} />
-                Xóa vĩnh viễn
+                {deleteReasonType === 'Xóa nhầm' ? 'Xóa hẳn khỏi Danh mục & Form' : 'Xác nhận & Cập nhật Form C53-HD'}
               </button>
+            </>
+          }
+        >
+          <div style={{
+            background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px',
+            padding: '12px 14px', marginBottom: 16, fontSize: '0.86rem'
+          }}>
+            <div style={{ fontWeight: 800, color: '#0f172a' }}>{deleteConfirm.name}</div>
+            <div style={{ color: '#64748b', fontSize: '0.8rem', marginTop: 2 }}>
+              Mã: <strong>{deleteConfirm.code}</strong> • Số lượng: <strong>{deleteConfirm.quantity || 1} {deleteConfirm.unit || 'Cái'}</strong> • Đơn vị: <strong>{deleteConfirm.departmentName}</strong>
             </div>
           </div>
-        </div>
+
+          {deleteError && (
+            <div style={{
+              background: '#fee2e2', color: '#b91c1c', padding: '8px 12px',
+              borderRadius: 8, fontSize: '0.82rem', fontWeight: 600, marginBottom: 12
+            }}>
+              {deleteError}
+            </div>
+          )}
+
+          <div style={{ marginBottom: 14 }}>
+            <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a' }}>
+              <Calendar size={14} />
+              Ngày cập nhật (*)
+            </label>
+            <input
+              type="date"
+              className="form-input"
+              value={deleteDate}
+              onChange={(e) => setDeleteDate(e.target.value)}
+              required
+            />
+          </div>
+
+          <div style={{ marginBottom: 14 }}>
+            <label className="form-label">Chọn lý do xóa / giảm tài sản (*)</label>
+            <select
+              className="form-select"
+              value={deleteReasonType}
+              onChange={(e) => setDeleteReasonType(e.target.value)}
+            >
+              <option value="Thanh lý">1. Thanh lý tài sản (Giữ trên Form năm nay với Theo kiểm kê = 0, năm sau biến mất)</option>
+              <option value="Thu hồi">2. Thu hồi về kho (Giữ trên Form năm nay với Theo kiểm kê = 0, năm sau biến mất)</option>
+              <option value="Điều chuyển">3. Điều chuyển sang vị trí/đơn vị khác (Theo kiểm kê = 0 ở phòng cũ)</option>
+              <option value="Hủy / Giảm">4. Hủy / Hỏng / Thất lạc (Giữ trên Form năm nay với Theo kiểm kê = 0)</option>
+              <option value="Xóa nhầm">5. Nhập sai / Xóa nhầm dữ liệu (Xóa hẳn khỏi cả Danh mục & Form C53-HD)</option>
+            </select>
+          </div>
+
+          {deleteReasonType === 'Điều chuyển' && (
+            <div style={{
+              background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: 8,
+              padding: 12, marginBottom: 14
+            }}>
+              <div style={{ marginBottom: 10 }}>
+                <label className="form-label">Phòng / Khoa tiếp nhận (*)</label>
+                <select
+                  className="form-select"
+                  value={deleteToDeptId}
+                  onChange={(e) => setDeleteToDeptId(e.target.value)}
+                >
+                  <option value="">-- Chọn Phòng/Khoa nhận --</option>
+                  {departments.map(d => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+              </div>
+              <LocationTreeSelector
+                label="Chọn nhánh vị trí điều chuyển đến (*)"
+                value={deleteToLocation}
+                onChange={(val) => setDeleteToLocation(val)}
+                placeholder="Chọn Cơ sở > Khu > Tầng > Phòng đến..."
+                required
+                marginBottom={0}
+              />
+            </div>
+          )}
+
+          {deleteReasonType !== 'Xóa nhầm' && (
+            <div>
+              <label className="form-label">Ghi chú chi tiết (ghi vào cột GHI CHÚ trên Form C53-HD)</label>
+              <input
+                type="text"
+                className="form-input"
+                value={deleteNote}
+                onChange={(e) => setDeleteNote(e.target.value)}
+                placeholder="VD: Đã lập biên bản bàn giao / Hư hỏng không sửa được..."
+              />
+            </div>
+          )}
+        </Modal>
       )}
     </div>
   );

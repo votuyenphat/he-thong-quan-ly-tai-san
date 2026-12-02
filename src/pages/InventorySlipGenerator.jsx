@@ -45,7 +45,7 @@ import {
 } from 'lucide-react';
 
 export default function InventorySlipGenerator() {
-  const { assets = [], departments = [], inventorySessions = [] } = useAssets();
+  const { assets = [], departments = [], inventorySessions = [], c53Config } = useAssets();
   const { currentUser, permissions } = useAuth();
 
   // Tổng hợp danh sách lựa chọn "Vị trí cơ sở - Phòng/Khoa" từ dữ liệu hệ thống
@@ -275,7 +275,8 @@ export default function InventorySlipGenerator() {
   const handlePreviewQrImage = async (asset) => {
     if (!asset) return;
     setPreviewCardCode(asset.code || '');
-    const pngUrl = await generateAssetCardImageDataUrl(asset);
+    const refYear = Math.max(Number(inventoryYear) || 0, Number(c53Config?.activeLedgerYear) || 0);
+    const pngUrl = await generateAssetCardImageDataUrl(asset, { referenceYear: refYear });
     setPreviewCardImgUrl(pngUrl);
   };
 

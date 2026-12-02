@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { generateRecallCode, formatDate } from '../utils/formatters';
 import { printElement } from '../utils/printHelpers';
 import { cleanText, canonicalStatus } from '../utils/normalize';
+import { getTodayISO, isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 import Modal from '../components/common/Modal';
 import {
   RotateCcw,
@@ -37,6 +38,7 @@ export default function AssetRecall() {
   // Form inputs
   const [reason, setReason] = useState('');
   const [condition, setCondition] = useState('Tốt');
+  const [updateDate, setUpdateDate] = useState(getTodayISO());
 
   // Các tài sản đang nằm trong phiếu thu hồi chờ duyệt
   const pendingRecallAssetIds = useMemo(() => {
@@ -59,7 +61,7 @@ export default function AssetRecall() {
   const recallableAssets = useMemo(() => {
     let list = assets.filter(a => {
       const st = canonicalStatus(a.status);
-      return st !== 'Đã thanh lý' && st !== 'Trong kho' && st !== 'Đã thu hồi' && !pendingRecallAssetIds.has(a.id);
+      return isAssetActiveInCatalog(a) && st !== 'Trong kho' && !pendingRecallAssetIds.has(a.id);
     });
     if (!permissions?.isSuperAdmin) {
       const userDeptId = currentUser?.departmentId;
@@ -155,6 +157,7 @@ export default function AssetRecall() {
     setIsSearchFocused(false);
     setReason('');
     setCondition('Tốt');
+    setUpdateDate(getTodayISO());
     setIsModalOpen(true);
   };
 
@@ -195,7 +198,8 @@ export default function AssetRecall() {
       receiver: currentUser?.name || 'Thủ kho tiếp nhận',
       reason: reason.trim() || 'Thu hồi nhập kho theo kế hoạch',
       condition,
-      date: new Date().toISOString().slice(0, 10)
+      date: updateDate || getTodayISO(),
+      updateDate: updateDate || getTodayISO()
     };
 
     createRecall(newRecall);
@@ -722,7 +726,18 @@ export default function AssetRecall() {
               )}
             </div>
 
-            <div className="form-grid-2">
+            <div className="form-grid-3">
+              <div className="form-group">
+                <label className="form-label">Ngày cập nhật thu hồi (*)</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={updateDate}
+                  onChange={(e) => setUpdateDate(e.target.value)}
+                  required
+                />
+              </div>
+
               <div className="form-group">
                 <label className="form-label">Tình trạng thực tế chung khi thu hồi</label>
                 <select

@@ -6,10 +6,11 @@ import { useAuth } from '../context/AuthContext';
 import { formatVND } from '../utils/formatters';
 import { ConditionBadge, StatusBadge } from '../components/common/Badge';
 import { cleanText, sortDepartments, getDepartmentAssetCount, isKhoaDepartment } from '../utils/normalize';
+import { isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 import {
   FolderTree, Building2, Users, MapPin, Phone, Boxes,
   ChevronRight, Shield, UserCheck, Plus, Edit2, Trash2,
-  Save, X, AlertTriangle, Eye,
+  Save, X, AlertTriangle, Eye, ClipboardCheck,
   ChevronLeft, ChevronsLeft, ChevronsRight, Search
 } from 'lucide-react';
 
@@ -36,8 +37,8 @@ const EMPTY_DEPT = {
   description: ''
 };
 
-export default function DepartmentTree() {
-  const { departments, assets, addDepartment, updateDepartment, deleteDepartment, deleteAssetsBatch } = useAssets();
+export default function DepartmentTree({ setActiveTab }) {
+  const { departments, assets, addDepartment, updateDepartment, deleteDepartment, deleteAssetsBatch, setC53TargetDept } = useAssets();
   const { currentUser, permissions } = useAuth();
   const canEditDepartments = Boolean(permissions?.canManageDepartments);
 
@@ -81,8 +82,10 @@ export default function DepartmentTree() {
 
   const deptAssets = useMemo(() => {
     return assets.filter(a =>
-      (activeDept?.id && cleanText(a.departmentId).toLowerCase() === cleanText(activeDept.id).toLowerCase()) ||
-      (activeDept?.name && cleanText(a.departmentName).toLowerCase() === cleanText(activeDept.name).toLowerCase())
+      isAssetActiveInCatalog(a) && (
+        (activeDept?.id && cleanText(a.departmentId).toLowerCase() === cleanText(activeDept.id).toLowerCase()) ||
+        (activeDept?.name && cleanText(a.departmentName).toLowerCase() === cleanText(activeDept.name).toLowerCase())
+      )
     );
   }, [assets, activeDept]);
   const deptTotalValue = useMemo(() => {
@@ -381,13 +384,29 @@ export default function DepartmentTree() {
                       {activeDept.description}
                     </p>
                   </div>
-                  <div style={{
-                    background: '#f0fdf4', border: '1px solid #bbf7d0',
-                    borderRadius: '10px', padding: '10px 16px', textAlign: 'right'
-                  }}>
-                    <div style={{ fontSize: '0.75rem', color: '#166534', fontWeight: 600 }}>Tổng giá trị tài sản</div>
-                    <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#15803d' }}>
-                      {formatVND(deptTotalValue)}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    {setActiveTab && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => {
+                          setC53TargetDept(activeDept.id || activeDept.name);
+                          setActiveTab('c53-form');
+                        }}
+                        title="Xem Biên bản kiểm kê Mẫu C53-HD của Phòng/Khoa này"
+                      >
+                        <ClipboardCheck size={16} />
+                        Biên bản C53-HD
+                      </button>
+                    )}
+                    <div style={{
+                      background: '#f0fdf4', border: '1px solid #bbf7d0',
+                      borderRadius: '10px', padding: '10px 16px', textAlign: 'right'
+                    }}>
+                      <div style={{ fontSize: '0.75rem', color: '#166534', fontWeight: 600 }}>Tổng giá trị tài sản</div>
+                      <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#15803d' }}>
+                        {formatVND(deptTotalValue)}
+                      </div>
                     </div>
                   </div>
                 </div>

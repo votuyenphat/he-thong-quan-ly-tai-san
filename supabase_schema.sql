@@ -55,10 +55,13 @@ VALUES (
         'recalls', '[]'::jsonb,
         'liquidations', '[]'::jsonb,
         'inventorySessions', '[]'::jsonb,
+        'c53Ledgers', '{}'::jsonb,
         'auditLogs', '[]'::jsonb,
         'assetTypeOptions', '[]'::jsonb,
         'conditionOptions', '[]'::jsonb,
-        'statusOptions', '[]'::jsonb
+        'statusOptions', '[]'::jsonb,
+        'c53Events', '[]'::jsonb,
+        'c53Config', '{}'::jsonb
     ),
     (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT
 )

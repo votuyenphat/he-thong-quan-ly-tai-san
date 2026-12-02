@@ -19,9 +19,10 @@ import {
   X
 } from 'lucide-react';
 import { canonicalStatus, cleanText } from '../utils/normalize';
+import { getTodayISO, isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 
 export default function AssetLiquidation() {
-  const { assets, liquidations, proposeLiquidation, approveLiquidation, completeLiquidation } = useAssets();
+  const { assets, liquidations, proposeLiquidation, approveLiquidation, completeLiquidation, deleteLiquidation } = useAssets();
   const { permissions, currentUser } = useAuth();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -32,7 +33,7 @@ export default function AssetLiquidation() {
   // Eligible assets for liquidation proposal (scoped by department for QL phòng)
   const eligibleAssets = useMemo(() => {
     let list = assets.filter(a => 
-      canonicalStatus(a.status) !== 'Đã thanh lý' && canonicalStatus(a.status) !== 'Chờ thanh lý'
+      isAssetActiveInCatalog(a) && canonicalStatus(a.status) !== 'Chờ thanh lý'
     );
     if (!permissions?.isSuperAdmin) {
       const userDeptId = currentUser?.departmentId;
@@ -72,6 +73,7 @@ export default function AssetLiquidation() {
   const [reason, setReason] = useState('');
   const [method, setMethod] = useState('Bán phế liệu thu hồi nộp ngân sách');
   const [estPrice, setEstPrice] = useState('');
+  const [updateDate, setUpdateDate] = useState(getTodayISO());
 
   // For completing liquidation
   const [finalPrice, setFinalPrice] = useState('');
@@ -117,6 +119,8 @@ export default function AssetLiquidation() {
           fromLocation: asset.locationPath || 'Chưa phân vị trí',
           fromUser: asset.currentUser || asset.responsiblePerson || '',
           condition: asset.condition || 'Hỏng / Hết nhu cầu',
+          fromStatus: asset.status && asset.status !== 'Chờ thanh lý' ? asset.status : 'Đang sử dụng',
+          fromCondition: asset.condition || 'Khá',
           brand: asset.brand || ''
         }
       ];
@@ -150,6 +154,7 @@ export default function AssetLiquidation() {
     setReason('');
     setMethod('Bán phế liệu thu hồi nộp ngân sách');
     setEstPrice('');
+    setUpdateDate(getTodayISO());
     setIsModalOpen(true);
   };
 
@@ -187,6 +192,8 @@ export default function AssetLiquidation() {
       method,
       liquidationPrice: Number(estPrice) || 0,
       reportNumber: code,
+      date: updateDate || getTodayISO(),
+      updateDate: updateDate || getTodayISO(),
       requester: currentUser?.name || 'Cán bộ quản trị tài sản'
     };
 
@@ -226,6 +233,22 @@ export default function AssetLiquidation() {
     setTimeout(() => {
       printElement('printable-liquidation-slip');
     }, 150);
+  };
+
+  const handleDeleteLiquidation = (lq) => {
+    const isCompleted = lq.status === 'Đã hoàn tất';
+    const hasMultiple = lq.items && lq.items.length > 1;
+    const itemsCountText = hasMultiple
+      ? `${lq.items.length} tài sản`
+      : `tài sản "${lq.assetName}" (${lq.assetCode})`;
+
+    const msg = isCompleted
+      ? `Xác nhận xóa hồ sơ thanh lý "${lq.code}"?\n\n⚠️ LƯU Ý QUAN TRỌNG: Hồ sơ này đã hoàn tất thanh lý. Khi xóa:\n• ${itemsCountText} sẽ TỰ ĐỘNG KHÔI PHỤC lại vào Danh mục tài sản (trạng thái & số lượng trước khi thanh lý).\n• Biến động thanh lý tương ứng trên Sổ kiểm kê Form C53-HD sẽ được hủy bỏ.`
+      : `Xác nhận xóa hồ sơ đề nghị thanh lý "${lq.code}"?\n\n• ${itemsCountText} đang ở trạng thái "Chờ thanh lý" sẽ được khôi phục về trạng thái sử dụng trước đó.`;
+
+    if (window.confirm(msg)) {
+      deleteLiquidation(lq.id);
+    }
   };
 
   return (
@@ -315,7 +338,7 @@ export default function AssetLiquidation() {
                 <th>Phương thức</th>
                 <th>Người đề nghị / Duyệt</th>
                 <th style={{ textAlign: 'center' }}>Trạng thái quy trình</th>
-                <th style={{ textAlign: 'center', width: '170px' }}>Hành động</th>
+                <th style={{ textAlign: 'center', width: '215px' }}>Hành động</th>
               </tr>
             </thead>
             <tbody>
@@ -430,6 +453,25 @@ export default function AssetLiquidation() {
                       >
                         <Printer size={14} /> In BB
                       </button>
+
+                      {(permissions?.isSuperAdmin || permissions?.canDeleteAsset || (lq.status === 'Đề nghị' && permissions?.canProposeLiquidation)) && (
+                        <button
+                          className="btn btn-danger btn-sm"
+                          onClick={() => handleDeleteLiquidation(lq)}
+                          title={
+                            lq.status === 'Đã hoàn tất'
+                              ? 'Xóa hồ sơ thanh lý (khôi phục tài sản & hủy biến động C53-HD)'
+                              : 'Xóa hồ sơ đề nghị thanh lý'
+                          }
+                          style={{
+                            background: '#fee2e2',
+                            color: '#dc2626',
+                            borderColor: '#fecdd3'
+                          }}
+                        >
+                          <Trash2 size={13} /> Xóa
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -767,7 +809,18 @@ export default function AssetLiquidation() {
               )}
             </div>
 
-            <div className="form-grid-2">
+            <div className="form-grid-3">
+              <div className="form-group">
+                <label className="form-label">Ngày cập nhật thanh lý (*)</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={updateDate}
+                  onChange={(e) => setUpdateDate(e.target.value)}
+                  required
+                />
+              </div>
+
               <div className="form-group">
                 <label className="form-label">Phương thức thanh lý dự kiến (*)</label>
                 <select
