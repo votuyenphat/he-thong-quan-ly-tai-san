@@ -1118,7 +1118,7 @@ function escapeHtml(str = '') {
 /**
  * Sinh mã HTML bảng 3 cột chuẩn kích thước cố định đồng nhất (6,47 x 3,20 cm) và khoảng cách 0,3 cm (3 mm)
  */
-export function buildSlipsTableHtml(slips = []) {
+export function buildSlipsTableHtml(slips = [], { forWord = false } = {}) {
   if (!slips || slips.length === 0) return '';
 
   const renderCellContent = (slip) => {
@@ -1156,6 +1156,8 @@ export function buildSlipsTableHtml(slips = []) {
   for (let i = 0; i < slips.length; i += SLIPS_PER_A4_PAGE) {
     pages.push(slips.slice(i, i + SLIPS_PER_A4_PAGE));
   }
+
+  const totalPages = pages.length;
 
   return pages
     .map((pageSlips, pIdx) => {
@@ -1199,11 +1201,10 @@ export function buildSlipsTableHtml(slips = []) {
         }
       });
 
-      const pageBreakStyle =
-        pIdx < pages.length - 1 ? ' style="page-break-after: always; break-after: page;"' : '';
-
-      return `
-        <table class="inventory-slip-sheet" cellspacing="0" cellpadding="0"${pageBreakStyle}>
+      const isLastPage = pIdx === totalPages - 1;
+      const pageNumberText = `Trang ${pIdx + 1} / ${totalPages}`;
+      const tableMarkup = `
+        <table class="inventory-slip-sheet" cellspacing="0" cellpadding="0">
           <colgroup>
             <col style="width: 32.3333%;" />
             <col style="width: 1.5%;" />
@@ -1215,6 +1216,22 @@ export function buildSlipsTableHtml(slips = []) {
             ${htmlRows.join('\n')}
           </tbody>
         </table>
+      `;
+
+      if (forWord) {
+        const wordBreakStyle = !isLastPage ? ' page-break-after: always; break-after: page;' : '';
+        return `
+          ${tableMarkup}
+          <p class="slip-word-page-footer" style="margin: 4pt 0 0 0; text-align: right; font-family: 'Times New Roman', Times, serif; font-size: 8.5pt; color: #000000;${wordBreakStyle}">${pageNumberText}</p>
+        `;
+      }
+
+      const pageClass = isLastPage ? 'slip-print-page' : 'slip-print-page slip-print-page-break';
+      return `
+        <div class="${pageClass}">
+          ${tableMarkup}
+          <div class="slip-page-footer">${pageNumberText}</div>
+        </div>
       `;
     })
     .join('\n');
@@ -1346,6 +1363,29 @@ const PRINT_AND_DOC_STYLES = `
   .slip-asset-name {
     font-weight: 700;
   }
+  div.slip-print-page {
+    position: relative;
+    width: 100%;
+    height: 285mm;
+    padding-bottom: 7mm;
+    box-sizing: border-box;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  div.slip-print-page-break {
+    page-break-after: always;
+    break-after: page;
+  }
+  div.slip-page-footer {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    font-family: 'Times New Roman', Times, serif;
+    font-size: 8.5pt;
+    line-height: 1.2;
+    color: #000000;
+    text-align: right;
+  }
   @media print {
     @page {
       size: A4 portrait;
@@ -1473,6 +1513,9 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
               <x:ExcelWorksheet>
                 <x:Name>Phieu Kiem Ke</x:Name>
                 <x:WorksheetOptions>
+                  <x:PageSetup>
+                    <x:Footer x:Margin="0.12" x:Data="&amp;RTrang &amp;P / &amp;N"/>
+                  </x:PageSetup>
                   <x:FitToPage/>
                   <x:Print>
                     <x:ValidPrinterInfo/>
@@ -1489,7 +1532,7 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
         <style>
           @page {
             size: A4 portrait;
-            margin: 0.2in 0.2in 0.2in 0.2in;
+            margin: 0.2in 0.2in 0.3in 0.2in;
           }
           table {
             border-collapse: collapse;
@@ -1540,7 +1583,7 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
  */
 export function exportSlipsToWord(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San.doc') {
   if (!slips || slips.length === 0) return;
-  const tableHtml = buildSlipsTableHtml(slips);
+  const tableHtml = buildSlipsTableHtml(slips, { forWord: true });
 
   const wordHtml = `
     <html xmlns:o="urn:schemas-microsoft-com:office:office"
@@ -1935,7 +1978,7 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
       }
     });
 
-    // Cách dòng dọc 0,5 cm (5.0 mm) giữa các hàng phiếu nếu hàng kế tiếp còn nằm trên cùng trang A4
+    // Cách dòng dọc 0,3 cm (3.0 mm) giữa các hàng phiếu nếu hàng kế tiếp còn nằm trên cùng trang A4
     const nextRow = preparedRows[rIdx + 1];
     if (nextRow && curY + rowH + spacerRowH + nextRow.rowH <= pageH - marginY) {
       curY += rowH + spacerRowH;
@@ -1943,6 +1986,17 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
       curY += rowH;
     }
   });
+
+  // Đánh số thứ tự trang ở góc phía dưới bên tay phải trên từng trang A4
+  const totalPdfPages = doc.getNumberOfPages();
+  const pageW = 210;
+  for (let p = 1; p <= totalPdfPages; p++) {
+    doc.setPage(p);
+    doc.setFont(FONT_FAMILY, 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text(`Trang ${p} / ${totalPdfPages}`, pageW - marginX, pageH - 5.5, { align: 'right' });
+  }
 
   doc.save(fileName);
 }

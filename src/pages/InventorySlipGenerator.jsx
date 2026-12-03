@@ -1429,6 +1429,21 @@ export default function InventorySlipGenerator() {
                   })}
                 </tbody>
               </table>
+              <div
+                style={{
+                  width: `${tableExactWidthPx}px`,
+                  marginTop: 10,
+                  textAlign: 'right',
+                  fontFamily: "'Times New Roman', Times, serif",
+                  fontSize: '12px',
+                  lineHeight: 1.2,
+                  color: '#0f172a'
+                }}
+              >
+                {viewMode === 'paged'
+                  ? `Trang ${safePage} / ${totalPages}`
+                  : `Tổng cộng ${totalPages} trang A4 (mỗi trang in được đánh số góc dưới bên phải)`}
+              </div>
             </div>
               );
             })()}
