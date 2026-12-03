@@ -338,11 +338,344 @@ export function generateSlipQrDataUrl(qrText) {
   }
 }
 
+export const SLIP_EXCLUSION_STORAGE_KEY = 'qlts_inventory_slip_exclusions_v1';
+
+export const DEFAULT_SLIP_EXCLUSION_CONFIG = {
+  excludeFansAcSpeakers: true,      // Quạt, máy lạnh, loa (các phòng/khoa)
+  excludeDormitoryFixtures: true,   // Giường, gương, đồng hồ điện/nước, tủ sắt, bồn rửa mặt (của Ký túc xá / P.HSSV)
+  excludeRequestedSmallItems: true, // Băng thun, kéo, bộ cọ trang điểm, muỗng, mền, gối, khăn, xô, vá múc cơm, thau, thớt, thùng rác, áo, thảm...
+  excludeOtherHandheldTools: true,  // Dụng cụ cầm tay nhỏ & đồ dùng tiêu hao nhỏ (chén, dĩa, ly, chảo, khay, búa, kìm/kềm, dũa, cưa tay, vít, chổi, sọt, bàn chải, găng tay, micro, dây jack...)
+  customKeywords: [],               // Từ khóa tùy chỉnh thêm bởi người dùng
+  forceIncludeIds: [],              // Ngoại lệ: ép IN LẠI các tài sản cụ thể
+  forceExcludeIds: []               // Ngoại lệ: ép BỎ KHÔNG IN thủ công các tài sản cụ thể
+};
+
+export const SLIP_EXCLUSION_GROUPS = [
+  {
+    key: 'excludeFansAcSpeakers',
+    title: 'Quạt, Máy lạnh, Loa (các Phòng / Khoa)',
+    description: 'Quạt đứng, quạt treo tường, quạt trần, quạt đảo, quạt công nghiệp, máy lạnh, loa rời các loại'
+  },
+  {
+    key: 'excludeDormitoryFixtures',
+    title: 'Tài sản cố định của Ký túc xá (KTX)',
+    description: 'Giường, gương soi, tủ sắt học sinh/mới tại KTX; đồng hồ điện, đồng hồ nước, bồn rửa mặt (P.HS-SV / KTX) — giữ nguyên tủ sắt hồ sơ & giường y tế ở các phòng/khoa khác'
+  },
+  {
+    key: 'excludeRequestedSmallItems',
+    title: 'Đồ dùng vải, vệ sinh & vật dụng nhỏ theo danh sách',
+    description: 'Băng thun giảng dạy (băng bó vết thương), kéo cắt/tỉa tóc, bộ cọ trang điểm/vẽ móng, muỗng, mền, gối, khăn, xô, vá múc cơm/canh, thau, thớt, thùng rác, áo, thảm'
+  },
+  {
+    key: 'excludeOtherHandheldTools',
+    title: 'Trang thiết bị & dụng cụ cầm tay nhỏ khác (Gợi ý mở rộng)',
+    description: 'Chén, dĩa, ly, chảo, khay, ca inox, bộ dao bếp, bình xịt kem, búa, kìm/kềm, dũa, cưa tay, bộ vít, dao phay/tiện, chổi, bộ lau nhà, sọt nhựa, bàn chải, găng tay, micro, băng vải, dây jack, khung ảnh, đồng hồ treo'
+  }
+];
+
+export function loadSlipExclusionConfig() {
+  try {
+    if (typeof localStorage === 'undefined') return { ...DEFAULT_SLIP_EXCLUSION_CONFIG };
+    const raw = localStorage.getItem(SLIP_EXCLUSION_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SLIP_EXCLUSION_CONFIG };
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_SLIP_EXCLUSION_CONFIG,
+      ...parsed,
+      customKeywords: Array.isArray(parsed.customKeywords) ? parsed.customKeywords : [],
+      forceIncludeIds: Array.isArray(parsed.forceIncludeIds) ? parsed.forceIncludeIds : [],
+      forceExcludeIds: Array.isArray(parsed.forceExcludeIds) ? parsed.forceExcludeIds : []
+    };
+  } catch {
+    return { ...DEFAULT_SLIP_EXCLUSION_CONFIG };
+  }
+}
+
+export function saveSlipExclusionConfig(config) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SLIP_EXCLUSION_STORAGE_KEY, JSON.stringify(config));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+const VI_WORD_CHAR = 'a-z0-9àáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ';
+const phraseRegexCache = new Map();
+
+function escapeRegexChars(str = '') {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * So khớp chính xác cụm từ tiếng Việt theo ranh giới từ Unicode (tránh nhầm "áo" trong "giáo/báo/tháo", "ly" trong "GaLy", "vá" trong "ván")
+ */
+function hasVietnamesePhrase(text, phrase) {
+  if (!text || !phrase) return false;
+  const key = phrase.toLowerCase();
+  let rx = phraseRegexCache.get(key);
+  if (!rx) {
+    rx = new RegExp(`(^|[^${VI_WORD_CHAR}])${escapeRegexChars(key)}($|[^${VI_WORD_CHAR}])`, 'i');
+    phraseRegexCache.set(key, rx);
+  }
+  return rx.test(text);
+}
+
+/**
+ * Bảo vệ các tài sản lớn / thiết bị chuyên dụng khỏi bị loại trừ nhầm bởi từ khóa vật dụng nhỏ
+ * Ví dụ: "Tủ đựng mền gối trẻ", "Tủ quần áo 3 cánh", "Tủ hấp khăn", "Giá để dao thớt",
+ * "Máy thổi khô thảm", "Máy kéo cột sống", "MH Khớp gối", "Phần mền QLTV", "Cân tiểu ly", "Băng ca cấp cứu"
+ */
+function isProtectedMajorEquipment(normName, noDauName) {
+  if (/^(bàn chải|ban chai)\b/i.test(normName)) return false;
+
+  const protectedPrefixes = [
+    /^tủ\s/i,
+    /^tu\s/i,
+    /^bàn\s/i,
+    /^ban\s/i,
+    /^ghế\s/i,
+    /^ghe\s/i,
+    /^kệ\s/i,
+    /^ke\s/i,
+    /^giá\s/i,
+    /^gía\s/i,
+    /^gia\s/i,
+    /^bảng\s/i,
+    /^bang\s/i,
+    /^xe\s/i,
+    /^máy\s/i,
+    /^may\s/i,
+    /^thiết bị\s/i,
+    /^thiet bi\s/i,
+    /^hệ thống\s/i,
+    /^he thong\s/i,
+    /^mô hình\s/i,
+    /^mo hinh\s/i,
+    /^mh\s/i,
+    /^xương\s/i,
+    /^xuong\s/i,
+    /^phần mềm\s/i,
+    /^phần mền\s/i,
+    /^phan mem\s/i,
+    /^phan men\s/i,
+    /^amply\b/i,
+    /^âm ly\b/i,
+    /^am ly\b/i,
+    /^bộ âm thanh\b/i,
+    /^giường\s/i,
+    /^giuong\s/i,
+    /^bồn\s/i,
+    /^bon\s/i,
+    /^bếp\s/i,
+    /^bep\s/i,
+    /^lò\s/i,
+    /^lo\s/i,
+    /^tivi\b/i,
+    /^màn hình\b/i,
+    /^màn chiếu\b/i,
+    /^màng chiếu\b/i,
+    /^bộ máy\b/i,
+    /^bộ bàn\b/i,
+    /^bộ giường\b/i,
+    /^cân\s/i,
+    /^bình chữa cháy\b/i,
+    /^bình cc\b/i,
+    /^bình gas\b/i,
+    /^bình đun\b/i,
+    /^bình đựng nước\b/i,
+    /^băng ca\b/i,
+    /^bộ kéo nắn\b/i,
+    /^bộ kéo thân\b/i,
+    /^biển\s/i,
+    /^đèn\s/i,
+    /^bục\s/i,
+    /^cabin\s/i,
+    /^váng trượt\b/i
+  ];
+
+  return protectedPrefixes.some(rx => rx.test(normName) || rx.test(noDauName));
+}
+
+/**
+ * Đánh giá xem một tài sản có nằm trong danh sách KHÔNG IN phiếu kiểm kê hay không
+ * Trả về: { excluded: boolean, reason: string, groupId: string | null, isManualOverride?: boolean }
+ */
+export function evaluateSlipExclusion(asset, rawConfig = DEFAULT_SLIP_EXCLUSION_CONFIG) {
+  if (!asset) return { excluded: false, reason: '', groupId: null };
+  const cfg = { ...DEFAULT_SLIP_EXCLUSION_CONFIG, ...(rawConfig || {}) };
+
+  const assetKey = cleanText(asset.id || asset.code);
+  if (assetKey && Array.isArray(cfg.forceIncludeIds) && cfg.forceIncludeIds.includes(assetKey)) {
+    return { excluded: false, reason: '', groupId: null, isManualOverride: true };
+  }
+  if (assetKey && Array.isArray(cfg.forceExcludeIds) && cfg.forceExcludeIds.includes(assetKey)) {
+    return { excluded: true, reason: 'Đã chọn bỏ không in thủ công', groupId: 'manual', isManualOverride: true };
+  }
+
+  const normName = cleanText(asset.name).toLowerCase();
+  const noDauName = removeVietnameseDiacritics(normName).toLowerCase();
+  const normLoc = cleanText(asset.locationPath).toLowerCase();
+  const noDauLoc = removeVietnameseDiacritics(normLoc).toLowerCase();
+  const normDept = cleanText(asset.departmentName).toLowerCase();
+  const noDauDept = removeVietnameseDiacritics(normDept).toLowerCase();
+
+  // NHÓM 1: Quạt, Máy lạnh, Loa (áp dụng cho tất cả các phòng/khoa)
+  if (cfg.excludeFansAcSpeakers) {
+    if (hasVietnamesePhrase(normName, 'quạt') || hasVietnamesePhrase(noDauName, 'quat')) {
+      return { excluded: true, reason: 'Nhóm 1: Quạt (không in tem)', groupId: 'excludeFansAcSpeakers' };
+    }
+    if (
+      hasVietnamesePhrase(normName, 'máy lạnh') ||
+      hasVietnamesePhrase(noDauName, 'may lanh') ||
+      hasVietnamesePhrase(normName, 'điều hòa') ||
+      hasVietnamesePhrase(noDauName, 'dieu hoa')
+    ) {
+      return { excluded: true, reason: 'Nhóm 1: Máy lạnh (không in tem)', groupId: 'excludeFansAcSpeakers' };
+    }
+    if (
+      /^(loa|bộ loa|cặp loa|đôi loa)\b/i.test(normName) ||
+      (hasVietnamesePhrase(normName, 'loa') && !/^(amply|âm ly|am ly|bộ âm thanh)/i.test(normName))
+    ) {
+      return { excluded: true, reason: 'Nhóm 1: Loa (không in tem)', groupId: 'excludeFansAcSpeakers' };
+    }
+  }
+
+  // NHÓM 2: Giường, gương, đồng hồ điện/nước, tủ sắt, bồn rửa mặt (của Ký túc xá / P.HS-SV)
+  if (cfg.excludeDormitoryFixtures) {
+    const isKtxRoom = /\b(ktx|ki tuc xa|ky tuc xa|noi tru)\b/i.test(noDauLoc) || /k[iíyý]\s*t[uú]c\s*x[aá]/i.test(normLoc);
+    const isHssvDept = /\bhssv\b/i.test(noDauDept) || /hoc\s*sinh\s*[-–]?\s*sinh\s*vien/i.test(noDauDept);
+
+    // Đồng hồ điện, đồng hồ nước, bồn rửa mặt (thuộc KTX / P.HS-SV quản lý KTX)
+    if (isKtxRoom || isHssvDept) {
+      if (hasVietnamesePhrase(noDauName, 'dong ho dien') || hasVietnamesePhrase(noDauName, 'dong ho nuoc')) {
+        return { excluded: true, reason: 'Nhóm 2: Đồng hồ điện/nước KTX', groupId: 'excludeDormitoryFixtures' };
+      }
+      if (
+        hasVietnamesePhrase(noDauName, 'bon rua mat') ||
+        hasVietnamesePhrase(normName, 'bồn rửa mặt') ||
+        hasVietnamesePhrase(normName, 'bồn rữa mặt') ||
+        hasVietnamesePhrase(noDauName, 'lavabo')
+      ) {
+        return { excluded: true, reason: 'Nhóm 2: Bồn rửa mặt KTX', groupId: 'excludeDormitoryFixtures' };
+      }
+    }
+
+    // Giường, gương soi, tủ sắt tại khu vực Ký túc xá (không loại trừ giường y tế/spa hay tủ sắt hồ sơ phòng/khoa khác)
+    if (isKtxRoom) {
+      if (hasVietnamesePhrase(normName, 'giường') || hasVietnamesePhrase(noDauName, 'giuong')) {
+        return { excluded: true, reason: 'Nhóm 2: Giường Ký túc xá', groupId: 'excludeDormitoryFixtures' };
+      }
+      if (hasVietnamesePhrase(normName, 'gương') || hasVietnamesePhrase(noDauName, 'guong')) {
+        return { excluded: true, reason: 'Nhóm 2: Gương Ký túc xá', groupId: 'excludeDormitoryFixtures' };
+      }
+      if (hasVietnamesePhrase(normName, 'tủ sắt') || hasVietnamesePhrase(noDauName, 'tu sat')) {
+        return { excluded: true, reason: 'Nhóm 2: Tủ sắt Ký túc xá', groupId: 'excludeDormitoryFixtures' };
+      }
+    }
+  }
+
+  const protectedMajor = isProtectedMajorEquipment(normName, noDauName);
+
+  // NHÓM 3: Các vật dụng vải, vệ sinh & cầm tay nhỏ theo danh sách yêu cầu
+  if (cfg.excludeRequestedSmallItems && !protectedMajor) {
+    const requestedRules = [
+      { phrases: ['băng thun', 'bang thun', 'băng bó vết thương', 'bang bo vet thuong'], label: 'Băng thun giảng dạy' },
+      { test: () => /^(kéo|keo|bộ kéo cắt|bộ kéo tỉa)\b/i.test(normName), label: 'Kéo cầm tay' },
+      { phrases: ['cọ trang điểm', 'co trang diem', 'cọ vẽ móng', 'co ve mong', 'bộ cọ', 'bo co', 'cọ quét', 'co quet'], label: 'Cọ trang điểm / Bộ cọ' },
+      { phrases: ['muỗng', 'muong'], label: 'Muỗng' },
+      { phrases: ['mền', 'men'], label: 'Mền' },
+      { phrases: ['gối', 'goi'], label: 'Gối' },
+      { phrases: ['khăn', 'khan'], label: 'Khăn' },
+      { phrases: ['xô', 'xo'], label: 'Xô' },
+      { phrases: ['vá múc', 'va muc'], label: 'Vá múc cơm / canh' },
+      { phrases: ['thau'], label: 'Thau' },
+      { phrases: ['thớt', 'thot'], label: 'Thớt' },
+      { phrases: ['thùng rác', 'thung rac'], label: 'Thùng rác' },
+      { phrases: ['áo'], label: 'Áo' },
+      { phrases: ['thảm', 'tham'], label: 'Thảm' }
+    ];
+
+    for (const rule of requestedRules) {
+      const hit = rule.test
+        ? rule.test()
+        : rule.phrases.some(p => hasVietnamesePhrase(normName, p) || hasVietnamesePhrase(noDauName, p));
+      if (hit) {
+        return {
+          excluded: true,
+          reason: `Nhóm 3: ${rule.label} (không in tem)`,
+          groupId: 'excludeRequestedSmallItems'
+        };
+      }
+    }
+  }
+
+  // NHÓM 4: Trang thiết bị & dụng cụ cầm tay nhỏ / tiêu hao khác (Gợi ý mở rộng thông minh)
+  if (cfg.excludeOtherHandheldTools && !protectedMajor) {
+    const handheldRules = [
+      {
+        phrases: [
+          'chén', 'dĩa', 'đĩa', 'ly uống nước', 'đũa', 'nĩa', 'chảo',
+          'ca inox', 'khay inox', 'khay phục vụ', 'khay chia', 'bộ khay', 'khay tròn',
+          'bộ dao bếp', 'dụng cụ vắt chanh', 'dụng cụ khò', 'bình xịt kem',
+          'bộ bình trà', 'bộ đồ ăn', 'bộ dụng cụ ph/vụ đồ uống'
+        ],
+        label: 'Đồ dùng ăn uống / pha chế nhỏ'
+      },
+      {
+        phrases: [
+          'búa', 'kìm', 'kềm', 'dũa', 'cán dũa', 'cưa tay', 'khung cưa tay',
+          'bộ vít', 'tuốc nơ vít', 'tua vít', 'cờ lê', 'mỏ lết',
+          'dao phay', 'dao phai', 'dao tiện', 'bộ kẹp dao', 'kìm tuốt dây', 'kim tuốt dây'
+        ],
+        label: 'Dụng cụ cơ khí cầm tay nhỏ'
+      },
+      {
+        phrases: [
+          'chổi', 'bộ lau nhà', 'cây lau nhà', 'sọt nhựa', 'hộp xà phòng',
+          'bàn chải', 'găng tay', 'cây uốn lọn', 'bóng rổ', 'dây kéo co',
+          'micro', 'băng vải', 'sợi dây jack', 'khung ảnh', 'đồng hồ treo'
+        ],
+        label: 'Vật dụng cầm tay / vệ sinh nhỏ'
+      }
+    ];
+
+    for (const rule of handheldRules) {
+      if (rule.phrases.some(p => hasVietnamesePhrase(normName, p))) {
+        return {
+          excluded: true,
+          reason: `Nhóm 4: ${rule.label}`,
+          groupId: 'excludeOtherHandheldTools'
+        };
+      }
+    }
+  }
+
+  // Từ khóa tùy chỉnh thêm bởi người dùng
+  if (Array.isArray(cfg.customKeywords) && cfg.customKeywords.length > 0) {
+    for (const rawKw of cfg.customKeywords) {
+      const kw = cleanText(rawKw).toLowerCase();
+      if (!kw) continue;
+      const kwNoDau = removeVietnameseDiacritics(kw).toLowerCase();
+      if (normName.includes(kw) || noDauName.includes(kwNoDau)) {
+        return {
+          excluded: true,
+          reason: `Từ khóa loại trừ: "${cleanText(rawKw)}"`,
+          groupId: 'custom'
+        };
+      }
+    }
+  }
+
+  return { excluded: false, reason: '', groupId: null };
+}
+
 /**
  * Tổng hợp danh sách lựa chọn theo cấu trúc: "Vị trí cơ sở - Phòng/Khoa"
- * tự động từ dữ liệu tài sản & danh mục phòng ban.
+ * tự động từ dữ liệu tài sản & danh mục phòng ban (tính số phiếu thực in sau khi áp dụng bộ lọc loại trừ).
  */
-export function buildCampusDepartmentOptions(assets = [], departments = []) {
+export function buildCampusDepartmentOptions(assets = [], departments = [], exclusionConfig = DEFAULT_SLIP_EXCLUSION_CONFIG) {
   const deptMetaMap = new Map();
   (departments || []).forEach(d => {
     if (d?.name) {
@@ -379,13 +712,20 @@ export function buildCampusDepartmentOptions(assets = [], departments = []) {
         deptShort: formatShortDepartment(deptName, dObj?.code || ''),
         label: `${campus} - ${deptName}`,
         assetCount: 0,
-        slipCount: 0
+        slipCount: 0,
+        excludedSlipCount: 0
       });
     }
 
     const entry = pairMap.get(lookupKey);
-    entry.assetCount += 1;
-    entry.slipCount += Math.max(1, Math.round(Number(asset.quantity) || 1));
+    const qty = Math.max(1, Math.round(Number(asset.quantity) || 1));
+    const ex = evaluateSlipExclusion(asset, exclusionConfig);
+    if (ex.excluded) {
+      entry.excludedSlipCount += qty;
+    } else {
+      entry.assetCount += 1;
+      entry.slipCount += qty;
+    }
   });
 
   // Xác định cơ sở mặc định cho các phòng ban mới tạo chưa có tài sản
@@ -504,7 +844,8 @@ export function generateInventorySlips({
   selectedScope = '',
   selectedDept = '',
   inventoryYear = new Date().getFullYear(),
-  selectedLocationPath = 'ALL'
+  selectedLocationPath = 'ALL',
+  exclusionConfig = DEFAULT_SLIP_EXCLUSION_CONFIG
 }) {
   const yearNum = Number(inventoryYear) || new Date().getFullYear();
   const timeText = formatInventoryTimestamp(yearNum);
@@ -521,7 +862,7 @@ export function generateInventorySlips({
   const normTargetDept = cleanText(scope.deptName).toLowerCase();
 
   // 1. Lọc tài sản theo Cơ sở & Phòng/Khoa được chọn
-  const matchedAssets = (assets || []).filter(asset => {
+  const scopedAssets = (assets || []).filter(asset => {
     if (!asset) return false;
 
     const status = canonicalStatus(asset.status);
@@ -556,6 +897,30 @@ export function generateInventorySlips({
     }
 
     return true;
+  });
+
+  // 1b. Phân tách danh sách tài sản SẼ IN và tài sản ĐÃ LOẠI TRỪ KHÔNG IN theo bộ quy tắc
+  const matchedAssets = [];
+  const excludedAssets = [];
+  let excludedSlipCount = 0;
+  let totalRawSlips = 0;
+
+  scopedAssets.forEach(asset => {
+    const qty = Math.max(1, Math.round(Number(asset.quantity) || 1));
+    totalRawSlips += qty;
+    const ex = evaluateSlipExclusion(asset, exclusionConfig);
+    if (ex.excluded) {
+      excludedSlipCount += qty;
+      excludedAssets.push({
+        asset,
+        qty,
+        reason: ex.reason,
+        groupId: ex.groupId,
+        isManualOverride: Boolean(ex.isManualOverride)
+      });
+    } else {
+      matchedAssets.push(asset);
+    }
   });
 
   // 2. Sắp xếp tài sản theo cụm phòng/vị trí -> Mã TS tăng dần -> Tên TS
@@ -634,7 +999,11 @@ export function generateInventorySlips({
 
   return {
     slips,
-    matchedAssets,
+    matchedAssets: sortedAssets,
+    excludedAssets,
+    excludedSlipCount,
+    totalRawAssets: scopedAssets.length,
+    totalRawSlips,
     timeText,
     year: yearNum
   };

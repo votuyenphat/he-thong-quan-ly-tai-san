@@ -362,7 +362,7 @@ export function compareAreaNodes(a, b) {
 /**
  * Tính trọng số sắp xếp cấp Tầng (Floor)
  */
-function getFloorSortKey(name = '') {
+export function getFloorSortKey(name = '') {
   const clean = cleanText(name).toLowerCase();
   // Tầng hầm
   if (clean.includes('hầm') || clean.includes('ham') || clean.includes('b1') || clean.includes('b2')) {

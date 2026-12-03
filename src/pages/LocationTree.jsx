@@ -20,7 +20,8 @@ import {
   Plus, Edit2, Trash2, Save, X, AlertTriangle,
   RefreshCw, Search, CheckCircle, Check,
   Globe, Download, Eye, QrCode,
-  ChevronLeft, ChevronsLeft, ChevronsRight
+  ChevronLeft, ChevronsLeft, ChevronsRight,
+  ArrowRight
 } from 'lucide-react';
 
 import {
@@ -28,7 +29,10 @@ import {
   buildEffectiveLocationTree,
   buildLocationAssetIndex,
   normalizeLocationPath,
-  replaceLocationPathPrefix
+  parseLocationParts,
+  replaceLocationPathPrefix,
+  collectLocationParentOptions,
+  inferTargetLocationChange
 } from '../utils/locationTreeHelper';
 
 const EMPTY_ASSETS = [];
@@ -46,19 +50,114 @@ function getPageNumbers(current, total) {
   return [1, '...', current - 1, current, current + 1, '...', total];
 }
 
-// Form sửa tên vị trí cục bộ để gõ phím không gây re-render toàn bộ cây 4 cấp
+// Form sửa tên & vị trí cục bộ để gõ phím không gây re-render toàn bộ cây 4 cấp
 const InlineEditLocationForm = React.memo(function InlineEditLocationForm({
   initialName,
   initialCode,
+  depth = 0,
+  oldFullPath = '',
+  ancestorPath = '',
+  effectiveTree = [],
+  isSelected = false,
   onSave,
   onCancel
 }) {
   const [name, setName] = useState(initialName || '');
   const [code, setCode] = useState(initialCode || '');
+  const [codeTouched, setCodeTouched] = useState(false);
+  const [manualParentPath, setManualParentPath] = useState(null);
+
+  const shouldAutoSyncCode = useMemo(() => {
+    const initNameClean = cleanText(initialName).toLowerCase();
+    const initCodeClean = cleanText(initialCode).toLowerCase();
+    if (!initCodeClean) return true;
+    return (
+      initCodeClean === initNameClean ||
+      initCodeClean === initNameClean.slice(0, 10)
+    );
+  }, [initialName, initialCode]);
+
+  const inferred = useMemo(
+    () => inferTargetLocationChange(name, oldFullPath, depth, effectiveTree),
+    [name, oldFullPath, depth, effectiveTree]
+  );
+
+  const parentOptions = useMemo(
+    () => (depth > 0 ? collectLocationParentOptions(effectiveTree, depth, oldFullPath) : []),
+    [effectiveTree, depth, oldFullPath]
+  );
+
+  const effectiveTargetParent = manualParentPath !== null
+    ? manualParentPath
+    : inferred.targetParentPath;
+
+  const ancestorNorm = normalizeLocationPath(ancestorPath);
+  const targetNorm = normalizeLocationPath(effectiveTargetParent);
+  const willMove = depth > 0 && Boolean(targetNorm) && targetNorm !== ancestorNorm;
+
+  const mergedParentOptions = useMemo(() => {
+    if (depth <= 0) return [];
+    const seen = new Set();
+    const list = [];
+
+    const pushOpt = (pathStr, isAutoNew = false) => {
+      const norm = normalizeLocationPath(pathStr);
+      if (!norm || seen.has(norm)) return;
+      seen.add(norm);
+      list.push({
+        value: pathStr,
+        isCurrent: norm === ancestorNorm,
+        isAutoNew
+      });
+    };
+
+    // Nếu nhánh đích tự suy luận chưa tồn tại trên cây, hiển thị lên đầu để tạo mới tự động
+    if (inferred.targetParentPath) {
+      const existsInTree = parentOptions.some(
+        p => normalizeLocationPath(p) === normalizeLocationPath(inferred.targetParentPath)
+      );
+      if (!existsInTree) {
+        pushOpt(inferred.targetParentPath, true);
+      }
+    }
+
+    if (ancestorPath) {
+      const existsInOptions = parentOptions.some(
+        p => normalizeLocationPath(p) === ancestorNorm
+      );
+      if (!existsInOptions) {
+        pushOpt(ancestorPath, false);
+      }
+    }
+
+    for (let i = 0; i < parentOptions.length; i++) {
+      pushOpt(parentOptions[i], false);
+    }
+
+    return list;
+  }, [depth, inferred.targetParentPath, parentOptions, ancestorPath, ancestorNorm]);
+
+  const selectedParentOptionValue = useMemo(() => {
+    const match = mergedParentOptions.find(opt => normalizeLocationPath(opt.value) === targetNorm);
+    return match ? match.value : effectiveTargetParent;
+  }, [mergedParentOptions, targetNorm, effectiveTargetParent]);
+
+  const handleNameChange = (nextVal) => {
+    setName(nextVal);
+    if (!codeTouched && shouldAutoSyncCode) {
+      const parsed = parseLocationParts(nextVal);
+      const leaf = parsed.length > 0 ? parsed[parsed.length - 1] : nextVal.trim();
+      setCode(leaf.slice(0, 10).toUpperCase());
+    }
+  };
 
   const triggerSave = () => {
     if (!name.trim()) return;
-    onSave(name, code);
+    onSave(
+      inferred.resolvedName || name,
+      code,
+      depth > 0 ? selectedParentOptionValue : ''
+    );
   };
 
   const handleKeyDown = (e) => {
@@ -73,39 +172,96 @@ const InlineEditLocationForm = React.memo(function InlineEditLocationForm({
   };
 
   return (
-    <div style={{ display: 'flex', gap: 6, flex: 1, alignItems: 'center' }} onClick={e => e.stopPropagation()}>
-      <input
-        className="form-input"
-        style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', flex: 1, color: '#0f172a', background: '#ffffff' }}
-        value={name}
-        onChange={e => setName(e.target.value)}
-        onKeyDown={handleKeyDown}
-        autoFocus
-      />
-      <input
-        className="form-input"
-        style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', width: 70, color: '#0f172a', background: '#ffffff' }}
-        value={code}
-        onChange={e => setCode(e.target.value)}
-        onKeyDown={handleKeyDown}
-        placeholder="Mã"
-      />
-      <button
-        type="button"
-        title="Lưu tên mới (Enter)"
-        style={{ background: '#059669', color: '#fff', border: 'none', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}
-        onClick={triggerSave}
-      >
-        <Save size={13} />
-      </button>
-      <button
-        type="button"
-        title="Hủy (Esc)"
-        style={{ background: '#94a3b8', color: '#fff', border: 'none', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}
-        onClick={onCancel}
-      >
-        <X size={13} />
-      </button>
+    <div
+      style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, minWidth: 0 }}
+      onClick={e => e.stopPropagation()}
+    >
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <input
+          className="form-input"
+          style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', flex: 1, minWidth: 90, color: '#0f172a', background: '#ffffff' }}
+          value={name}
+          onChange={e => handleNameChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="Tên mới (VD: D0.4)"
+          autoFocus
+        />
+        <input
+          className="form-input"
+          style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', width: 68, color: '#0f172a', background: '#ffffff' }}
+          value={code}
+          onChange={e => {
+            setCodeTouched(true);
+            setCode(e.target.value);
+          }}
+          onKeyDown={handleKeyDown}
+          placeholder="Mã"
+        />
+        <button
+          type="button"
+          title="Lưu & cập nhật vị trí (Enter)"
+          style={{ background: '#059669', color: '#fff', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', flexShrink: 0 }}
+          onClick={triggerSave}
+        >
+          <Save size={13} />
+        </button>
+        <button
+          type="button"
+          title="Hủy (Esc)"
+          style={{ background: '#94a3b8', color: '#fff', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', flexShrink: 0 }}
+          onClick={onCancel}
+        >
+          <X size={13} />
+        </button>
+      </div>
+
+      {depth > 0 && mergedParentOptions.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <span style={{
+              fontSize: '0.68rem',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 3,
+              color: willMove
+                ? (isSelected ? '#bbf7d0' : '#059669')
+                : (isSelected ? 'rgba(255,255,255,0.85)' : '#64748b')
+            }}>
+              {willMove ? <><ArrowRight size={11} /> Chuyển đến:</> : 'Thuộc:'}
+            </span>
+            <select
+              className="form-select"
+              style={{
+                height: 24,
+                padding: '1px 6px',
+                fontSize: '0.72rem',
+                flex: 1,
+                minWidth: 0,
+                color: '#0f172a',
+                background: willMove ? '#ecfdf5' : '#ffffff',
+                borderColor: willMove ? '#34d399' : '#cbd5e1',
+                fontWeight: willMove ? 600 : 400
+              }}
+              value={selectedParentOptionValue}
+              onChange={e => setManualParentPath(e.target.value)}
+              onKeyDown={handleKeyDown}
+              title="Chọn vị trí cha trên cây (tự động nhận diện theo tên phòng mới hoặc chọn thủ công)"
+            >
+              {mergedParentOptions.map(opt => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.isAutoNew
+                    ? `✨ ${opt.value} (tự tạo mới)`
+                    : opt.isCurrent
+                      ? `${opt.value} (hiện tại)`
+                      : opt.value}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
     </div>
   );
 });
@@ -273,7 +429,7 @@ const LocationTreeDiagram = React.memo(function LocationTreeDiagram({
 
     const nodeStyle = {
       display: 'flex',
-      alignItems: 'center',
+      alignItems: isEditing ? 'flex-start' : 'center',
       gap: 6,
       padding: '8px 10px',
       borderRadius: '8px',
@@ -296,6 +452,7 @@ const LocationTreeDiagram = React.memo(function LocationTreeDiagram({
     return (
       <div key={normPath || node.id} style={{ marginBottom: depth === 0 ? 6 : 2 }}>
         <div
+          data-location-norm={normPath}
           style={nodeStyle}
           className={`location-tree-node ${isSelected ? 'selected' : ''}`}
           onClick={() => onNodeClick(node, fullPath, depth, hasChildren, levelInfo)}
@@ -338,6 +495,11 @@ const LocationTreeDiagram = React.memo(function LocationTreeDiagram({
             <InlineEditLocationForm
               initialName={node.name}
               initialCode={node.code || ''}
+              depth={depth}
+              oldFullPath={fullPath}
+              ancestorPath={ancestorPath}
+              effectiveTree={effectiveTree}
+              isSelected={isSelected}
               onSave={onSaveEditNode}
               onCancel={onCancelEdit}
             />
@@ -720,28 +882,40 @@ export default function LocationTree() {
     setEditingNode(null);
   }, []);
 
-  const handleSaveEditNode = useCallback((rawName, rawCode) => {
+  const handleSaveEditNode = useCallback((rawName, rawCode, targetParentPath) => {
     const { canEditLocations: canEdit, editingNode: curEditing, updateLocation: doUpdate } = crudRef.current;
     if (!canEdit || !curEditing) return;
     const newName = cleanText(rawName);
     if (!newName) return;
     const newCode = cleanText(rawCode);
     const oldFullPath = curEditing.oldFullPath || curEditing.oldName || '';
-    const newFullPath = curEditing.ancestorPath
-      ? `${curEditing.ancestorPath} > ${newName}`
-      : newName;
 
     const result = doUpdate(
       curEditing.id,
-      { name: newName, code: newCode },
+      {
+        name: newName,
+        code: newCode,
+        ...(targetParentPath !== undefined ? { targetParentPath } : {})
+      },
       oldFullPath
     );
 
-    const oldNorm = normalizeLocationPath(oldFullPath);
-    const newNorm = normalizeLocationPath(newFullPath);
+    if (!result) {
+      setEditingNode(null);
+      return;
+    }
 
-    // Giữ nguyên trạng thái đóng/mở của nhánh vừa đổi tên
+    const finalNewName = result.newName || newName;
+    const finalNewFullPath = result.newFullPath || (curEditing.ancestorPath
+      ? `${curEditing.ancestorPath} > ${finalNewName}`
+      : finalNewName);
+
+    const oldNorm = normalizeLocationPath(result.oldFullPath || oldFullPath);
+    const newNorm = normalizeLocationPath(finalNewFullPath);
+
+    // Mở sẵn toàn bộ nhánh cha mới và giữ nguyên trạng thái đóng/mở của nhánh con bên trong
     if (oldNorm && newNorm && oldNorm !== newNorm) {
+      const newParts = parseLocationParts(finalNewFullPath);
       setExpanded(prev => {
         const next = {};
         Object.keys(prev).forEach(k => {
@@ -754,34 +928,73 @@ export default function LocationTree() {
             next[k] = true;
           }
         });
+        // Đảm bảo mở toàn bộ các cấp cha dẫn tới vị trí mới (Cơ sở -> Khu -> Tầng)
+        let acc = '';
+        for (let i = 0; i < newParts.length - 1; i++) {
+          acc = acc ? `${acc} > ${newParts[i].toLowerCase()}` : newParts[i].toLowerCase();
+          next[acc] = true;
+        }
         return next;
       });
     }
 
-    // Cập nhật ngay thông tin vị trí đang được chọn ở khung bên phải
+    // Cập nhật ngay thông tin vị trí đang được chọn ở khung bên phải (và chọn luôn vị trí mới nếu vừa di chuyển)
     setSelectedLocation(prev => {
+      if (result.moved) {
+        const levelInfo = LEVEL_TYPES[curEditing.depth] || LEVEL_TYPES[3];
+        return {
+          type: 'NODE',
+          id: curEditing.id,
+          name: finalNewName,
+          fullPath: finalNewFullPath,
+          depth: curEditing.depth,
+          label: levelInfo.label
+        };
+      }
       if (prev?.type !== 'NODE' || !prev.fullPath || !oldNorm) return prev;
       const selNorm = normalizeLocationPath(prev.fullPath);
       if (selNorm === oldNorm) {
-        return { ...prev, name: newName, fullPath: newFullPath };
+        return { ...prev, name: finalNewName, fullPath: finalNewFullPath };
       }
       if (selNorm.startsWith(`${oldNorm} > `)) {
         return {
           ...prev,
-          fullPath: replaceLocationPathPrefix(prev.fullPath, oldFullPath, newFullPath)
+          fullPath: replaceLocationPathPrefix(prev.fullPath, oldFullPath, finalNewFullPath)
         };
       }
       return prev;
     });
 
     setEditingNode(null);
-    const updatedCount = result?.updatedAssetCount || 0;
-    setNotification(
-      updatedCount > 0
-        ? `Đã đổi tên thành "${newName}" và đồng bộ tự động cho ${updatedCount} tài sản!`
-        : `Đã lưu tên vị trí "${newName}" thành công!`
-    );
-    setTimeout(() => setNotification(null), 4000);
+
+    // Cuộn mượt cây vị trí tới đúng nhánh mới vừa chuyển sang để người dùng thấy ngay sự thay đổi
+    if (result.moved && newNorm) {
+      requestAnimationFrame(() => {
+        const nodes = document.querySelectorAll('[data-location-norm]');
+        for (let i = 0; i < nodes.length; i++) {
+          if (nodes[i].getAttribute('data-location-norm') === newNorm) {
+            nodes[i].scrollIntoView({ behavior: 'smooth', block: 'center' });
+            break;
+          }
+        }
+      });
+    }
+
+    const updatedCount = result.updatedAssetCount || 0;
+    if (result.moved) {
+      setNotification(
+        updatedCount > 0
+          ? `Đã chuyển vị trí sang "${finalNewFullPath}" và đồng bộ tự động cho ${updatedCount} tài sản!`
+          : `Đã chuyển vị trí sang "${finalNewFullPath}" thành công!`
+      );
+    } else {
+      setNotification(
+        updatedCount > 0
+          ? `Đã đổi tên thành "${finalNewName}" và đồng bộ tự động cho ${updatedCount} tài sản!`
+          : `Đã lưu tên vị trí "${finalNewName}" thành công!`
+      );
+    }
+    setTimeout(() => setNotification(null), 5000);
   }, []);
 
   const handleStartAddChild = useCallback((parentId, parentFullPath, parentNormPath, depth) => {

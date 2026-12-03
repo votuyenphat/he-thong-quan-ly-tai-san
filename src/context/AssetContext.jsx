@@ -23,7 +23,10 @@ import {
 import {
   buildEffectiveLocationTree,
   replaceLocationPathPrefix,
-  normalizeLocationPath
+  normalizeLocationPath,
+  parseLocationParts,
+  inferTargetLocationChange,
+  moveOrRenameNodeInTree
 } from '../utils/locationTreeHelper';
 import {
   fetchServerVersion,
@@ -3176,50 +3179,39 @@ export function AssetProvider({ children }) {
 
   const updateLocation = (id, updatedData, oldFullPath = '') => {
     if (!isSuperAdmin) return null;
-    const newName = cleanText(updatedData?.name);
-    if (!newName) return null;
+    const rawNewName = cleanText(updatedData?.name);
+    if (!rawNewName) return null;
     const newCode = updatedData?.code !== undefined ? cleanText(updatedData.code) : undefined;
 
-    // 1. Lấy cây hiệu lực đầy đủ (kể cả cơ sở tự sinh từ danh mục tài sản chưa từng lưu riêng trong locations)
+    // 1. Lấy cây hiệu lực đầy đủ (kể cả cơ sở/phòng tự sinh từ danh mục tài sản)
     const fullTree = buildEffectiveLocationTree(locations, assets);
-    let matchedOldFullPath = cleanText(oldFullPath);
-    let computedNewFullPath = '';
+    const oldParts = parseLocationParts(oldFullPath);
+    const inferredDepth = oldParts.length > 0 ? oldParts.length - 1 : 0;
 
-    const renameInTree = (nodes, ancestorPath = '') => {
-      return (nodes || []).map(node => {
-        const curFullPath = ancestorPath ? `${ancestorPath} > ${node.name}` : node.name;
-        const isTarget = matchedOldFullPath
-          ? cleanText(curFullPath).toLowerCase() === matchedOldFullPath.toLowerCase()
-          : node.id === id;
+    // Nếu người gọi không chỉ định rõ targetParentPath -> tự động suy luận Khu/Tầng đích từ tên mới (VD: D0.4 -> KHU D > TẦNG TRỆT)
+    const inferred = inferTargetLocationChange(rawNewName, oldFullPath, inferredDepth, fullTree);
+    const finalName = inferred.resolvedName || rawNewName;
+    const targetParentPath = updatedData?.targetParentPath !== undefined
+      ? updatedData.targetParentPath
+      : inferred.targetParentPath;
 
-        if (isTarget) {
-          matchedOldFullPath = curFullPath;
-          computedNewFullPath = ancestorPath ? `${ancestorPath} > ${newName}` : newName;
-          return {
-            ...node,
-            name: newName,
-            code: newCode !== undefined ? newCode : node.code
-          };
-        }
+    const moveResult = moveOrRenameNodeInTree(fullTree, id, oldFullPath, {
+      newName: finalName,
+      newCode,
+      targetParentPath
+    });
+    if (!moveResult) return null;
 
-        if (Array.isArray(node.children) && node.children.length > 0) {
-          return {
-            ...node,
-            children: renameInTree(node.children, curFullPath)
-          };
-        }
+    const {
+      nextTree: finalTree,
+      oldFullPath: matchedOldFullPath,
+      newFullPath: computedNewFullPath,
+      moved
+    } = moveResult;
 
-        return node;
-      });
-    };
-
-    const updatedRawTree = renameInTree(fullTree, '');
-    if (!computedNewFullPath) return null;
-
-    const finalTree = deduplicateAndMergeLocationTree(updatedRawTree);
     setLocations(finalTree);
 
-    // 2. Đồng bộ đổi tên đường dẫn vị trí (locationPath) cho toàn bộ tài sản & phiếu điều chuyển thuộc nhánh này (1 lượt duy nhất)
+    // 2. Đồng bộ đường dẫn vị trí (locationPath) cho toàn bộ tài sản, điều chuyển, thu hồi & sổ C53-HD (1 lượt duy nhất)
     let updatedAssetCount = 0;
     if (cleanText(matchedOldFullPath) !== cleanText(computedNewFullPath)) {
       const nextAssets = (assets || []).map(asset => {
@@ -3248,9 +3240,46 @@ export function AssetProvider({ children }) {
           const nextTo = tf?.toLocation
             ? replaceLocationPathPrefix(tf.toLocation, matchedOldFullPath, computedNewFullPath)
             : tf?.toLocation;
-          return nextFrom !== tf?.fromLocation || nextTo !== tf?.toLocation
-            ? { ...tf, fromLocation: nextFrom, toLocation: nextTo }
+          let itemsChanged = false;
+          const nextItems = Array.isArray(tf?.items)
+            ? tf.items.map(it => {
+                if (!it?.fromLocation) return it;
+                const nextItFrom = replaceLocationPathPrefix(it.fromLocation, matchedOldFullPath, computedNewFullPath);
+                if (nextItFrom !== it.fromLocation) {
+                  itemsChanged = true;
+                  return { ...it, fromLocation: nextItFrom };
+                }
+                return it;
+              })
+            : tf?.items;
+
+          return nextFrom !== tf?.fromLocation || nextTo !== tf?.toLocation || itemsChanged
+            ? { ...tf, fromLocation: nextFrom, toLocation: nextTo, ...(Array.isArray(tf?.items) ? { items: nextItems } : {}) }
             : tf;
+        })
+      );
+
+      setRecalls(prevRecalls =>
+        prevRecalls.map(rc => {
+          const nextFrom = rc?.fromLocation
+            ? replaceLocationPathPrefix(rc.fromLocation, matchedOldFullPath, computedNewFullPath)
+            : rc?.fromLocation;
+          let itemsChanged = false;
+          const nextItems = Array.isArray(rc?.items)
+            ? rc.items.map(it => {
+                if (!it?.fromLocation) return it;
+                const nextItFrom = replaceLocationPathPrefix(it.fromLocation, matchedOldFullPath, computedNewFullPath);
+                if (nextItFrom !== it.fromLocation) {
+                  itemsChanged = true;
+                  return { ...it, fromLocation: nextItFrom };
+                }
+                return it;
+              })
+            : rc?.items;
+
+          return nextFrom !== rc?.fromLocation || itemsChanged
+            ? { ...rc, fromLocation: nextFrom, ...(Array.isArray(rc?.items) ? { items: nextItems } : {}) }
+            : rc;
         })
       );
 
@@ -3259,21 +3288,32 @@ export function AssetProvider({ children }) {
           const nextLoc = ev?.locationPath
             ? replaceLocationPathPrefix(ev.locationPath, matchedOldFullPath, computedNewFullPath)
             : ev?.locationPath;
-          return nextLoc !== ev?.locationPath ? { ...ev, locationPath: nextLoc } : ev;
+          const nextFrom = ev?.fromLocation
+            ? replaceLocationPathPrefix(ev.fromLocation, matchedOldFullPath, computedNewFullPath)
+            : ev?.fromLocation;
+          const nextTo = ev?.toLocation
+            ? replaceLocationPathPrefix(ev.toLocation, matchedOldFullPath, computedNewFullPath)
+            : ev?.toLocation;
+          return nextLoc !== ev?.locationPath || nextFrom !== ev?.fromLocation || nextTo !== ev?.toLocation
+            ? { ...ev, locationPath: nextLoc, fromLocation: nextFrom, toLocation: nextTo }
+            : ev;
         })
       );
     }
 
     addAuditLog(
-      'Cập nhật vị trí',
+      moved ? 'Chuyển & đổi tên vị trí' : 'Cập nhật vị trí',
       `${matchedOldFullPath} -> ${computedNewFullPath}`,
-      `Đổi tên vị trí địa lý và cập nhật ${updatedAssetCount} tài sản trực thuộc`
+      moved
+        ? `Chuyển vị trí trên cây địa lý và đồng bộ ${updatedAssetCount} tài sản trực thuộc`
+        : `Đổi tên vị trí địa lý và cập nhật ${updatedAssetCount} tài sản trực thuộc`
     );
 
     return {
       oldFullPath: matchedOldFullPath,
       newFullPath: computedNewFullPath,
-      newName,
+      newName: finalName,
+      moved,
       updatedAssetCount
     };
   };
