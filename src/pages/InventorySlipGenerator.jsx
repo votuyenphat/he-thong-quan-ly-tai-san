@@ -20,6 +20,7 @@ import {
   formatFixedBoxAssetName,
   extractCampusFromLocation,
   formatShortLocation,
+  getDefaultInventoryYear,
   buildCampusDepartmentOptions,
   parseScopeSelection,
   generateInventorySlips,
@@ -175,11 +176,11 @@ export default function InventorySlipGenerator() {
     };
   }, [permissions?.isSuperAdmin, currentUser, allScopeOptions, allCampusGroups]);
 
-  // Danh sách Năm kiểm kê để CHỌN (không cần gõ tay)
+  // Danh sách Năm kiểm kê để CHỌN (tự động mặc định năm kế tiếp: năm hiện tại + 1)
   const yearOptions = useMemo(() => {
     const baseYear = new Date().getFullYear();
     const set = new Set();
-    for (let y = baseYear - 3; y <= baseYear + 4; y++) {
+    for (let y = baseYear - 3; y <= baseYear + 5; y++) {
       set.add(y);
     }
     (inventorySessions || []).forEach(s => {
@@ -188,14 +189,14 @@ export default function InventorySlipGenerator() {
     return Array.from(set).sort((a, b) => a - b);
   }, [inventorySessions]);
 
-  // Giá trị khởi tạo từ URL (nếu có)
+  // Giá trị khởi tạo từ URL (nếu có), mặc định là năm kế tiếp (VD: 2026 -> kiểm cho năm 2027)
   const initialParams = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     const qScope = params.get('scope') || params.get('dept') || '';
     const qYear = params.get('year');
     return {
       scope: cleanText(qScope),
-      year: qYear && !isNaN(Number(qYear)) ? Number(qYear) : new Date().getFullYear()
+      year: qYear && !isNaN(Number(qYear)) ? Number(qYear) : getDefaultInventoryYear()
     };
   }, []);
 

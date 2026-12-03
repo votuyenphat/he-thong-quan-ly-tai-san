@@ -15,6 +15,7 @@ import {
   PREVIEW_SLIP_WIDTH_PX,
   PREVIEW_SLIP_HEIGHT_PX,
   PREVIEW_SLIP_GAP_PX,
+  getDefaultInventoryYear,
   formatFixedBoxAssetName,
   buildSingleAssetSlips,
   chunkSlipsIntoRows,
@@ -43,7 +44,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
   const yearOptions = useMemo(() => {
     const baseYear = new Date().getFullYear();
     const set = new Set();
-    for (let y = baseYear - 3; y <= baseYear + 4; y++) {
+    for (let y = baseYear - 3; y <= baseYear + 5; y++) {
       set.add(y);
     }
     (inventorySessions || []).forEach(s => {
@@ -52,7 +53,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
     return Array.from(set).sort((a, b) => a - b);
   }, [inventorySessions]);
 
-  const [inventoryYear, setInventoryYear] = useState(() => new Date().getFullYear());
+  const [inventoryYear, setInventoryYear] = useState(() => getDefaultInventoryYear());
   const [copyMode, setCopyMode] = useState('ALL'); // 'ALL' | 'SINGLE'
   const [viewMode, setViewMode] = useState('paged'); // 'paged' | 'all'
   const [currentPage, setCurrentPage] = useState(1);

@@ -247,10 +247,18 @@ export function formatShortLocation(locationPath = '') {
 }
 
 /**
+ * Năm kiểm kê mặc định: luôn tự động lấy năm kế tiếp (năm hiện tại + 1).
+ * Ví dụ: năm 2026 kiểm kê cho mốc đầu năm 2027 (01/01/2027).
+ */
+export function getDefaultInventoryYear() {
+  return new Date().getFullYear() + 1;
+}
+
+/**
  * Tạo chuỗi thời gian chuẩn kiểm kê đầu năm theo mẫu nhà trường
  */
 export function formatInventoryTimestamp(year) {
-  const y = Number(year) || new Date().getFullYear();
+  const y = Number(year) || getDefaultInventoryYear();
   return `00 giờ, ngày 01/01/${y}`;
 }
 
@@ -843,11 +851,11 @@ export function generateInventorySlips({
   departments = [],
   selectedScope = '',
   selectedDept = '',
-  inventoryYear = new Date().getFullYear(),
+  inventoryYear = getDefaultInventoryYear(),
   selectedLocationPath = 'ALL',
   exclusionConfig = DEFAULT_SLIP_EXCLUSION_CONFIG
 }) {
-  const yearNum = Number(inventoryYear) || new Date().getFullYear();
+  const yearNum = Number(inventoryYear) || getDefaultInventoryYear();
   const timeText = formatInventoryTimestamp(yearNum);
   const scope = parseScopeSelection(selectedScope || selectedDept);
 
@@ -1017,10 +1025,10 @@ export function generateInventorySlips({
 export function buildSingleAssetSlips({
   asset,
   departments = [],
-  inventoryYear = new Date().getFullYear(),
+  inventoryYear = getDefaultInventoryYear(),
   copyCount = null
 }) {
-  const yearNum = Number(inventoryYear) || new Date().getFullYear();
+  const yearNum = Number(inventoryYear) || getDefaultInventoryYear();
   const timeText = formatInventoryTimestamp(yearNum);
 
   if (!asset) {
