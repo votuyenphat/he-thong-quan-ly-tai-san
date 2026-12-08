@@ -38,7 +38,7 @@ const EMPTY_DEPT = {
 };
 
 export default function DepartmentTree({ setActiveTab }) {
-  const { departments, assets, addDepartment, updateDepartment, deleteDepartment, deleteAssetsBatch, setC53TargetDept } = useAssets();
+  const { departments, assets, addDepartment, updateDepartment, deleteDepartment, deleteAsset, deleteAssetsBatch, setC53TargetDept } = useAssets();
   const { currentUser, permissions } = useAuth();
   const canEditDepartments = Boolean(permissions?.canManageDepartments);
 
@@ -130,6 +130,12 @@ export default function DepartmentTree({ setActiveTab }) {
   const [deleteConfirm, setDeleteConfirm] = useState(null); // dept id
   const [deleteAlsoAssets, setDeleteAlsoAssets] = useState(false);
   const [isDeleteDeptAssetsOpen, setIsDeleteDeptAssetsOpen] = useState(false);
+  const [assetToDelete, setAssetToDelete] = useState(null);
+
+  const canDeleteAssetsInActiveDept = Boolean(
+    canEditDepartments ||
+    (permissions?.canDeleteAsset && activeDept && matchesDepartment(currentUser?.departmentId, currentUser?.departmentName || currentUser?.department, activeDept))
+  );
 
   const deleteTargetDept = useMemo(
     () => (deleteConfirm ? departments.find(d => d.id === deleteConfirm) || null : null),
@@ -157,6 +163,12 @@ export default function DepartmentTree({ setActiveTab }) {
     const assetIds = deptAssets.map(a => a.id);
     deleteAssetsBatch(assetIds, `Xóa toàn bộ ${assetIds.length} tài sản của phòng/ban: ${activeDept.name} (${activeDept.code})`);
     setIsDeleteDeptAssetsOpen(false);
+  };
+
+  const handleConfirmDeleteSingleAsset = () => {
+    if (!canDeleteAssetsInActiveDept || !assetToDelete) return;
+    deleteAsset(assetToDelete.id);
+    setAssetToDelete(null);
   };
 
   const handleOpenAdd = () => {
@@ -571,12 +583,15 @@ export default function DepartmentTree({ setActiveTab }) {
                         <th style={{ textAlign: 'right' }}>Nguyên giá</th>
                         <th style={{ textAlign: 'center' }}>Tình trạng</th>
                         <th style={{ textAlign: 'center' }}>Trạng thái</th>
+                        {canDeleteAssetsInActiveDept && (
+                          <th style={{ textAlign: 'center', width: 64 }}>Thao tác</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
                       {filteredDeptAssets.length === 0 ? (
                         <tr>
-                          <td colSpan="8" style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>
+                          <td colSpan={canDeleteAssetsInActiveDept ? 9 : 8} style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>
                             {deptAssets.length === 0
                               ? 'Chưa có tài sản nào được phân bổ cho phòng ban này.'
                               : 'Không có tài sản nào phù hợp với tìm kiếm.'}
@@ -602,6 +617,19 @@ export default function DepartmentTree({ setActiveTab }) {
                             <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatVND(asset.cost)}</td>
                             <td style={{ textAlign: 'center' }}><ConditionBadge condition={asset.condition} /></td>
                             <td style={{ textAlign: 'center' }}><StatusBadge status={asset.status} /></td>
+                            {canDeleteAssetsInActiveDept && (
+                              <td style={{ textAlign: 'center' }}>
+                                <button
+                                  type="button"
+                                  className="btn-icon"
+                                  style={{ color: '#dc2626' }}
+                                  onClick={() => setAssetToDelete(asset)}
+                                  title="Xóa tài sản (đồng bộ xóa ở cả Cây vị trí)"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         ))
                       )}
@@ -1001,6 +1029,64 @@ export default function DepartmentTree({ setActiveTab }) {
               >
                 <Trash2 size={16} />
                 Xác nhận xóa {deptAssets.length} tài sản
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Single Asset Modal */}
+      {assetToDelete && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999
+        }}>
+          <div style={{
+            background: '#fff', borderRadius: '16px', padding: '24px 28px', maxWidth: '460px', width: '92%',
+            boxShadow: '0 20px 40px rgba(0,0,0,0.22)'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16 }}>
+              <div style={{
+                width: 42, height: 42, borderRadius: '50%', background: '#fef2f2',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
+              }}>
+                <AlertTriangle size={20} color="#dc2626" />
+              </div>
+              <div>
+                <h3 style={{ fontWeight: 800, fontSize: '1.02rem', margin: 0, color: '#991b1b' }}>
+                  Xóa tài sản "{assetToDelete.name}"?
+                </h3>
+                <p style={{ color: '#475569', fontSize: '0.82rem', margin: '4px 0 0', lineHeight: 1.45 }}>
+                  Mã tài sản: <strong>{assetToDelete.code}</strong> • Nguyên giá: <strong>{formatVND(assetToDelete.cost)}</strong>
+                </p>
+              </div>
+            </div>
+
+            <div style={{
+              background: '#fef2f2',
+              border: '1px solid #fecaca',
+              borderRadius: 8,
+              padding: '10px 12px',
+              fontSize: '0.8rem',
+              color: '#991b1b',
+              lineHeight: 1.45,
+              marginBottom: 18
+            }}>
+              Thao tác này sẽ xóa vĩnh viễn tài sản khỏi <strong>Cây Phòng/Ban</strong>, <strong>Cây Vị Trí</strong>, <strong>Danh mục tài sản</strong> và <strong>Form C53-HD</strong>. Không thể hoàn tác!
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setAssetToDelete(null)}>
+                Hủy bỏ
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ background: '#dc2626', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
+                onClick={handleConfirmDeleteSingleAsset}
+              >
+                <Trash2 size={14} />
+                Xác nhận xóa tài sản
               </button>
             </div>
           </div>

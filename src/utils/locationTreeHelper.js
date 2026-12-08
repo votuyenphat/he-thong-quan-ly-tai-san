@@ -7,6 +7,7 @@ import {
   sortLocationNodes,
   deduplicateAndMergeLocationTree
 } from './normalize.js';
+import { isAssetActiveInCatalog } from './c53LedgerHelper.js';
 import { Building, Layers, MapPin, DoorOpen } from 'lucide-react';
 
 // Level hierarchy definitions
@@ -144,7 +145,9 @@ export function buildEffectiveLocationTree(locations, assets) {
   const assetList = assets || [];
 
   for (let i = 0; i < assetList.length; i++) {
-    const rawLoc = assetList[i]?.locationPath;
+    const asset = assetList[i];
+    if (!isAssetActiveInCatalog(asset)) continue;
+    const rawLoc = asset?.locationPath;
     if (!rawLoc || typeof rawLoc !== 'string' || seenRawPaths.has(rawLoc)) continue;
     seenRawPaths.add(rawLoc);
     if (isUnassignedLocationPath(rawLoc)) continue;
@@ -208,10 +211,11 @@ export function buildLocationAssetIndex(assets) {
   const unassignedAssets = [];
   const searchMeta = new WeakMap();
   const list = Array.isArray(assets) ? assets : [];
+  let assignedCount = 0;
 
   for (let i = 0; i < list.length; i++) {
     const asset = list[i];
-    if (!asset) continue;
+    if (!isAssetActiveInCatalog(asset)) continue;
 
     // Lưu sẵn chuỗi tìm kiếm & phân loại chữ thường để bộ lọc chạy tức thì trên mỗi phím gõ
     searchMeta.set(asset, {
@@ -228,6 +232,12 @@ export function buildLocationAssetIndex(assets) {
     }
 
     const parts = parseLocationParts(asset.locationPath);
+    if (parts.length === 0) {
+      unassignedAssets.push(asset);
+      continue;
+    }
+
+    assignedCount++;
     let prefix = '';
     for (let j = 0; j < parts.length; j++) {
       const partLower = parts[j].toLowerCase();
@@ -249,7 +259,7 @@ export function buildLocationAssetIndex(assets) {
     assetsByPath,
     unassignedAssets,
     unassignedCount: unassignedAssets.length,
-    assignedCount: list.length - unassignedAssets.length,
+    assignedCount,
     searchMeta
   };
 }

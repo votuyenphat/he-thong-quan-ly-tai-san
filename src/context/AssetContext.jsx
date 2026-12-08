@@ -3325,18 +3325,20 @@ export function AssetProvider({ children }) {
     };
   };
 
-  const deleteLocation = (id, targetFullPath = '') => {
+  const deleteLocation = (id, targetFullPath = '', options = {}) => {
     if (!isSuperAdmin) return;
     const fullTree = buildEffectiveLocationTree(locations, assets);
     let deletedFullPath = cleanText(targetFullPath);
     let fallbackParentPath = '';
+    const shouldDeleteAssets = Boolean(options?.deleteAssets);
+    const normTarget = normalizeLocationPath(deletedFullPath);
 
     const removeFromTree = (nodes, ancestorPath = '') => {
       return (nodes || [])
         .filter(node => {
           const curFullPath = ancestorPath ? `${ancestorPath} > ${node.name}` : node.name;
-          const isTarget = deletedFullPath
-            ? cleanText(curFullPath).toLowerCase() === deletedFullPath.toLowerCase()
+          const isTarget = normTarget
+            ? normalizeLocationPath(curFullPath) === normTarget
             : node.id === id;
           if (isTarget) {
             deletedFullPath = curFullPath;
@@ -3357,10 +3359,37 @@ export function AssetProvider({ children }) {
     const remainingTree = deduplicateAndMergeLocationTree(removeFromTree(fullTree, ''));
     setLocations(remainingTree);
 
-    // Đồng bộ gỡ vị trí đã xóa khỏi tài sản (đưa về cấp cha hoặc chưa phân vị trí để không bị tự sinh lại)
+    // Đồng bộ gỡ vị trí hoặc xóa vĩnh viễn toàn bộ tài sản thuộc vị trí đã xóa (bao gồm cấp con)
     if (deletedFullPath) {
       const normDeleted = normalizeLocationPath(deletedFullPath);
       if (normDeleted) {
+        if (shouldDeleteAssets) {
+          const matchedAssetIds = assets
+            .filter(asset => {
+              if (!asset?.locationPath) return false;
+              const normAsset = normalizeLocationPath(asset.locationPath);
+              return normAsset === normDeleted || normAsset.startsWith(`${normDeleted} > `);
+            })
+            .map(a => a.id);
+
+          if (matchedAssetIds.length > 0) {
+            const idSet = new Set(matchedAssetIds);
+            setAssets(prevAssets => prevAssets.filter(a => !idSet.has(a.id)));
+            setC53Events(prevEvents => prevEvents.filter(ev => !idSet.has(ev.assetId)));
+            showToast(
+              `Đã xóa vị trí "${deletedFullPath}" kèm ${matchedAssetIds.length} tài sản trực thuộc`,
+              'info',
+              { title: 'Đã xóa vị trí & tài sản' }
+            );
+            addAuditLog(
+              'Xóa vị trí',
+              deletedFullPath || id,
+              `Xóa vị trí khỏi cây địa lý kèm ${matchedAssetIds.length} tài sản trực thuộc`
+            );
+            return;
+          }
+        }
+
         setAssets(prevAssets =>
           prevAssets.map(asset => {
             if (asset?.locationPath) {
@@ -3375,6 +3404,7 @@ export function AssetProvider({ children }) {
       }
     }
 
+    showToast(`Đã xóa vị trí "${deletedFullPath || id}"`, 'info', { title: 'Đã xóa vị trí' });
     addAuditLog('Xóa vị trí', deletedFullPath || id, `Xóa vị trí khỏi cây địa lý`);
   };
 
