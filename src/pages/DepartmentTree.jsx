@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { formatVND } from '../utils/formatters';
 import { ConditionBadge, StatusBadge } from '../components/common/Badge';
 import { cleanText, sortDepartments, getDepartmentAssetCount, isKhoaDepartment } from '../utils/normalize';
-import { isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
+import { isAssetActiveInCatalog, matchesDepartment } from '../utils/c53LedgerHelper';
 import {
   FolderTree, Building2, Users, MapPin, Phone, Boxes,
   ChevronRight, Shield, UserCheck, Plus, Edit2, Trash2,
@@ -128,7 +128,28 @@ export default function DepartmentTree({ setActiveTab }) {
   const [editDept, setEditDept] = useState(null); // dept object to edit
   const [formData, setFormData] = useState({ ...EMPTY_DEPT });
   const [deleteConfirm, setDeleteConfirm] = useState(null); // dept id
+  const [deleteAlsoAssets, setDeleteAlsoAssets] = useState(false);
   const [isDeleteDeptAssetsOpen, setIsDeleteDeptAssetsOpen] = useState(false);
+
+  const deleteTargetDept = useMemo(
+    () => (deleteConfirm ? departments.find(d => d.id === deleteConfirm) || null : null),
+    [deleteConfirm, departments]
+  );
+
+  const deleteTargetAssets = useMemo(() => {
+    if (!deleteTargetDept) return [];
+    return assets.filter(a => matchesDepartment(a.departmentId, a.departmentName, deleteTargetDept));
+  }, [deleteTargetDept, assets]);
+
+  const deleteTargetActiveCount = useMemo(
+    () => deleteTargetAssets.filter(a => isAssetActiveInCatalog(a)).length,
+    [deleteTargetAssets]
+  );
+
+  const deleteTargetTotalValue = useMemo(
+    () => deleteTargetAssets.reduce((sum, a) => sum + (Number(a.cost) || 0) * Math.max(1, Number(a.quantity) || 1), 0),
+    [deleteTargetAssets]
+  );
 
   const handleDeleteDeptAssetsConfirm = () => {
     if (!canEditDepartments) return;
@@ -169,8 +190,9 @@ export default function DepartmentTree({ setActiveTab }) {
   const handleDeleteConfirm = () => {
     if (!canEditDepartments) return;
     if (deleteConfirm) {
-      deleteDepartment(deleteConfirm);
+      deleteDepartment(deleteConfirm, { deleteAssets: deleteAlsoAssets });
       setDeleteConfirm(null);
+      setDeleteAlsoAssets(false);
       if (selectedDeptId === deleteConfirm) {
         const remaining = sortedDepartments.filter(d => d.id !== deleteConfirm);
         setSelectedDeptId(remaining[0]?.id || '');
@@ -229,7 +251,11 @@ export default function DepartmentTree({ setActiveTab }) {
               <button
                 title="Xóa"
                 style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 3, color: isSelected ? '#fca5a5' : '#dc2626' }}
-                onClick={(e) => { e.stopPropagation(); setDeleteConfirm(dept.id); }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDeleteAlsoAssets(false);
+                  setDeleteConfirm(dept.id);
+                }}
               >
                 <Trash2 size={13} />
               </button>
@@ -779,30 +805,125 @@ export default function DepartmentTree({ setActiveTab }) {
       )}
 
       {/* Delete Confirmation for Department */}
-      {deleteConfirm && (
+      {deleteConfirm && deleteTargetDept && (
         <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999
         }}>
           <div style={{
-            background: '#fff', borderRadius: '16px', padding: '28px', maxWidth: '420px', width: '90%',
-            boxShadow: '0 20px 40px rgba(0,0,0,0.2)'
+            background: '#fff', borderRadius: '16px', padding: '26px', maxWidth: '500px', width: '92%',
+            boxShadow: '0 20px 40px rgba(0,0,0,0.22)'
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-              <div style={{ width: 42, height: 42, borderRadius: '50%', background: '#fef2f2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16 }}>
+              <div style={{
+                width: 42, height: 42, borderRadius: '50%', background: '#fef2f2',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
+              }}>
                 <AlertTriangle size={20} color="#dc2626" />
               </div>
               <div>
-                <h3 style={{ fontWeight: 800, fontSize: '1rem', margin: 0 }}>Xóa phòng/ban?</h3>
-                <p style={{ color: '#dc2626', fontSize: '0.8rem', margin: '2px 0 0' }}>
-                  Tài sản của phòng ban này sẽ không bị xóa nhưng sẽ mất liên kết phòng ban.
+                <h3 style={{ fontWeight: 800, fontSize: '1.05rem', margin: 0, color: '#0f172a' }}>
+                  Xóa phòng/ban "{deleteTargetDept.name}"?
+                </h3>
+                <p style={{ color: '#475569', fontSize: '0.82rem', margin: '4px 0 0', lineHeight: 1.45 }}>
+                  {deleteTargetAssets.length === 0
+                    ? 'Phòng/ban này hiện chưa có tài sản nào.'
+                    : `Phòng/ban này đang có ${deleteTargetActiveCount} tài sản hoạt động (${deleteTargetAssets.length} bản ghi${deleteTargetTotalValue > 0 ? `, tổng nguyên giá ${formatVND(deleteTargetTotalValue)}` : ''}).`}
                 </p>
               </div>
             </div>
+
+            {deleteTargetAssets.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
+                <div style={{
+                  background: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  fontSize: '0.8rem',
+                  color: '#92400e',
+                  lineHeight: 1.45
+                }}>
+                  <strong>Cảnh báo:</strong> Nếu chỉ xóa tên phòng/ban mà không xóa tài sản, toàn bộ{' '}
+                  <strong>{deleteTargetAssets.length} bản ghi tài sản</strong> vẫn tồn tại trong hệ thống và sẽ{' '}
+                  <strong>tự động gộp lại (gây trùng)</strong> nếu bạn import lại Excel hoặc tạo lại phòng ban cùng tên.
+                </div>
+
+                <label style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: !deleteAlsoAssets ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                  background: !deleteAlsoAssets ? '#eff6ff' : '#f8fafc',
+                  cursor: 'pointer'
+                }}>
+                  <input
+                    type="radio"
+                    name="deptDeleteMode"
+                    checked={!deleteAlsoAssets}
+                    onChange={() => setDeleteAlsoAssets(false)}
+                    style={{ marginTop: 3 }}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#0f172a' }}>
+                      Chỉ xóa phòng/ban (Giữ lại {deleteTargetAssets.length} tài sản)
+                    </div>
+                    <div style={{ fontSize: '0.76rem', color: '#475569', marginTop: 2 }}>
+                      Tài sản vẫn được giữ trong danh mục tổng để điều chuyển hoặc gán lại phòng ban sau.
+                    </div>
+                  </div>
+                </label>
+
+                <label style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: deleteAlsoAssets ? '2px solid #dc2626' : '1px solid #e2e8f0',
+                  background: deleteAlsoAssets ? '#fef2f2' : '#f8fafc',
+                  cursor: 'pointer'
+                }}>
+                  <input
+                    type="radio"
+                    name="deptDeleteMode"
+                    checked={deleteAlsoAssets}
+                    onChange={() => setDeleteAlsoAssets(true)}
+                    style={{ marginTop: 3 }}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#b91c1c' }}>
+                      Xóa phòng/ban VÀ xóa vĩnh viễn toàn bộ {deleteTargetAssets.length} tài sản đi kèm
+                    </div>
+                    <div style={{ fontSize: '0.76rem', color: '#991b1b', marginTop: 2 }}>
+                      Dùng khi muốn xóa sạch để import lại từ đầu (xóa cả dữ liệu biến động C53-HD liên quan). Không thể hoàn tác!
+                    </div>
+                  </div>
+                </label>
+              </div>
+            )}
+
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button className="btn btn-secondary" onClick={() => setDeleteConfirm(null)}>Hủy</button>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} onClick={handleDeleteConfirm}>
-                <Trash2 size={14} /> Xóa
+              <button
+                className="btn btn-secondary"
+                onClick={() => {
+                  setDeleteConfirm(null);
+                  setDeleteAlsoAssets(false);
+                }}
+              >
+                Hủy
+              </button>
+              <button
+                className="btn"
+                style={{ background: '#dc2626', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
+                onClick={handleDeleteConfirm}
+              >
+                <Trash2 size={14} />
+                {deleteTargetAssets.length > 0 && deleteAlsoAssets
+                  ? `Xóa phòng ban & ${deleteTargetAssets.length} tài sản`
+                  : 'Xóa phòng ban'}
               </button>
             </div>
           </div>

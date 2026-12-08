@@ -51,7 +51,8 @@ import {
 import {
   formatDateVN,
   getTodayISO,
-  extractYearFromDate
+  extractYearFromDate,
+  matchesDepartment
 } from '../utils/c53LedgerHelper';
 import { formatShortLocation } from '../utils/inventorySlipHelper';
 
@@ -3397,10 +3398,35 @@ export function AssetProvider({ children }) {
     addAuditLog('Cập nhật phòng ban', updatedData.name || id, `Chỉnh sửa thông tin phòng ban`);
   };
 
-  const deleteDepartment = (id) => {
+  const deleteDepartment = (id, options = {}) => {
     if (!isSuperAdmin) return;
     const dept = departments.find(d => d.id === id);
+    const shouldDeleteAssets = Boolean(options?.deleteAssets);
     setDepartments(prev => prev.filter(d => d.id !== id));
+
+    if (shouldDeleteAssets && dept) {
+      const matchedAssetIds = assets
+        .filter(a => matchesDepartment(a.departmentId, a.departmentName, dept))
+        .map(a => a.id);
+
+      if (matchedAssetIds.length > 0) {
+        const idSet = new Set(matchedAssetIds);
+        setAssets(prev => prev.filter(a => !idSet.has(a.id)));
+        setC53Events(prev => prev.filter(ev => !idSet.has(ev.assetId)));
+        showToast(
+          `Đã xóa phòng/ban "${dept.name}" kèm ${matchedAssetIds.length} tài sản trực thuộc`,
+          'info',
+          { title: 'Đã xóa phòng/ban & tài sản' }
+        );
+        addAuditLog(
+          'Xóa phòng ban',
+          dept.name || id,
+          `Xóa phòng ban khỏi hệ thống kèm ${matchedAssetIds.length} tài sản trực thuộc`
+        );
+        return;
+      }
+    }
+
     showToast(`Đã xóa phòng/ban "${dept?.name || id}"`, 'info', { title: 'Đã xóa phòng/ban' });
     addAuditLog('Xóa phòng ban', dept?.name || id, `Xóa phòng ban khỏi hệ thống`);
   };
