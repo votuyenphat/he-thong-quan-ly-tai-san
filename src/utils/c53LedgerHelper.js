@@ -342,12 +342,8 @@ export function computeDepartmentC53Form({
     const actualValue = unitCost > 0 ? actualQty * unitCost : 0;
     const diffValue = actualValue - bookValue;
 
-    // Đánh dấu vàng dòng có thay đổi so với năm trước:
-    // - Tài sản mới trong năm (ADD)
-    // - Hoặc có biến động / chỉnh sửa trong năm (điều chuyển, thanh lý, thu hồi, tăng/giảm SL, chỉnh sửa thông tin)
-    // - Hoặc có chênh lệch != 0
-    const hasNewOrMovementInYear = eventsInYear.length > 0;
-    const isHighlighted = diffQty !== 0 || hasNewOrMovementInYear;
+    // Không tự động tô vàng dòng trên Form C53-HD
+    const isHighlighted = false;
 
     // Cột MÃ SỐ TSCĐ trên Biên bản kiểm kê C53-HD để trống theo mẫu
     const displayName = cleanText(track.liveAsset?.name || track.snapshot.name) || '---';
@@ -475,7 +471,6 @@ export function buildC53PrintableHtml({
   committee = DEFAULT_C53_COMMITTEE,
   timeText = '',
   repInfo = null,
-  highlightChanges = true,
   showCostValues = true
 }) {
   const deptName = cleanText(dept?.name) || 'Phòng / Khoa';
@@ -499,28 +494,25 @@ export function buildC53PrintableHtml({
         </td>
       </tr>
     `;
-    const itemRows = (sec.rows || []).map(r => {
-      const bgStyle = highlightChanges && r.isHighlighted ? 'background-color: #fef08a;' : '';
-      return `
-        <tr style="${bgStyle}">
-          <td style="${bgStyle} text-align: center;">${r.stt}</td>
-          <td style="${bgStyle} text-align: left;">${escapeHtml(r.name)}</td>
-          <td style="${bgStyle} text-align: center;">${escapeHtml(r.useYear)}</td>
-          <td style="${bgStyle} text-align: center;">${escapeHtml(r.code)}</td>
-          <td style="${bgStyle} text-align: center;">${escapeHtml(r.unit)}</td>
-          <td style="${bgStyle} text-align: center;">${r.bookQty}</td>
-          <td style="${bgStyle} text-align: right;">${formatCurrencyPlain(r.bookValue, showCostValues)}</td>
-          <td style="${bgStyle} text-align: center;">${escapeHtml(r.bookRemainingPct)}</td>
-          <td style="${bgStyle} text-align: center;">${r.actualQty}</td>
-          <td style="${bgStyle} text-align: right;">${formatCurrencyPlain(r.actualValue, showCostValues)}</td>
-          <td style="${bgStyle} text-align: center;">${escapeHtml(r.actualRemainingPct)}</td>
-          <td style="${bgStyle} text-align: center; font-weight: ${r.diffQty !== 0 ? 'bold' : 'normal'};">${r.diffQty}</td>
-          <td style="${bgStyle} text-align: right;">${r.diffValue !== 0 ? formatCurrencyPlain(r.diffValue, showCostValues) : ''}</td>
-          <td style="${bgStyle} text-align: center;">${escapeHtml(r.diffRemainingPct)}</td>
-          <td style="${bgStyle} text-align: left;">${escapeHtml(r.note)}</td>
+    const itemRows = (sec.rows || []).map(r => `
+        <tr>
+          <td style="text-align: center;">${r.stt}</td>
+          <td style="text-align: left;">${escapeHtml(r.name)}</td>
+          <td style="text-align: center;">${escapeHtml(r.useYear)}</td>
+          <td style="text-align: center;">${escapeHtml(r.code)}</td>
+          <td style="text-align: center;">${escapeHtml(r.unit)}</td>
+          <td style="text-align: center;">${r.bookQty}</td>
+          <td style="text-align: right;">${formatCurrencyPlain(r.bookValue, showCostValues)}</td>
+          <td style="text-align: center;">${escapeHtml(r.bookRemainingPct)}</td>
+          <td style="text-align: center;">${r.actualQty}</td>
+          <td style="text-align: right;">${formatCurrencyPlain(r.actualValue, showCostValues)}</td>
+          <td style="text-align: center;">${escapeHtml(r.actualRemainingPct)}</td>
+          <td style="text-align: center; font-weight: ${r.diffQty !== 0 ? 'bold' : 'normal'};">${r.diffQty}</td>
+          <td style="text-align: right;">${r.diffValue !== 0 ? formatCurrencyPlain(r.diffValue, showCostValues) : ''}</td>
+          <td style="text-align: center;">${escapeHtml(r.diffRemainingPct)}</td>
+          <td style="text-align: left;">${escapeHtml(r.note)}</td>
         </tr>
-      `;
-    }).join('');
+      `).join('');
     return secHeader + itemRows;
   }).join('');
 
@@ -672,7 +664,7 @@ export function printC53Form(params) {
 }
 
 /**
- * Xuất file Excel (.xls) giữ nguyên chuẩn biểu mẫu C53-HD (15 cột, viền đen, phông Times New Roman, tô vàng dòng biến động)
+ * Xuất file Excel (.xls) giữ nguyên chuẩn biểu mẫu C53-HD (15 cột, viền đen, phông Times New Roman)
  * VÀ nhúng công thức sống Excel `=I{row}-F{row}` (Theo kiểm kê - Theo sổ kế toán) cho TẤT CẢ các dòng tài sản!
  */
 export function exportC53ToExcel({
@@ -682,7 +674,6 @@ export function exportC53ToExcel({
   committee = DEFAULT_C53_COMMITTEE,
   timeText = '',
   repInfo = null,
-  highlightChanges = true,
   showCostValues = true
 }) {
   const deptName = cleanText(dept?.name) || 'Phòng / Khoa';
@@ -814,36 +805,35 @@ export function exportC53ToExcel({
 
     (sec.rows || []).forEach(r => {
       const rowNum = currentExcelRow + 1;
-      const bg = highlightChanges && r.isHighlighted ? 'background:#ffff00;' : '';
       const hasCost = showCostValues && r.unitCost > 0;
 
       const bookValCell = hasCost
-        ? `<td x:num="${r.bookValue}" style="${bdr}${bg} text-align:right; mso-number-format:'\\#\\,\\#\\#0';">${r.bookValue}</td>`
-        : `<td style="${bdr}${bg}"></td>`;
+        ? `<td x:num="${r.bookValue}" style="${bdr} text-align:right; mso-number-format:'\\#\\,\\#\\#0';">${r.bookValue}</td>`
+        : `<td style="${bdr}"></td>`;
       const actualValCell = hasCost
-        ? `<td x:num="${r.actualValue}" style="${bdr}${bg} text-align:right; mso-number-format:'\\#\\,\\#\\#0';">${r.actualValue}</td>`
-        : `<td style="${bdr}${bg}"></td>`;
+        ? `<td x:num="${r.actualValue}" style="${bdr} text-align:right; mso-number-format:'\\#\\,\\#\\#0';">${r.actualValue}</td>`
+        : `<td style="${bdr}"></td>`;
       const diffValCell = hasCost
-        ? `<td x:num="${r.diffValue}" x:fmla="=J${rowNum}-G${rowNum}" style="${bdr}${bg} text-align:right; mso-number-format:'\\#\\,\\#\\#0';">${r.diffValue}</td>`
-        : `<td style="${bdr}${bg}"></td>`;
+        ? `<td x:num="${r.diffValue}" x:fmla="=J${rowNum}-G${rowNum}" style="${bdr} text-align:right; mso-number-format:'\\#\\,\\#\\#0';">${r.diffValue}</td>`
+        : `<td style="${bdr}"></td>`;
 
       pushTr(`
         <tr>
-          <td x:num="${r.stt}" style="${bdr}${bg} text-align:center;">${r.stt}</td>
-          <td style="${bdr}${bg} text-align:left;">${escapeHtml(r.name)}</td>
-          <td style="${bdr}${bg} text-align:center; mso-number-format:'\\@';">${escapeHtml(r.useYear)}</td>
-          <td style="${bdr}${bg} text-align:center; mso-number-format:'\\@';">${escapeHtml(r.code)}</td>
-          <td style="${bdr}${bg} text-align:center;">${escapeHtml(r.unit)}</td>
-          <td x:num="${r.bookQty}" style="${bdr}${bg} text-align:center;">${r.bookQty}</td>
+          <td x:num="${r.stt}" style="${bdr} text-align:center;">${r.stt}</td>
+          <td style="${bdr} text-align:left;">${escapeHtml(r.name)}</td>
+          <td style="${bdr} text-align:center; mso-number-format:'\\@';">${escapeHtml(r.useYear)}</td>
+          <td style="${bdr} text-align:center; mso-number-format:'\\@';">${escapeHtml(r.code)}</td>
+          <td style="${bdr} text-align:center;">${escapeHtml(r.unit)}</td>
+          <td x:num="${r.bookQty}" style="${bdr} text-align:center;">${r.bookQty}</td>
           ${bookValCell}
-          <td style="${bdr}${bg} text-align:center;">${escapeHtml(r.bookRemainingPct)}</td>
-          <td x:num="${r.actualQty}" style="${bdr}${bg} text-align:center;">${r.actualQty}</td>
+          <td style="${bdr} text-align:center;">${escapeHtml(r.bookRemainingPct)}</td>
+          <td x:num="${r.actualQty}" style="${bdr} text-align:center;">${r.actualQty}</td>
           ${actualValCell}
-          <td style="${bdr}${bg} text-align:center;">${escapeHtml(r.actualRemainingPct)}</td>
-          <td x:num="${r.diffQty}" x:fmla="=I${rowNum}-F${rowNum}" style="${bdr}${bg} text-align:center; font-weight:${r.diffQty !== 0 ? 'bold' : 'normal'};">${r.diffQty}</td>
+          <td style="${bdr} text-align:center;">${escapeHtml(r.actualRemainingPct)}</td>
+          <td x:num="${r.diffQty}" x:fmla="=I${rowNum}-F${rowNum}" style="${bdr} text-align:center; font-weight:${r.diffQty !== 0 ? 'bold' : 'normal'};">${r.diffQty}</td>
           ${diffValCell}
-          <td style="${bdr}${bg} text-align:center;">${escapeHtml(r.diffRemainingPct)}</td>
-          <td style="${bdr}${bg} text-align:left;">${escapeHtml(r.note)}</td>
+          <td style="${bdr} text-align:center;">${escapeHtml(r.diffRemainingPct)}</td>
+          <td style="${bdr} text-align:left;">${escapeHtml(r.note)}</td>
         </tr>
       `);
     });
