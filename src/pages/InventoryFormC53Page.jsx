@@ -118,6 +118,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const [selectedDeptKey, setSelectedDeptKey] = useState('');
   const [selectedYear, setSelectedYear] = useState(activeLedgerYear);
   const [groupMode, setGroupMode] = useState('auto'); // 'auto' | 'single' | 'by_room'
+  const [highlightChanges, setHighlightChanges] = useState(false);
   const [showCostValues, setShowCostValues] = useState(false); // Mẫu C53-HD mặc định gọn như hình 1, có thể bật hiện Nguyên giá 1 chạm
 
   // Nhận chuyển hướng mở nhanh đúng Phòng/Khoa từ Danh mục tài sản hoặc Cây Phòng/Ban
@@ -303,6 +304,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     committee: effectiveCommittee,
     timeText: effectiveTimeText,
     repInfo: effectiveRepInfo,
+    highlightChanges,
     showCostValues
   };
 
@@ -593,6 +595,15 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600, color: '#334155' }}>
               <input
                 type="checkbox"
+                checked={highlightChanges}
+                onChange={(e) => setHighlightChanges(e.target.checked)}
+              />
+              Tô vàng dòng mới trong năm / có biến động ({formResult.totals.changedCount})
+            </label>
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600, color: '#334155' }}>
+              <input
+                type="checkbox"
                 checked={showCostValues}
                 onChange={(e) => setShowCostValues(e.target.checked)}
               />
@@ -760,8 +771,10 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                             {sec.title}
                           </td>
                         </tr>
-                        {sec.rows.map(row => (
-                            <tr key={row.rowKey} style={{ background: '#ffffff' }}>
+                        {sec.rows.map(row => {
+                          const bgRow = highlightChanges && row.isHighlighted ? '#fef08a' : '#ffffff';
+                          return (
+                            <tr key={row.rowKey} style={{ background: bgRow }}>
                               <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.stt}</td>
                               <td style={{ border: '1px solid #000', padding: '4px 6px' }}>{row.name}</td>
                               <td
@@ -836,7 +849,8 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                                 />
                               </td>
                             </tr>
-                        ))}
+                          );
+                        })}
                       </React.Fragment>
                     ))}
                   </>
