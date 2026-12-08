@@ -1162,21 +1162,24 @@ export function AssetProvider({ children }) {
 
     const newAssets = cleanedList.map((item, idx) => {
       const generatedId = `as-${Date.now()}-${idx}`;
+      const rowDateStr = cleanText(item.updateDate) || dateStr;
+      const rowDateVN = formatDateVN(rowDateStr);
       if (!isSuperAdmin) {
         return sanitizeAsset({
           ...item,
           id: generatedId,
           placementId: generatedId,
-          lastUpdatedDate: dateStr,
+          updateDate: rowDateStr,
+          lastUpdatedDate: rowDateStr,
           departmentId: userAssignedDept?.id || currentUser?.departmentId || 'pb-default',
           departmentName: userAssignedDept?.name || currentUser?.departmentName || 'Chưa phân bổ',
           history: [
             {
               id: `h-${Date.now()}-${idx}`,
-              date: dateStr,
+              date: rowDateStr,
               action: 'Nhập từ file Excel',
               actor: currentUser ? currentUser.name : 'Thủ kho',
-              detail: `Nhập hàng loạt từ tập tin bảng tính Excel (Ngày cập nhật: ${dateVN})`
+              detail: `Nhập hàng loạt từ tập tin bảng tính Excel (Ngày cập nhật: ${rowDateVN})`
             }
           ],
           documents: []
@@ -1189,16 +1192,17 @@ export function AssetProvider({ children }) {
         ...item,
         id: generatedId,
         placementId: generatedId,
-        lastUpdatedDate: dateStr,
+        updateDate: rowDateStr,
+        lastUpdatedDate: rowDateStr,
         departmentId: matched ? matched.id : (item.departmentId || 'pb-default'),
         departmentName: matched ? matched.name : (item.departmentName || 'Chưa phân bổ'),
         history: [
           {
             id: `h-${Date.now()}-${idx}`,
-            date: dateStr,
+            date: rowDateStr,
             action: 'Nhập từ file Excel',
             actor: currentUser ? currentUser.name : 'Thủ kho',
-            detail: `Nhập hàng loạt từ tập tin bảng tính Excel (Ngày cập nhật: ${dateVN})`
+            detail: `Nhập hàng loạt từ tập tin bảng tính Excel (Ngày cập nhật: ${rowDateVN})`
           }
         ],
         documents: []
@@ -1207,10 +1211,12 @@ export function AssetProvider({ children }) {
 
     const addEvents = newAssets.map((na, idx) => {
       const q = Math.max(1, Number(na.quantity) || 1);
+      const rowDateStr = cleanText(na.updateDate || na.lastUpdatedDate) || dateStr;
+      const rowEvYear = extractYearFromDate(rowDateStr);
       return {
         id: `ev-imp-${Date.now()}-${idx}`,
-        date: dateStr,
-        year: evYear,
+        date: rowDateStr,
+        year: rowEvYear,
         type: 'ADD',
         assetId: na.id,
         placementId: na.placementId || na.id,

@@ -349,9 +349,9 @@ export function computeDepartmentC53Form({
     const hasNewOrMovementInYear = eventsInYear.length > 0;
     const isHighlighted = diffQty !== 0 || hasNewOrMovementInYear;
 
-    // Chỉ lấy Mã số TSCĐ hiển thị (nếu là mã tự sinh nội bộ vẫn hiển thị chuẩn)
+    // Cột MÃ SỐ TSCĐ trên Biên bản kiểm kê C53-HD để trống theo mẫu
     const displayName = cleanText(track.liveAsset?.name || track.snapshot.name) || '---';
-    const displayCode = cleanText(track.liveAsset?.code || track.snapshot.code) || '';
+    const assetCode = cleanText(track.liveAsset?.code || track.snapshot.code) || '';
     const displayUnit = cleanText(track.liveAsset?.unit || track.snapshot.unit) || 'Cái';
 
     // Cột NĂM SỬ DỤNG: mặc định để trống (không lấy đồng loạt năm nhập/xuất cũ);
@@ -365,10 +365,11 @@ export function computeDepartmentC53Form({
     computedRows.push({
       rowKey: track.trackKey,
       assetId: track.assetId,
+      assetCode,
       name: displayName,
       useYear: finalUseYear,
       autoUseYear,
-      code: displayCode,
+      code: '',
       unit: displayUnit,
       unitCost,
       bookQty,
@@ -471,7 +472,6 @@ export function buildC53PrintableHtml({
   dept,
   year,
   sections = [],
-  totals = {},
   committee = DEFAULT_C53_COMMITTEE,
   timeText = '',
   repInfo = null,
@@ -523,22 +523,6 @@ export function buildC53PrintableHtml({
     }).join('');
     return secHeader + itemRows;
   }).join('');
-
-  const totalRowHtml = `
-    <tr style="font-weight: bold; background: #f8fafc;">
-      <td colspan="5" style="text-align: center; padding: 6px;">TỔNG CỘNG</td>
-      <td style="text-align: center;">${totals.bookQty || 0}</td>
-      <td style="text-align: right;">${formatCurrencyPlain(totals.bookValue, showCostValues)}</td>
-      <td></td>
-      <td style="text-align: center;">${totals.actualQty || 0}</td>
-      <td style="text-align: right;">${formatCurrencyPlain(totals.actualValue, showCostValues)}</td>
-      <td></td>
-      <td style="text-align: center;">${totals.diffQty || 0}</td>
-      <td style="text-align: right;">${totals.diffValue ? formatCurrencyPlain(totals.diffValue, showCostValues) : ''}</td>
-      <td></td>
-      <td></td>
-    </tr>
-  `;
 
   return `
     <div class="c53-print-root" style="font-family: 'Times New Roman', Times, serif; color: #000; font-size: 11pt; line-height: 1.35;">
@@ -605,7 +589,6 @@ export function buildC53PrintableHtml({
         </thead>
         <tbody>
           ${bodyRowsHtml}
-          ${totalRowHtml}
         </tbody>
       </table>
 
@@ -822,8 +805,6 @@ export function exportC53ToExcel({
     </tr>
   `);
 
-  const itemRowIndices = [];
-
   (sections || []).forEach(sec => {
     pushTr(`
       <tr>
@@ -833,7 +814,6 @@ export function exportC53ToExcel({
 
     (sec.rows || []).forEach(r => {
       const rowNum = currentExcelRow + 1;
-      itemRowIndices.push(rowNum);
       const bg = highlightChanges && r.isHighlighted ? 'background:#ffff00;' : '';
       const hasCost = showCostValues && r.unitCost > 0;
 
@@ -868,29 +848,6 @@ export function exportC53ToExcel({
       `);
     });
   });
-
-  // Dòng TỔNG CỘNG kèm công thức tổng và chênh lệch
-  const totalRowNum = currentExcelRow + 1;
-  const firstDataRow = itemRowIndices.length > 0 ? itemRowIndices[0] : totalRowNum;
-  const lastDataRow = itemRowIndices.length > 0 ? itemRowIndices[itemRowIndices.length - 1] : totalRowNum;
-  const sumBookFormula = itemRowIndices.length > 0 ? `=SUM(F${firstDataRow}:F${lastDataRow})` : '';
-  const sumActualFormula = itemRowIndices.length > 0 ? `=SUM(I${firstDataRow}:I${lastDataRow})` : '';
-
-  pushTr(`
-    <tr style="font-weight:bold; background:#f1f5f9;">
-      <td colspan="5" style="${bdr} text-align:center;">TỔNG CỘNG</td>
-      <td ${sumBookFormula ? `x:num x:fmla="${sumBookFormula}"` : ''} style="${bdr} text-align:center;"></td>
-      <td style="${bdr}"></td>
-      <td style="${bdr}"></td>
-      <td ${sumActualFormula ? `x:num x:fmla="${sumActualFormula}"` : ''} style="${bdr} text-align:center;"></td>
-      <td style="${bdr}"></td>
-      <td style="${bdr}"></td>
-      <td x:num x:fmla="=I${totalRowNum}-F${totalRowNum}" style="${bdr} text-align:center;"></td>
-      <td style="${bdr}"></td>
-      <td style="${bdr}"></td>
-      <td style="${bdr}"></td>
-    </tr>
-  `);
 
   pushTr(`<tr><td colspan="15" style="border:none; height:12px;"></td></tr>`);
   pushTr(`

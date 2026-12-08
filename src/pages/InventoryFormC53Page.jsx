@@ -853,25 +853,6 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                         })}
                       </React.Fragment>
                     ))}
-
-                    {/* Dòng TỔNG CỘNG */}
-                    <tr style={{ fontWeight: 'bold', background: '#f8fafc' }}>
-                      <td colSpan={5} style={{ border: '1px solid #000', padding: '6px', textAlign: 'center' }}>
-                        TỔNG CỘNG
-                      </td>
-                      <td style={{ border: '1px solid #000', padding: '6px 4px', textAlign: 'center' }}>{formResult.totals.bookQty}</td>
-                      <td style={{ border: '1px solid #000', padding: '6px 5px', textAlign: 'right' }}>{formatNum(formResult.totals.bookValue)}</td>
-                      <td style={{ border: '1px solid #000' }}></td>
-                      <td style={{ border: '1px solid #000', padding: '6px 4px', textAlign: 'center' }}>{formResult.totals.actualQty}</td>
-                      <td style={{ border: '1px solid #000', padding: '6px 5px', textAlign: 'right' }}>{formatNum(formResult.totals.actualValue)}</td>
-                      <td style={{ border: '1px solid #000' }}></td>
-                      <td style={{ border: '1px solid #000', padding: '6px 4px', textAlign: 'center' }}>{formResult.totals.diffQty}</td>
-                      <td style={{ border: '1px solid #000', padding: '6px 5px', textAlign: 'right' }}>
-                        {formResult.totals.diffValue !== 0 ? formatNum(formResult.totals.diffValue) : ''}
-                      </td>
-                      <td style={{ border: '1px solid #000' }}></td>
-                      <td style={{ border: '1px solid #000' }}></td>
-                    </tr>
                   </>
                 )}
               </tbody>
