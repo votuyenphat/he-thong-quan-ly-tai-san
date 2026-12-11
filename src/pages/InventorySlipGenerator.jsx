@@ -5,6 +5,7 @@ import React, { useState, useMemo } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { generateAssetCardImageDataUrl } from '../utils/assetCardImage';
+import { exportToExcel } from '../utils/exportExcel';
 import { cleanText, canonicalStatus, removeVietnameseDiacritics } from '../utils/normalize';
 import {
   SCHOOL_HEADER_TITLE,
@@ -22,6 +23,7 @@ import {
   getSlipAssetKey,
   filterAndSortAssetsByScope,
   formatFixedBoxAssetName,
+  formatSlipDepartmentLocationLine,
   extractCampusFromLocation,
   formatShortLocation,
   getDefaultInventoryYear,
@@ -32,7 +34,11 @@ import {
   printInventorySlips,
   exportSlipsToExcel,
   exportSlipsToWord,
-  exportSlipsToPdf
+  exportSlipsToPdf,
+  buildExcludedAssetsRows,
+  printExcludedAssetsList,
+  exportExcludedAssetsToWord,
+  exportExcludedAssetsToPdf
 } from '../utils/inventorySlipHelper';
 import {
   Tags,
@@ -478,6 +484,111 @@ export default function InventorySlipGenerator() {
   const [previewCardImgUrl, setPreviewCardImgUrl] = useState('');
   const [previewCardCode, setPreviewCardCode] = useState('');
 
+  // Hộp thoại xem và tải File danh sách tài sản KHÔNG in tem
+  const [showExcludedFileModal, setShowExcludedFileModal] = useState(false);
+  const [excludedFileSearch, setExcludedFileSearch] = useState('');
+  const [isExportingExcludedPdf, setIsExportingExcludedPdf] = useState(false);
+
+  const sortedExcludedAssets = useMemo(() => {
+    if (!excludedAssets || excludedAssets.length === 0) return [];
+    const { sortAssets } = filterAndSortAssetsByScope({
+      assets: [],
+      departments,
+      selectedScope,
+      selectedLocationPath
+    });
+    const metaByAsset = new Map();
+    excludedAssets.forEach(item => {
+      if (item?.asset) metaByAsset.set(item.asset, item);
+    });
+    return sortAssets(excludedAssets.map(i => i.asset).filter(Boolean)).map(asset => metaByAsset.get(asset));
+  }, [excludedAssets, departments, selectedScope, selectedLocationPath]);
+
+  const excludedFileRows = useMemo(
+    () => buildExcludedAssetsRows(sortedExcludedAssets),
+    [sortedExcludedAssets]
+  );
+
+  const filteredExcludedFileRows = useMemo(() => {
+    const q = cleanText(excludedFileSearch).toLowerCase();
+    if (!q) return excludedFileRows;
+    const qNoDau = removeVietnameseDiacritics(q).toLowerCase();
+    return excludedFileRows.filter(row =>
+      [row.code, row.name, row.departmentName, row.locationPath, row.reason].some(val => {
+        const s = cleanText(val).toLowerCase();
+        return s.includes(q) || (qNoDau && removeVietnameseDiacritics(s).toLowerCase().includes(qNoDau));
+      })
+    );
+  }, [excludedFileRows, excludedFileSearch]);
+
+  const getExcludedFileBaseName = () => {
+    const slug = removeVietnameseDiacritics(currentSelectionDisplay || 'Toan_Truong')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    return `Tai_San_Khong_In_Tem_${slug}_Nam_${inventoryYear}`;
+  };
+
+  const handleOpenExcludedFileModal = () => {
+    if (sortedExcludedAssets.length === 0) return;
+    setExcludedFileSearch('');
+    setShowExcludedFileModal(true);
+  };
+
+  const handlePrintExcludedFile = () => {
+    printExcludedAssetsList({
+      excludedAssets: sortedExcludedAssets,
+      scopeLabel: currentSelectionDisplay,
+      inventoryYear,
+      timeText
+    });
+  };
+
+  const handleExportExcludedWord = () => {
+    exportExcludedAssetsToWord({
+      excludedAssets: sortedExcludedAssets,
+      scopeLabel: currentSelectionDisplay,
+      inventoryYear,
+      timeText,
+      fileName: `${getExcludedFileBaseName()}.doc`
+    });
+  };
+
+  const handleExportExcludedExcel = () => {
+    if (excludedFileRows.length === 0) return;
+    const excelData = excludedFileRows.map(r => ({
+      STT: r.stt,
+      'Mã tài sản': r.code,
+      'Tên tài sản': r.name,
+      'Cơ sở': r.campus,
+      'Đơn vị / Khoa': r.departmentName,
+      'Vị trí / Phòng': r.locationPath,
+      ĐVT: r.unit,
+      'Số lượng': r.qty,
+      'Lý do không in tem': r.reason
+    }));
+    exportToExcel(excelData, `${getExcludedFileBaseName()}.xlsx`, 'Khong_In_Tem');
+  };
+
+  const handleExportExcludedPdf = async (openInNewTab = false) => {
+    if (sortedExcludedAssets.length === 0 || isExportingExcludedPdf) return;
+    try {
+      setIsExportingExcludedPdf(true);
+      await exportExcludedAssetsToPdf({
+        excludedAssets: sortedExcludedAssets,
+        scopeLabel: currentSelectionDisplay,
+        inventoryYear,
+        timeText,
+        fileName: `${getExcludedFileBaseName()}.pdf`,
+        openInNewTab
+      });
+    } catch (err) {
+      console.error('Lỗi xuất PDF danh sách không in tem:', err);
+      alert('Không thể tạo file PDF danh sách tài sản không in tem. Vui lòng thử lại!');
+    } finally {
+      setIsExportingExcludedPdf(false);
+    }
+  };
+
   const handlePreviewQrImage = async (asset) => {
     if (!asset) return;
     setPreviewCardCode(asset.code || '');
@@ -767,8 +878,8 @@ export default function InventorySlipGenerator() {
                 {activeScopeOption
                   ? activeScopeOption.campus
                   : parsedScope.mode === 'CAMPUS'
-                  ? parsedScope.campus
-                  : 'Tự động theo từng tài sản'}
+                    ? parsedScope.campus
+                    : 'Tự động theo từng tài sản'}
               </strong>
             </span>
             <span style={{ color: '#cbd5e1' }}>•</span>
@@ -785,44 +896,69 @@ export default function InventorySlipGenerator() {
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleToggleExclusionPanel}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '6px 12px',
-              borderRadius: '8px',
-              border: showExclusionPanel ? '1px solid #1e3a8a' : '1px solid #f59e0b',
-              background: showExclusionPanel ? '#1e3a8a' : '#fffbeb',
-              color: showExclusionPanel ? '#ffffff' : '#b45309',
-              fontWeight: 700,
-              fontSize: '0.8rem',
-              cursor: 'pointer'
-            }}
-            title="Xem toàn bộ tài sản của khoa/đơn vị, tìm kiếm và chọn tài sản không in tem rồi lưu lại"
-          >
-            <Filter size={14} />
-            {showExclusionPanel
-              ? 'Thu gọn bộ lọc không in tem'
-              : `Bộ lọc không in tem: đã lọc bỏ ${excludedAssets.length} mục (${excludedSlipCount} phiếu)`}
-            {hasUnsavedFilterChanges && (
-              <span
-                style={{
-                  marginLeft: 4,
-                  padding: '1px 6px',
-                  borderRadius: '999px',
-                  background: '#ef4444',
-                  color: '#ffffff',
-                  fontSize: '0.7rem',
-                  fontWeight: 800
-                }}
-              >
-                Chưa lưu
-              </span>
-            )}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={handleOpenExcludedFileModal}
+              disabled={sortedExcludedAssets.length === 0}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '6px 12px',
+                borderRadius: '8px',
+                border: '1px solid #93c5fd',
+                background: sortedExcludedAssets.length === 0 ? '#f1f5f9' : '#eff6ff',
+                color: sortedExcludedAssets.length === 0 ? '#94a3b8' : '#1e3a8a',
+                fontWeight: 700,
+                fontSize: '0.8rem',
+                cursor: sortedExcludedAssets.length === 0 ? 'not-allowed' : 'pointer'
+              }}
+              title="Xem trực tiếp file danh sách các tài sản không in tem và tải về PDF / Excel / Word hoặc In A4"
+            >
+              <FileText size={14} />
+              Xem file không in tem ({sortedExcludedAssets.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleExclusionPanel}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '6px 12px',
+                borderRadius: '8px',
+                border: showExclusionPanel ? '1px solid #1e3a8a' : '1px solid #f59e0b',
+                background: showExclusionPanel ? '#1e3a8a' : '#fffbeb',
+                color: showExclusionPanel ? '#ffffff' : '#b45309',
+                fontWeight: 700,
+                fontSize: '0.8rem',
+                cursor: 'pointer'
+              }}
+              title="Xem toàn bộ tài sản của khoa/đơn vị, tìm kiếm và chọn tài sản không in tem rồi lưu lại"
+            >
+              <Filter size={14} />
+              {showExclusionPanel
+                ? 'Thu gọn bộ lọc không in tem'
+                : `Bộ lọc không in tem: đã lọc bỏ ${excludedAssets.length} mục (${excludedSlipCount} phiếu)`}
+              {hasUnsavedFilterChanges && (
+                <span
+                  style={{
+                    marginLeft: 4,
+                    padding: '1px 6px',
+                    borderRadius: '999px',
+                    background: '#ef4444',
+                    color: '#ffffff',
+                    fontSize: '0.7rem',
+                    fontWeight: 800
+                  }}
+                >
+                  Chưa lưu
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Khối quản lý Bộ lọc loại trừ tài sản không in tem: hiển thị toàn bộ tài sản của khoa + tìm kiếm + chọn + Lưu lại */}
@@ -1170,8 +1306,8 @@ export default function InventorySlipGenerator() {
                           background: isModified
                             ? '#fefce8'
                             : draftExcluded
-                            ? '#fff7f7'
-                            : '#ffffff'
+                              ? '#fff7f7'
+                              : '#ffffff'
                         }}
                       >
                         <td
@@ -1560,244 +1696,528 @@ export default function InventorySlipGenerator() {
               </div>
             )}
             <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-            {(() => {
-              const tableExactWidthPx =
-                activePreviewCols * PREVIEW_SLIP_WIDTH_PX +
-                Math.max(0, activePreviewCols - 1) * PREVIEW_SLIP_GAP_PX;
-              const sheetExactWidthPx = tableExactWidthPx + 36; // padding 18px mỗi bên
+              {(() => {
+                const tableExactWidthPx =
+                  activePreviewCols * PREVIEW_SLIP_WIDTH_PX +
+                  Math.max(0, activePreviewCols - 1) * PREVIEW_SLIP_GAP_PX;
+                const sheetExactWidthPx = tableExactWidthPx + 36; // padding 18px mỗi bên
 
-              return (
-            <div
-              id="inventory-slips-preview-sheet"
-              key={`${safePage}-${viewMode}-${slips.length}`}
-              className="qr-sheet-stage"
-              style={{
-                background: '#ffffff',
-                width: `${sheetExactWidthPx}px`,
-                minWidth: `${sheetExactWidthPx}px`,
-                maxWidth: `${sheetExactWidthPx}px`,
-                margin: '0 auto',
-                padding: '20px 18px',
-                boxShadow: '0 6px 20px rgba(15, 23, 42, 0.08)',
-                border: '1px solid #cbd5e1',
-                boxSizing: 'border-box'
-              }}
-            >
-              <table
-                style={{
-                  width: `${tableExactWidthPx}px`,
-                  borderCollapse: 'collapse',
-                  tableLayout: 'fixed',
-                  fontFamily: "'Times New Roman', Times, serif",
-                  color: '#000000',
-                  background: '#ffffff'
-                }}
-              >
-                <colgroup>
-                  {Array.from({ length: activePreviewCols }, (_, idx) => (
-                    <React.Fragment key={idx}>
-                      <col style={{ width: `${PREVIEW_SLIP_WIDTH_PX}px` }} />
-                      {idx < activePreviewCols - 1 && (
-                        <col style={{ width: `${PREVIEW_SLIP_GAP_PX}px` }} />
-                      )}
-                    </React.Fragment>
-                  ))}
-                </colgroup>
-                <tbody>
-                  {previewRows.map((row, rIdx) => {
-                    const colIndices = Array.from({ length: activePreviewCols }, (_, i) => i);
+                return (
+                  <div
+                    id="inventory-slips-preview-sheet"
+                    key={`${safePage}-${viewMode}-${slips.length}`}
+                    className="qr-sheet-stage"
+                    style={{
+                      background: '#ffffff',
+                      width: `${sheetExactWidthPx}px`,
+                      minWidth: `${sheetExactWidthPx}px`,
+                      maxWidth: `${sheetExactWidthPx}px`,
+                      margin: '0 auto',
+                      padding: '20px 18px',
+                      boxShadow: '0 6px 20px rgba(15, 23, 42, 0.08)',
+                      border: '1px solid #cbd5e1',
+                      boxSizing: 'border-box'
+                    }}
+                  >
+                    <table
+                      style={{
+                        width: `${tableExactWidthPx}px`,
+                        borderCollapse: 'collapse',
+                        tableLayout: 'fixed',
+                        fontFamily: "'Times New Roman', Times, serif",
+                        color: '#000000',
+                        background: '#ffffff'
+                      }}
+                    >
+                      <colgroup>
+                        {Array.from({ length: activePreviewCols }, (_, idx) => (
+                          <React.Fragment key={idx}>
+                            <col style={{ width: `${PREVIEW_SLIP_WIDTH_PX}px` }} />
+                            {idx < activePreviewCols - 1 && (
+                              <col style={{ width: `${PREVIEW_SLIP_GAP_PX}px` }} />
+                            )}
+                          </React.Fragment>
+                        ))}
+                      </colgroup>
+                      <tbody>
+                        {previewRows.map((row, rIdx) => {
+                          const colIndices = Array.from({ length: activePreviewCols }, (_, i) => i);
 
-                    return (
-                      <React.Fragment key={rIdx}>
-                        <tr
-                          style={{
-                            height: `${PREVIEW_SLIP_HEIGHT_PX}px`,
-                            breakInside: 'avoid',
-                            pageBreakInside: 'avoid'
-                          }}
-                        >
-                          {colIndices.map((colIdx) => {
-                            const slip = row[colIdx];
-                            const displayAssetName = slip
-                              ? formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel)
-                              : '';
+                          return (
+                            <React.Fragment key={rIdx}>
+                              <tr
+                                style={{
+                                  height: `${PREVIEW_SLIP_HEIGHT_PX}px`,
+                                  breakInside: 'avoid',
+                                  pageBreakInside: 'avoid'
+                                }}
+                              >
+                                {colIndices.map((colIdx) => {
+                                  const slip = row[colIdx];
+                                  const displayAssetName = slip
+                                    ? formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel, Boolean(slip.hideLocation))
+                                    : '';
 
-                            return (
-                              <React.Fragment key={colIdx}>
-                                <td
+                                  return (
+                                    <React.Fragment key={colIdx}>
+                                      <td
+                                        style={{
+                                          width: `${PREVIEW_SLIP_WIDTH_PX}px`,
+                                          height: `${PREVIEW_SLIP_HEIGHT_PX}px`,
+                                          maxHeight: `${PREVIEW_SLIP_HEIGHT_PX}px`,
+                                          border: slip ? '1px solid #000000' : 'none',
+                                          verticalAlign: 'middle',
+                                          padding: 0,
+                                          fontSize: '12px',
+                                          lineHeight: 1.3,
+                                          wordWrap: 'break-word',
+                                          overflowWrap: 'break-word',
+                                          boxSizing: 'border-box'
+                                        }}
+                                      >
+                                        {slip ? (
+                                          <div
+                                            style={{
+                                              height: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
+                                              minHeight: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
+                                              maxHeight: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
+                                              padding: '4px 6px 4px 8px',
+                                              overflow: 'hidden',
+                                              boxSizing: 'border-box',
+                                              display: 'flex',
+                                              alignItems: 'center',
+                                              justifyContent: 'space-between',
+                                              gap: 6
+                                            }}
+                                          >
+                                            {/* Bên trái: Nội dung chuẩn mẫu tem kiểm kê (giữ nguyên cỡ chữ 12px cho cả tem ít chữ và nhiều chữ) */}
+                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                              <div
+                                                style={{
+                                                  textAlign: 'center',
+                                                  fontWeight: 700,
+                                                  fontSize: '12px',
+                                                  lineHeight: 1.18,
+                                                  textTransform: 'uppercase',
+                                                  whiteSpace: 'nowrap'
+                                                }}
+                                              >
+                                                {SCHOOL_HEADER_TITLE}
+                                              </div>
+                                              <div
+                                                style={{
+                                                  textAlign: 'center',
+                                                  fontWeight: 400,
+                                                  fontSize: '12px',
+                                                  lineHeight: 1.2,
+                                                  textTransform: 'uppercase',
+                                                  whiteSpace: 'nowrap'
+                                                }}
+                                              >
+                                                {SLIP_SUBTITLE}
+                                              </div>
+                                              <div
+                                                style={{
+                                                  textAlign: 'center',
+                                                  fontWeight: 700,
+                                                  fontSize: '12px',
+                                                  lineHeight: 1.2,
+                                                  marginBottom: '3px'
+                                                }}
+                                              >
+                                                {slip.campusLabel}
+                                              </div>
+                                              <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
+                                                Thời gian: {slip.timeText}
+                                              </div>
+                                              <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
+                                                {formatSlipDepartmentLocationLine(slip)}
+                                              </div>
+                                              <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
+                                                Tên TS: <strong style={{ fontWeight: 700 }}>{displayAssetName}</strong> ; SL:{' '}
+                                                {slip.totalQuantity}
+                                              </div>
+                                            </div>
+
+                                            {/* Bên phải: Mã QR quét hiển thị 1 hình ảnh thông tin tài sản */}
+                                            {slip.qrDataUrl && (
+                                              <div
+                                                className="qr-thumb-interactive"
+                                                onClick={() => slip.asset && handlePreviewQrImage(slip.asset)}
+                                                style={{
+                                                  flexShrink: 0,
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'center',
+                                                  cursor: 'pointer'
+                                                }}
+                                                title={`Bấm để xem thử hình ảnh thông tin tài sản (${slip.assetCode}) hiển thị khi quét QR`}
+                                              >
+                                                <img
+                                                  src={slip.qrDataUrl}
+                                                  alt={`QR ${slip.assetName}`}
+                                                  style={{
+                                                    width: 60,
+                                                    height: 60,
+                                                    display: 'block',
+                                                    imageRendering: 'pixelated'
+                                                  }}
+                                                />
+                                              </div>
+                                            )}
+                                          </div>
+                                        ) : null}
+                                      </td>
+
+                                      {colIdx < activePreviewCols - 1 && (
+                                        <td
+                                          style={{
+                                            width: `${PREVIEW_SLIP_GAP_PX}px`,
+                                            border: 'none',
+                                            padding: 0,
+                                            fontSize: '1px',
+                                            lineHeight: '1px'
+                                          }}
+                                        >
+                                          &nbsp;
+                                        </td>
+                                      )}
+                                    </React.Fragment>
+                                  );
+                                })}
+                              </tr>
+
+                              {rIdx < previewRows.length - 1 && (
+                                <tr
                                   style={{
-                                    width: `${PREVIEW_SLIP_WIDTH_PX}px`,
-                                    height: `${PREVIEW_SLIP_HEIGHT_PX}px`,
-                                    maxHeight: `${PREVIEW_SLIP_HEIGHT_PX}px`,
-                                    border: slip ? '1px solid #000000' : 'none',
-                                    verticalAlign: 'middle',
-                                    padding: 0,
-                                    fontSize: '12px',
-                                    lineHeight: 1.3,
-                                    wordWrap: 'break-word',
-                                    overflowWrap: 'break-word',
-                                    boxSizing: 'border-box'
+                                    height: `${PREVIEW_SLIP_GAP_PX}px`,
+                                    breakInside: 'avoid',
+                                    pageBreakInside: 'avoid'
                                   }}
                                 >
-                                  {slip ? (
-                                    <div
-                                      style={{
-                                        height: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
-                                        minHeight: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
-                                        maxHeight: `${PREVIEW_SLIP_HEIGHT_PX - 2}px`,
-                                        padding: '4px 6px 4px 8px',
-                                        overflow: 'hidden',
-                                        boxSizing: 'border-box',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'space-between',
-                                        gap: 6
-                                      }}
-                                    >
-                                      {/* Bên trái: Nội dung chuẩn mẫu tem kiểm kê (giữ nguyên cỡ chữ 12px cho cả tem ít chữ và nhiều chữ) */}
-                                      <div style={{ flex: 1, minWidth: 0 }}>
-                                        <div
-                                          style={{
-                                            textAlign: 'center',
-                                            fontWeight: 700,
-                                            fontSize: '12px',
-                                            lineHeight: 1.18,
-                                            textTransform: 'uppercase',
-                                            whiteSpace: 'nowrap'
-                                          }}
-                                        >
-                                          {SCHOOL_HEADER_TITLE}
-                                        </div>
-                                        <div
-                                          style={{
-                                            textAlign: 'center',
-                                            fontWeight: 400,
-                                            fontSize: '12px',
-                                            lineHeight: 1.2,
-                                            textTransform: 'uppercase',
-                                            whiteSpace: 'nowrap'
-                                          }}
-                                        >
-                                          {SLIP_SUBTITLE}
-                                        </div>
-                                        <div
-                                          style={{
-                                            textAlign: 'center',
-                                            fontWeight: 700,
-                                            fontSize: '12px',
-                                            lineHeight: 1.2,
-                                            marginBottom: '3px'
-                                          }}
-                                        >
-                                          {slip.campusLabel}
-                                        </div>
-                                        <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
-                                          Thời gian: {slip.timeText}
-                                        </div>
-                                        <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
-                                          Bộ phận: {slip.deptLabel} ; Vị trí: {slip.locLabel}
-                                        </div>
-                                        <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
-                                          Tên TS: <strong style={{ fontWeight: 700 }}>{displayAssetName}</strong> ; SL:{' '}
-                                          {slip.totalQuantity}
-                                        </div>
-                                      </div>
-
-                                      {/* Bên phải: Mã QR quét hiển thị 1 hình ảnh thông tin tài sản */}
-                                      {slip.qrDataUrl && (
-                                        <div
-                                          className="qr-thumb-interactive"
-                                          onClick={() => slip.asset && handlePreviewQrImage(slip.asset)}
-                                          style={{
-                                            flexShrink: 0,
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            cursor: 'pointer'
-                                          }}
-                                          title={`Bấm để xem thử hình ảnh thông tin tài sản (${slip.assetCode}) hiển thị khi quét QR`}
-                                        >
-                                          <img
-                                            src={slip.qrDataUrl}
-                                            alt={`QR ${slip.assetName}`}
-                                            style={{
-                                              width: 60,
-                                              height: 60,
-                                              display: 'block',
-                                              imageRendering: 'pixelated'
-                                            }}
-                                          />
-                                        </div>
-                                      )}
-                                    </div>
-                                  ) : null}
-                                </td>
-
-                                {colIdx < activePreviewCols - 1 && (
                                   <td
+                                    colSpan={activePreviewCols * 2 - 1}
                                     style={{
-                                      width: `${PREVIEW_SLIP_GAP_PX}px`,
                                       border: 'none',
+                                      height: `${PREVIEW_SLIP_GAP_PX}px`,
                                       padding: 0,
                                       fontSize: '1px',
                                       lineHeight: '1px'
                                     }}
-                                  >
-                                    &nbsp;
-                                  </td>
-                                )}
-                              </React.Fragment>
-                            );
-                          })}
-                        </tr>
-
-                        {rIdx < previewRows.length - 1 && (
-                          <tr
-                            style={{
-                              height: `${PREVIEW_SLIP_GAP_PX}px`,
-                              breakInside: 'avoid',
-                              pageBreakInside: 'avoid'
-                            }}
-                          >
-                            <td
-                              colSpan={activePreviewCols * 2 - 1}
-                              style={{
-                                border: 'none',
-                                height: `${PREVIEW_SLIP_GAP_PX}px`,
-                                padding: 0,
-                                fontSize: '1px',
-                                lineHeight: '1px'
-                              }}
-                            />
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-              <div
-                style={{
-                  width: `${tableExactWidthPx}px`,
-                  marginTop: 10,
-                  textAlign: 'right',
-                  fontFamily: "'Times New Roman', Times, serif",
-                  fontSize: '12px',
-                  lineHeight: 1.2,
-                  color: '#0f172a'
-                }}
-              >
-                {viewMode === 'paged'
-                  ? `Trang ${safePage} / ${totalPages}`
-                  : `Tổng cộng ${totalPages} trang A4 (mỗi trang in được đánh số góc dưới bên phải)`}
-              </div>
-            </div>
-              );
-            })()}
+                                  />
+                                </tr>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    <div
+                      style={{
+                        width: `${tableExactWidthPx}px`,
+                        marginTop: 10,
+                        textAlign: 'right',
+                        fontFamily: "'Times New Roman', Times, serif",
+                        fontSize: '12px',
+                        lineHeight: 1.2,
+                        color: '#0f172a'
+                      }}
+                    >
+                      {viewMode === 'paged'
+                        ? `Trang ${safePage} / ${totalPages}`
+                        : `Tổng cộng ${totalPages} trang A4 (mỗi trang in được đánh số góc dưới bên phải)`}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </>
         )}
       </div>
+
+      {/* Hộp thoại xem trực tiếp và tải File Danh Sách Tài Sản Không In Tem */}
+      {showExcludedFileModal && (
+        <div
+          className="no-print"
+          onClick={() => setShowExcludedFileModal(false)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1450,
+            backgroundColor: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(3px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#f1f5f9',
+              borderRadius: '14px',
+              width: '100%',
+              maxWidth: '1040px',
+              maxHeight: '92vh',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: '0 25px 60px rgba(15, 23, 42, 0.4)',
+              overflow: 'hidden'
+            }}
+          >
+            {/* Thanh công cụ đầu hộp thoại */}
+            <div
+              style={{
+                background: '#ffffff',
+                padding: '14px 18px',
+                borderBottom: '1px solid #cbd5e1',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 800, fontSize: '1rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <FileText size={18} color="#1e3a8a" />
+                  File Danh Sách Tài Sản Không In Tem ({sortedExcludedAssets.length} mục / {excludedSlipCount} phiếu)
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: 2 }}>
+                  Phạm vi: <strong>{currentSelectionDisplay}</strong> • Thời điểm: <strong>{timeText}</strong>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleExportExcludedWord}
+                  disabled={sortedExcludedAssets.length === 0}
+                  title="Tải về file Word (.doc)"
+                >
+                  <FileText size={14} color="#2563eb" />
+                  Word (.doc)
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-success btn-sm"
+                  onClick={handleExportExcludedExcel}
+                  disabled={sortedExcludedAssets.length === 0}
+                  title="Tải về file Excel (.xlsx)"
+                >
+                  <FileSpreadsheet size={14} />
+                  Excel (.xlsx)
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handlePrintExcludedFile}
+                  disabled={sortedExcludedAssets.length === 0}
+                  title="In danh sách tài sản không in tem khổ A4"
+                >
+                  <Printer size={14} color="#334155" />
+                  In A4
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleExportExcludedPdf(true)}
+                  disabled={sortedExcludedAssets.length === 0 || isExportingExcludedPdf}
+                  title="Mở bản PDF trên tab trình duyệt mới"
+                  style={{ borderColor: '#93c5fd', color: '#1e3a8a', background: '#eff6ff' }}
+                >
+                  <Eye size={14} color="#1e3a8a" />
+                  Mở PDF
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleExportExcludedPdf(false)}
+                  disabled={sortedExcludedAssets.length === 0 || isExportingExcludedPdf}
+                  title="Tải trực tiếp file PDF (.pdf) về máy"
+                >
+                  <Download size={14} />
+                  {isExportingExcludedPdf ? 'Đang tạo PDF...' : 'Tải PDF'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowExcludedFileModal(false)}
+                  style={{
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#475569',
+                    borderRadius: '8px',
+                    width: 32,
+                    height: 32,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer'
+                  }}
+                  title="Đóng"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            {/* Thanh tìm kiếm & cảnh báo chưa lưu (nếu có) */}
+            <div
+              style={{
+                padding: '10px 18px',
+                background: '#f8fafc',
+                borderBottom: '1px solid #e2e8f0',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10
+              }}
+            >
+              <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 420 }}>
+                <Search size={14} color="#64748b" style={{ position: 'absolute', left: 10, top: 10 }} />
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ height: 34, paddingLeft: 30, fontSize: '0.82rem', background: '#ffffff' }}
+                  placeholder="Tìm trong file (tên TS, mã TS, vị trí, lý do)..."
+                  value={excludedFileSearch}
+                  onChange={(e) => setExcludedFileSearch(e.target.value)}
+                />
+              </div>
+
+              {hasUnsavedFilterChanges ? (
+                <div style={{ fontSize: '0.78rem', color: '#b45309', fontWeight: 700 }}>
+                  Lưu ý: Bạn đang có thay đổi bộ lọc chưa bấm &quot;Lưu lại&quot; — file đang hiển thị theo cấu hình đã lưu gần nhất.
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                  Hiển thị {filteredExcludedFileRows.length} / {excludedFileRows.length} danh mục không in tem
+                </div>
+              )}
+            </div>
+
+            {/* Nội dung trang giấy A4 xem trước */}
+            <div style={{ overflowY: 'auto', padding: '18px' }}>
+              <div
+                style={{
+                  background: '#ffffff',
+                  maxWidth: '900px',
+                  margin: '0 auto',
+                  padding: '26px 28px',
+                  border: '1px solid #cbd5e1',
+                  boxShadow: '0 6px 20px rgba(15, 23, 42, 0.08)',
+                  fontFamily: "'Times New Roman', Times, serif",
+                  color: '#000000'
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 12,
+                    marginBottom: 14,
+                    fontSize: '0.9rem',
+                    lineHeight: 1.4
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, textTransform: 'uppercase' }}>
+                      TRƯỜNG CAO ĐẲNG BÁCH KHOA NAM SÀI GÒN
+                    </div>
+                    <div>PHÒNG QUẢN TRỊ THIẾT BỊ - CƠ SỞ VẬT CHẤT</div>
+                  </div>
+                  <div style={{ textAlign: 'center' }}>
+                    <div style={{ fontWeight: 700, textTransform: 'uppercase' }}>
+                      CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+                    </div>
+                    <div style={{ fontWeight: 700 }}>Độc lập - Tự do - Hạnh phúc</div>
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'center', margin: '14px 0 14px 0' }}>
+                  <div style={{ fontSize: '1.18rem', fontWeight: 700, textTransform: 'uppercase' }}>
+                    DANH SÁCH TÀI SẢN KHÔNG IN TEM KIỂM KÊ NĂM {inventoryYear}
+                  </div>
+                  <div style={{ fontSize: '0.92rem', marginTop: 4 }}>
+                    Phạm vi: <strong>{currentSelectionDisplay}</strong> &nbsp;|&nbsp; Thời điểm kiểm kê:{' '}
+                    <strong>{timeText}</strong>
+                  </div>
+                </div>
+
+                <div style={{ overflowX: 'auto' }}>
+                  <table
+                    style={{
+                      width: '100%',
+                      borderCollapse: 'collapse',
+                      fontSize: '0.86rem'
+                    }}
+                  >
+                    <thead>
+                      <tr style={{ background: '#f1f5f9' }}>
+                        <th style={{ border: '1px solid #334155', padding: '6px 6px', textAlign: 'center', width: 42 }}>STT</th>
+                        <th style={{ border: '1px solid #334155', padding: '6px 8px', textAlign: 'left', width: 105 }}>Mã TS</th>
+                        <th style={{ border: '1px solid #334155', padding: '6px 8px', textAlign: 'left' }}>Tên tài sản</th>
+                        <th style={{ border: '1px solid #334155', padding: '6px 8px', textAlign: 'left', width: 155 }}>Đơn vị / Khoa</th>
+                        <th style={{ border: '1px solid #334155', padding: '6px 8px', textAlign: 'left', width: 140 }}>Vị trí / Phòng</th>
+                        <th style={{ border: '1px solid #334155', padding: '6px 6px', textAlign: 'center', width: 52 }}>ĐVT</th>
+                        <th style={{ border: '1px solid #334155', padding: '6px 6px', textAlign: 'center', width: 46 }}>SL</th>
+                        <th style={{ border: '1px solid #334155', padding: '6px 8px', textAlign: 'left', width: 170 }}>Lý do không in tem</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredExcludedFileRows.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={8}
+                            style={{ border: '1px solid #334155', padding: '20px', textAlign: 'center', color: '#64748b' }}
+                          >
+                            Không có tài sản nào phù hợp trong danh sách không in tem.
+                          </td>
+                        </tr>
+                      ) : (
+                        <>
+                          {filteredExcludedFileRows.map((row, idx) => (
+                            <tr key={`${row.code}-${idx}`}>
+                              <td style={{ border: '1px solid #334155', padding: '5px 6px', textAlign: 'center' }}>{row.stt}</td>
+                              <td style={{ border: '1px solid #334155', padding: '5px 8px' }}>{row.code}</td>
+                              <td style={{ border: '1px solid #334155', padding: '5px 8px', fontWeight: 700 }}>{row.name}</td>
+                              <td style={{ border: '1px solid #334155', padding: '5px 8px' }}>{row.departmentName}</td>
+                              <td style={{ border: '1px solid #334155', padding: '5px 8px' }}>{row.locationPath}</td>
+                              <td style={{ border: '1px solid #334155', padding: '5px 6px', textAlign: 'center' }}>{row.unit}</td>
+                              <td style={{ border: '1px solid #334155', padding: '5px 6px', textAlign: 'center', fontWeight: 700 }}>
+                                {row.qty}
+                              </td>
+                              <td style={{ border: '1px solid #334155', padding: '5px 8px' }}>{row.reason}</td>
+                            </tr>
+                          ))}
+                          <tr style={{ background: '#f8fafc', fontWeight: 700 }}>
+                            <td colSpan={6} style={{ border: '1px solid #334155', padding: '6px 8px', textAlign: 'right' }}>
+                              TỔNG CỘNG ({filteredExcludedFileRows.length} danh mục)
+                            </td>
+                            <td style={{ border: '1px solid #334155', padding: '6px 6px', textAlign: 'center' }}>
+                              {filteredExcludedFileRows.reduce((sum, r) => sum + r.qty, 0)}
+                            </td>
+                            <td style={{ border: '1px solid #334155', padding: '6px 8px' }}>&nbsp;</td>
+                          </tr>
+                        </>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Hộp xem thử đúng bức ảnh PNG độc lập sẽ hiện ra trên điện thoại khi quét Mã QR */}
       {previewCardImgUrl && (

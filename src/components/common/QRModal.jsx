@@ -17,6 +17,7 @@ import {
   PREVIEW_SLIP_GAP_PX,
   getDefaultInventoryYear,
   formatFixedBoxAssetName,
+  formatSlipDepartmentLocationLine,
   buildSingleAssetSlips,
   chunkSlipsIntoRows,
   printInventorySlips,
@@ -76,7 +77,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
     return assetQty;
   }, [copyMode, assetQty]);
 
-  const { slips, timeText, campusLabel, deptLabel, locLabel, totalQuantity } = useMemo(() => {
+  const { slips, timeText, campusLabel, deptLabel, locLabel, hideLocation, totalQuantity } = useMemo(() => {
     return buildSingleAssetSlips({
       asset,
       departments,
@@ -345,8 +346,15 @@ export default function QRModal({ isOpen, onClose, asset }) {
             <span style={{ color: '#cbd5e1' }}>•</span>
             <span>
               Cơ sở: <strong style={{ color: '#1e3a8a' }}>{campusLabel}</strong> ; Bộ phận:{' '}
-              <strong style={{ color: '#1e3a8a' }}>{deptLabel}</strong> ; Vị trí:{' '}
-              <strong style={{ color: '#1e3a8a' }}>{locLabel}</strong>
+              <strong style={{ color: '#1e3a8a' }}>{deptLabel}</strong>
+              {hideLocation ? (
+                <span style={{ color: '#64748b' }}> (Tài sản hay điều chuyển — tem ẩn vị trí)</span>
+              ) : (
+                <>
+                  {' '}
+                  ; Vị trí: <strong style={{ color: '#1e3a8a' }}>{locLabel}</strong>
+                </>
+              )}
             </span>
             <span style={{ color: '#cbd5e1' }}>•</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#0f766e', fontWeight: 600 }}>
@@ -523,7 +531,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
                           {colIndices.map((colIdx) => {
                             const slip = row[colIdx];
                             const displayAssetName = slip
-                              ? formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel)
+                              ? formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel, Boolean(slip.hideLocation))
                               : '';
 
                             return (
@@ -599,7 +607,7 @@ export default function QRModal({ isOpen, onClose, asset }) {
                                           Thời gian: {slip.timeText}
                                         </div>
                                         <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
-                                          Bộ phận: {slip.deptLabel} ; Vị trí: {slip.locLabel}
+                                          {formatSlipDepartmentLocationLine(slip)}
                                         </div>
                                         <div style={{ textAlign: 'left', fontWeight: 400, fontSize: '12px', lineHeight: 1.3 }}>
                                           Tên TS: <strong style={{ fontWeight: 700 }}>{displayAssetName}</strong> ; SL:{' '}

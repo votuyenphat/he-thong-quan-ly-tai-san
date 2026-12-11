@@ -3,7 +3,13 @@
 
 import QRCode from 'qrcode';
 import { jsPDF } from 'jspdf';
-import { cleanText, canonicalStatus, isKhoaDepartment, removeVietnameseDiacritics } from './normalize.js';
+import {
+  cleanText,
+  canonicalStatus,
+  canonicalAssetCategory,
+  isKhoaDepartment,
+  removeVietnameseDiacritics
+} from './normalize.js';
 
 export const SCHOOL_HEADER_TITLE = 'TRƯỜNG CĐBK NAM SÀI GÒN';
 export const SLIP_SUBTITLE = 'TEM KIỂM KÊ TÀI SẢN';
@@ -27,14 +33,41 @@ export const PREVIEW_SLIP_HEIGHT_PX = 152;
 export const PREVIEW_SLIP_GAP_PX = 14; // Tương ứng đúng 0,3 cm (3.0 mm) theo tỷ lệ khung A4 xem trước
 
 /**
+ * Kiểm tra tài sản có thuộc nhóm "Tài sản hay điều chuyển" hay không
+ * (nhóm này khi in tem kiểm kê sẽ không hiển thị dòng Vị trí)
+ */
+export function isFrequentlyTransferredAsset(asset) {
+  return canonicalAssetCategory(asset?.assetCategory) === 'Tài sản hay điều chuyển';
+}
+
+/**
+ * Tạo dòng "Bộ phận: ... ; Vị trí: ..." cho tem kiểm kê
+ * - Riêng "Tài sản hay điều chuyển": chỉ hiển thị "Bộ phận: ...", không hiển thị vị trí
+ */
+export function formatSlipDepartmentLocationLine(slip) {
+  const dept = cleanText(slip?.deptLabel) || '---';
+  const hideLoc =
+    typeof slip?.hideLocation === 'boolean'
+      ? slip.hideLocation
+      : isFrequentlyTransferredAsset(slip?.asset);
+  if (hideLoc) {
+    return `Bộ phận: ${dept}`;
+  }
+  const loc = cleanText(slip?.locLabel) || '---';
+  return `Bộ phận: ${dept} ; Vị trí: ${loc}`;
+}
+
+/**
  * Gọn hóa an toàn trường hợp tên tài sản chứa cả đoạn mô tả cấu hình quá dài (> 9 dòng tổng)
  * để đảm bảo mọi tem giữ nguyên cỡ chữ nhưng không bao giờ tràn khỏi khung cố định 6,47 x 3,20 cm
  */
-export function formatFixedBoxAssetName(assetName = '', deptLabel = '', locLabel = '') {
+export function formatFixedBoxAssetName(assetName = '', deptLabel = '', locLabel = '', hideLocation = false) {
   const cleaned = cleanText(assetName) || '---';
-  const deptLocLen = `Bộ phận: ${cleanText(deptLabel)} ; Vị trí: ${cleanText(locLabel)}`.length;
+  const deptLocLine = hideLocation
+    ? `Bộ phận: ${cleanText(deptLabel)}`
+    : `Bộ phận: ${cleanText(deptLabel)} ; Vị trí: ${cleanText(locLabel)}`;
   // Nếu dòng Bộ phận + Vị trí dài sang 2 dòng (> 36 ký tự), tên TS tối đa ~105 ký tự (3 dòng); ngược lại ~138 ký tự (4 dòng)
-  const maxChars = deptLocLen > 36 ? 105 : 138;
+  const maxChars = deptLocLine.length > 36 ? 105 : 138;
   if (cleaned.length <= maxChars) return cleaned;
   const sliced = cleaned.slice(0, maxChars - 1).replace(/\s+\S*$/, '').trim();
   return `${sliced || cleaned.slice(0, maxChars - 1)}…`;
@@ -961,6 +994,7 @@ export function filterAndSortAssetsByScope({
   const sortAssets = (list = []) => {
     const roomOrderMap = new Map();
     list.forEach(a => {
+      if (isFrequentlyTransferredAsset(a)) return;
       const locKey = cleanText(a.locationPath).toLowerCase() || '__none__';
       const codeStr = cleanText(a.code) || 'ZZZZ';
       const prevMin = roomOrderMap.get(locKey);
@@ -970,19 +1004,27 @@ export function filterAndSortAssetsByScope({
     });
 
     return [...list].sort((a, b) => {
+      // Đẩy toàn bộ "Tài sản hay điều chuyển" xuống phía cuối cùng để dễ dàng kiểm tra khi in tem
+      const movA = isFrequentlyTransferredAsset(a) ? 1 : 0;
+      const movB = isFrequentlyTransferredAsset(b) ? 1 : 0;
+      if (movA !== movB) return movA - movB;
+
       if (!normTargetDept || normTargetDept === 'all') {
         const deptCmp = cleanText(a.departmentName).localeCompare(cleanText(b.departmentName), 'vi', { sensitivity: 'base' });
         if (deptCmp !== 0) return deptCmp;
       }
 
-      const locA = cleanText(a.locationPath).toLowerCase() || '__none__';
-      const locB = cleanText(b.locationPath).toLowerCase() || '__none__';
-      if (locA !== locB) {
-        const minCodeA = roomOrderMap.get(locA) || '';
-        const minCodeB = roomOrderMap.get(locB) || '';
-        const roomCodeCmp = minCodeA.localeCompare(minCodeB, 'vi', { numeric: true, sensitivity: 'base' });
-        if (roomCodeCmp !== 0) return roomCodeCmp;
-        return locA.localeCompare(locB, 'vi', { numeric: true, sensitivity: 'base' });
+      // Nhóm tài sản cố định xếp theo phòng/vị trí -> Mã TS; riêng nhóm hay điều chuyển xếp thẳng theo Mã TS -> Tên TS
+      if (movA === 0) {
+        const locA = cleanText(a.locationPath).toLowerCase() || '__none__';
+        const locB = cleanText(b.locationPath).toLowerCase() || '__none__';
+        if (locA !== locB) {
+          const minCodeA = roomOrderMap.get(locA) || '';
+          const minCodeB = roomOrderMap.get(locB) || '';
+          const roomCodeCmp = minCodeA.localeCompare(minCodeB, 'vi', { numeric: true, sensitivity: 'base' });
+          if (roomCodeCmp !== 0) return roomCodeCmp;
+          return locA.localeCompare(locB, 'vi', { numeric: true, sensitivity: 'base' });
+        }
       }
 
       const codeCmp = cleanText(a.code).localeCompare(cleanText(b.code), 'vi', { numeric: true, sensitivity: 'base' });
@@ -1062,6 +1104,7 @@ export function generateInventorySlips({
       deptObj?.code || ''
     );
     const locLabel = formatShortLocation(asset.locationPath);
+    const hideLocation = isFrequentlyTransferredAsset(asset);
     const assetName = cleanText(asset.name) || '---';
 
     const qrText = buildAssetProfileQrUrl(asset);
@@ -1081,6 +1124,7 @@ export function generateInventorySlips({
         deptLabel,
         locationPath: cleanText(asset.locationPath),
         locLabel,
+        hideLocation,
         timeText,
         year: yearNum,
         qrText,
@@ -1141,6 +1185,7 @@ export function buildSingleAssetSlips({
     deptObj?.code || ''
   );
   const locLabel = formatShortLocation(asset.locationPath);
+  const hideLocation = isFrequentlyTransferredAsset(asset);
   const assetName = cleanText(asset.name) || '---';
   const totalQuantity = Math.max(1, Math.round(Number(asset.quantity) || 1));
   const copies =
@@ -1166,6 +1211,7 @@ export function buildSingleAssetSlips({
       deptLabel,
       locationPath: cleanText(asset.locationPath),
       locLabel,
+      hideLocation,
       timeText,
       year: yearNum,
       qrText,
@@ -1180,6 +1226,7 @@ export function buildSingleAssetSlips({
     campusLabel,
     deptLabel,
     locLabel,
+    hideLocation,
     totalQuantity
   };
 }
@@ -1217,7 +1264,8 @@ export function buildSlipsTableHtml(slips = [], { forWord = false } = {}) {
     if (!slip) return '&nbsp;';
 
     const campusText = cleanText(slip.campusLabel) || extractCampusFromLocation(slip.locationPath);
-    const displayAssetName = formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel);
+    const deptLocLine = formatSlipDepartmentLocationLine(slip);
+    const displayAssetName = formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel, Boolean(slip.hideLocation));
     const qrImgHtml = slip.qrDataUrl
       ? `<img src="${slip.qrDataUrl}" alt="QR" width="48" height="48" class="slip-qr-img" />`
       : '';
@@ -1231,7 +1279,7 @@ export function buildSlipsTableHtml(slips = [], { forWord = false } = {}) {
               <div class="slip-subtitle">${escapeHtml(SLIP_SUBTITLE)}</div>
               <div class="slip-campus"><strong>${escapeHtml(campusText)}</strong></div>
               <div class="slip-line">Thời gian: ${escapeHtml(slip.timeText)}</div>
-              <div class="slip-line">Bộ phận: ${escapeHtml(slip.deptLabel)} ; Vị trí: ${escapeHtml(slip.locLabel)}</div>
+              <div class="slip-line">${escapeHtml(deptLocLine)}</div>
               <div class="slip-line">Tên TS: <strong class="slip-asset-name">${escapeHtml(displayAssetName)}</strong> ; SL: ${slip.totalQuantity}</div>
             </td>
             <td class="slip-inner-qr">
@@ -1543,8 +1591,9 @@ export function exportSlipsToExcel(slips = [], fileName = 'Phieu_Kiem_Ke_Tai_San
       if (!slip) {
         return `<td style="border:none;">&nbsp;</td>`;
       }
-      const displayAssetName = formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel);
-      return `<td style="border-bottom:.5pt solid #000000;border-left:.5pt solid #000000;text-align:left;vertical-align:top;padding:1pt 3pt 2pt 5pt;line-height:1.25;">Thời gian: ${escapeHtml(slip.timeText)}<br/>Bộ phận: ${escapeHtml(slip.deptLabel)} ; Vị trí: ${escapeHtml(slip.locLabel)}<br/>Tên TS: <b>${escapeHtml(displayAssetName)}</b> ; SL: ${slip.totalQuantity}</td>`;
+      const deptLocLine = formatSlipDepartmentLocationLine(slip);
+      const displayAssetName = formatFixedBoxAssetName(slip.assetName, slip.deptLabel, slip.locLabel, Boolean(slip.hideLocation));
+      return `<td style="border-bottom:.5pt solid #000000;border-left:.5pt solid #000000;text-align:left;vertical-align:top;padding:1pt 3pt 2pt 5pt;line-height:1.25;">Thời gian: ${escapeHtml(slip.timeText)}<br/>${escapeHtml(deptLocLine)}<br/>Tên TS: <b>${escapeHtml(displayAssetName)}</b> ; SL: ${slip.totalQuantity}</td>`;
     };
 
     const qrCell = (slip) => {
@@ -1878,7 +1927,7 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
       const timeLines = doc.splitTextToSize(`Thời gian: ${slip.timeText}`, textAreaW).slice(0, 1);
 
       let deptLocLines = doc.splitTextToSize(
-        `Bộ phận: ${slip.deptLabel} ; Vị trí: ${slip.locLabel}`,
+        formatSlipDepartmentLocationLine(slip),
         textAreaW
       );
       if (deptLocLines.length > 2) {
@@ -2088,6 +2137,404 @@ export async function exportSlipsToPdf(slips = [], fileName = 'Phieu_Kiem_Ke_Tai
     doc.setFontSize(8.5);
     doc.setTextColor(0, 0, 0);
     doc.text(`Trang ${p} / ${totalPdfPages}`, pageW - marginX, pageH - 5.5, { align: 'right' });
+  }
+
+  doc.save(fileName);
+}
+
+/**
+ * Chuẩn hóa dữ liệu bảng cho Danh sách tài sản KHÔNG in tem kiểm kê
+ */
+export function buildExcludedAssetsRows(excludedAssets = []) {
+  return (excludedAssets || []).map((item, idx) => {
+    const asset = item?.asset || item || {};
+    const qty = Math.max(1, Math.round(Number(item?.qty ?? asset.quantity) || 1));
+    return {
+      stt: idx + 1,
+      code: cleanText(asset.code) || '---',
+      name: cleanText(asset.name) || '---',
+      campus: extractCampusFromLocation(asset.locationPath),
+      departmentName: cleanText(asset.departmentName) || '---',
+      locationPath: formatShortLocation(asset.locationPath),
+      fullLocationPath: cleanText(asset.locationPath) || '---',
+      unit: cleanText(asset.unit) || 'Cái',
+      qty,
+      reason: cleanText(item?.reason) || 'Loại trừ không in tem'
+    };
+  });
+}
+
+function downloadHtmlBlobFile(htmlContent, mimeType, fileName) {
+  const blob = new Blob(['\uFEFF', htmlContent], { type: `${mimeType};charset=utf-8;` });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Dựng nội dung HTML chuẩn khổ A4 cho File Danh sách tài sản không in tem
+ */
+export function buildExcludedAssetsDocumentHtml({
+  excludedAssets = [],
+  scopeLabel = 'Toàn trường',
+  inventoryYear = getDefaultInventoryYear(),
+  timeText = ''
+}) {
+  const rows = buildExcludedAssetsRows(excludedAssets);
+  const totalQty = rows.reduce((sum, r) => sum + r.qty, 0);
+  const yearNum = Number(inventoryYear) || getDefaultInventoryYear();
+  const displayTime = cleanText(timeText) || formatInventoryTimestamp(yearNum);
+
+  const tableRowsHtml = rows
+    .map(
+      r => `
+        <tr>
+          <td style="text-align:center;">${r.stt}</td>
+          <td>${escapeHtml(r.code)}</td>
+          <td style="font-weight:600;">${escapeHtml(r.name)}</td>
+          <td>${escapeHtml(r.departmentName)}</td>
+          <td>${escapeHtml(r.locationPath)}</td>
+          <td style="text-align:center;">${escapeHtml(r.unit)}</td>
+          <td style="text-align:center;font-weight:700;">${r.qty}</td>
+          <td>${escapeHtml(r.reason)}</td>
+        </tr>
+      `
+    )
+    .join('\n');
+
+  return `
+    <div style="font-family:'Times New Roman',Times,serif;color:#000000;">
+      <table style="width:100%;border-collapse:collapse;border:none;margin-bottom:10px;">
+        <tr>
+          <td style="border:none;text-align:left;vertical-align:top;width:52%;font-size:10.5pt;line-height:1.35;">
+            <div style="font-weight:700;text-transform:uppercase;">TRƯỜNG CAO ĐẲNG BÁCH KHOA NAM SÀI GÒN</div>
+            <div>PHÒNG QUẢN TRỊ THIẾT BỊ - CƠ SỞ VẬT CHẤT</div>
+          </td>
+          <td style="border:none;text-align:center;vertical-align:top;width:48%;font-size:10.5pt;line-height:1.35;">
+            <div style="font-weight:700;text-transform:uppercase;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+            <div style="font-weight:700;">Độc lập - Tự do - Hạnh phúc</div>
+          </td>
+        </tr>
+      </table>
+
+      <div style="text-align:center;margin:12px 0 10px 0;">
+        <div style="font-size:13pt;font-weight:700;text-transform:uppercase;">
+          DANH SÁCH TÀI SẢN KHÔNG IN TEM KIỂM KÊ NĂM ${yearNum}
+        </div>
+        <div style="font-size:10.5pt;margin-top:4px;">
+          Phạm vi: <strong>${escapeHtml(scopeLabel || 'Toàn trường')}</strong> &nbsp;|&nbsp; Thời điểm kiểm kê: <strong>${escapeHtml(displayTime)}</strong>
+        </div>
+        <div style="font-size:10pt;margin-top:2px;">
+          Tổng cộng: <strong>${rows.length}</strong> danh mục tài sản (Tổng số lượng không in tem: <strong>${totalQty}</strong>)
+        </div>
+      </div>
+
+      <table class="excluded-report-table" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;font-size:9.5pt;">
+        <thead>
+          <tr style="background:#f1f5f9;">
+            <th style="width:36px;text-align:center;">STT</th>
+            <th style="width:92px;">Mã TS</th>
+            <th>Tên tài sản</th>
+            <th style="width:135px;">Đơn vị / Khoa</th>
+            <th style="width:125px;">Vị trí / Phòng</th>
+            <th style="width:48px;text-align:center;">ĐVT</th>
+            <th style="width:42px;text-align:center;">SL</th>
+            <th style="width:140px;">Lý do không in tem</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${tableRowsHtml}
+          <tr style="background:#f8fafc;font-weight:700;">
+            <td colspan="6" style="text-align:right;">TỔNG CỘNG (${rows.length} danh mục)</td>
+            <td style="text-align:center;">${totalQty}</td>
+            <td>&nbsp;</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+/**
+ * In trực tiếp Danh sách tài sản không in tem chuẩn khổ A4
+ */
+export function printExcludedAssetsList({
+  excludedAssets = [],
+  scopeLabel = 'Toàn trường',
+  inventoryYear = getDefaultInventoryYear(),
+  timeText = ''
+}) {
+  if (!excludedAssets || excludedAssets.length === 0) return;
+  const docHtml = buildExcludedAssetsDocumentHtml({
+    excludedAssets,
+    scopeLabel,
+    inventoryYear,
+    timeText
+  });
+  const printWindow = window.open('', '_blank');
+  if (!printWindow) {
+    window.print();
+    return;
+  }
+
+  printWindow.document.write(`
+    <!DOCTYPE html>
+    <html lang="vi">
+      <head>
+        <meta charset="UTF-8" />
+        <title>Danh sách tài sản không in tem - ${escapeHtml(scopeLabel)}</title>
+        <style>
+          @page { size: A4 portrait; margin: 12mm 12mm; }
+          body { font-family: 'Times New Roman', Times, serif; margin: 0; color: #000; background: #fff; }
+          table.excluded-report-table th, table.excluded-report-table td {
+            border: 1px solid #334155;
+            padding: 5px 6px;
+            vertical-align: middle;
+            word-wrap: break-word;
+          }
+          table.excluded-report-table tr { page-break-inside: avoid; break-inside: avoid; }
+        </style>
+      </head>
+      <body>${docHtml}</body>
+    </html>
+  `);
+  printWindow.document.close();
+  printWindow.focus();
+  setTimeout(() => {
+    printWindow.print();
+  }, 300);
+}
+
+/**
+ * Tải xuống file Word (.doc) Danh sách tài sản không in tem kiểm kê
+ */
+export function exportExcludedAssetsToWord({
+  excludedAssets = [],
+  scopeLabel = 'Toàn trường',
+  inventoryYear = getDefaultInventoryYear(),
+  timeText = '',
+  fileName = 'Danh_Sach_Tai_San_Khong_In_Tem.doc'
+}) {
+  if (!excludedAssets || excludedAssets.length === 0) return;
+  const docHtml = buildExcludedAssetsDocumentHtml({
+    excludedAssets,
+    scopeLabel,
+    inventoryYear,
+    timeText
+  });
+
+  const wordHtml = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office"
+          xmlns:w="urn:schemas-microsoft-com:office:word"
+          xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta charset="UTF-8" />
+        <style>
+          @page Section1 { size: 21cm 29.7cm; margin: 1.2cm 1.2cm 1.2cm 1.2cm; }
+          div.Section1 { page: Section1; }
+          table.excluded-report-table th, table.excluded-report-table td {
+            border: 0.5pt solid #000000;
+            padding: 4pt 5pt;
+            font-family: 'Times New Roman', Times, serif;
+            font-size: 9.5pt;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="Section1">${docHtml}</div>
+      </body>
+    </html>
+  `;
+
+  downloadHtmlBlobFile(wordHtml, 'application/msword', fileName);
+}
+
+/**
+ * Xuất file PDF (.pdf) Danh sách tài sản không in tem kiểm kê (có thể tải về hoặc mở tab xem trực tiếp)
+ */
+export async function exportExcludedAssetsToPdf({
+  excludedAssets = [],
+  scopeLabel = 'Toàn trường',
+  inventoryYear = getDefaultInventoryYear(),
+  timeText = '',
+  fileName = 'Danh_Sach_Tai_San_Khong_In_Tem.pdf',
+  openInNewTab = false
+}) {
+  if (!excludedAssets || excludedAssets.length === 0) return;
+
+  const rows = buildExcludedAssetsRows(excludedAssets);
+  const totalQty = rows.reduce((sum, r) => sum + r.qty, 0);
+  const yearNum = Number(inventoryYear) || getDefaultInventoryYear();
+  const displayTime = cleanText(timeText) || formatInventoryTimestamp(yearNum);
+
+  const { regularBase64, boldBase64 } = await loadVietnameseSerifFonts();
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true
+  });
+
+  const FONT_FAMILY = 'TimesVN';
+  doc.addFileToVFS('Tinos-Regular.ttf', regularBase64);
+  doc.addFont('Tinos-Regular.ttf', FONT_FAMILY, 'normal');
+  doc.addFileToVFS('Tinos-Bold.ttf', boldBase64);
+  doc.addFont('Tinos-Bold.ttf', FONT_FAMILY, 'bold');
+
+  const pageW = 210;
+  const pageH = 297;
+  const marginX = 12;
+  const marginTop = 12;
+  const marginBottom = 14;
+  const contentW = pageW - marginX * 2; // 186 mm
+
+  const columns = [
+    { label: 'STT', width: 10, align: 'center', field: 'stt' },
+    { label: 'Mã TS', width: 26, align: 'left', field: 'code' },
+    { label: 'Tên tài sản', width: 52, align: 'left', field: 'name', bold: true },
+    { label: 'Đơn vị / Khoa', width: 30, align: 'left', field: 'departmentName' },
+    { label: 'Vị trí / Phòng', width: 28, align: 'left', field: 'locationPath' },
+    { label: 'SL', width: 10, align: 'center', field: 'qty', bold: true },
+    { label: 'Lý do không in', width: 30, align: 'left', field: 'reason' }
+  ];
+
+  // Tiêu đề trang đầu
+  doc.setTextColor(0, 0, 0);
+  doc.setFont(FONT_FAMILY, 'bold');
+  doc.setFontSize(9.5);
+  doc.text('TRƯỜNG CAO ĐẲNG BÁCH KHOA NAM SÀI GÒN', marginX, marginTop + 3);
+  doc.setFont(FONT_FAMILY, 'normal');
+  doc.setFontSize(9);
+  doc.text('PHÒNG QUẢN TRỊ THIẾT BỊ - CƠ SỞ VẬT CHẤT', marginX, marginTop + 7.5);
+
+  doc.setFont(FONT_FAMILY, 'bold');
+  doc.setFontSize(9.5);
+  doc.text('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', pageW - marginX, marginTop + 3, { align: 'right' });
+  doc.setFontSize(9);
+  doc.text('Độc lập - Tự do - Hạnh phúc', pageW - marginX - 18, marginTop + 7.5, { align: 'center' });
+
+  doc.setFont(FONT_FAMILY, 'bold');
+  doc.setFontSize(12.5);
+  doc.text(`DANH SÁCH TÀI SẢN KHÔNG IN TEM KIỂM KÊ NĂM ${yearNum}`, pageW / 2, marginTop + 17, { align: 'center' });
+
+  doc.setFont(FONT_FAMILY, 'normal');
+  doc.setFontSize(9.5);
+  const subtitleText = `Phạm vi: ${scopeLabel || 'Toàn trường'}  |  Thời điểm: ${displayTime}  |  Tổng: ${rows.length} danh mục (${totalQty} tài sản)`;
+  const subtitleLines = doc.splitTextToSize(subtitleText, contentW);
+  subtitleLines.forEach((line, i) => {
+    doc.text(line, pageW / 2, marginTop + 22.5 + i * 4.2, { align: 'center' });
+  });
+
+  let curY = marginTop + 23.5 + subtitleLines.length * 4.2;
+  const headerRowH = 7.5;
+  const lineStepMm = 3.7;
+  const cellPadX = 1.6;
+  const cellPadY = 1.8;
+
+  const drawTableHeader = (y) => {
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(51, 65, 85);
+    doc.setLineWidth(0.25);
+    let x = marginX;
+    doc.setFont(FONT_FAMILY, 'bold');
+    doc.setFontSize(8.5);
+    columns.forEach(col => {
+      doc.rect(x, y, col.width, headerRowH, 'FD');
+      const textX = col.align === 'center' ? x + col.width / 2 : x + cellPadX;
+      doc.text(col.label, textX, y + headerRowH / 2 + 1.1, {
+        align: col.align === 'center' ? 'center' : 'left'
+      });
+      x += col.width;
+    });
+    return y + headerRowH;
+  };
+
+  curY = drawTableHeader(curY);
+
+  doc.setLineWidth(0.2);
+  doc.setDrawColor(71, 85, 105);
+
+  rows.forEach(row => {
+    const cellLayouts = columns.map(col => {
+      doc.setFont(FONT_FAMILY, col.bold ? 'bold' : 'normal');
+      doc.setFontSize(8.3);
+      const rawVal = String(row[col.field] ?? '');
+      const wrapped = doc.splitTextToSize(rawVal, col.width - cellPadX * 2);
+      return { col, lines: wrapped.length > 0 ? wrapped : [''] };
+    });
+
+    const maxLines = Math.max(...cellLayouts.map(c => c.lines.length));
+    const rowH = Math.max(6.8, cellPadY * 2 + maxLines * lineStepMm - 0.6);
+
+    if (curY + rowH > pageH - marginBottom) {
+      doc.addPage();
+      curY = drawTableHeader(marginTop);
+      doc.setLineWidth(0.2);
+      doc.setDrawColor(71, 85, 105);
+    }
+
+    let x = marginX;
+    cellLayouts.forEach(({ col, lines }) => {
+      doc.rect(x, curY, col.width, rowH);
+      doc.setFont(FONT_FAMILY, col.bold ? 'bold' : 'normal');
+      doc.setFontSize(8.3);
+      const totalTextH = lines.length * lineStepMm;
+      const startTextY = curY + (rowH - totalTextH) / 2 + 2.7;
+      lines.forEach((line, lIdx) => {
+        const textX = col.align === 'center' ? x + col.width / 2 : x + cellPadX;
+        doc.text(line, textX, startTextY + lIdx * lineStepMm, {
+          align: col.align === 'center' ? 'center' : 'left'
+        });
+      });
+      x += col.width;
+    });
+
+    curY += rowH;
+  });
+
+  // Hàng tổng cộng cuối bảng
+  const summaryH = 7.5;
+  if (curY + summaryH > pageH - marginBottom) {
+    doc.addPage();
+    curY = marginTop;
+  }
+  const labelW = columns.slice(0, 5).reduce((s, c) => s + c.width, 0);
+  const qtyCol = columns[5];
+  const reasonCol = columns[6];
+
+  doc.setFillColor(248, 250, 252);
+  doc.setFont(FONT_FAMILY, 'bold');
+  doc.setFontSize(8.6);
+  doc.rect(marginX, curY, labelW, summaryH, 'FD');
+  doc.text(`TỔNG CỘNG (${rows.length} danh mục)`, marginX + labelW - cellPadX, curY + 5, { align: 'right' });
+
+  doc.rect(marginX + labelW, curY, qtyCol.width, summaryH, 'FD');
+  doc.text(String(totalQty), marginX + labelW + qtyCol.width / 2, curY + 5, { align: 'center' });
+
+  doc.rect(marginX + labelW + qtyCol.width, curY, reasonCol.width, summaryH, 'FD');
+
+  // Đánh số thứ tự trang ở góc dưới bên tay phải
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont(FONT_FAMILY, 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(0, 0, 0);
+    doc.text(`Trang ${p} / ${totalPages}`, pageW - marginX, pageH - 5.5, { align: 'right' });
+  }
+
+  if (openInNewTab) {
+    const blobUrl = doc.output('bloburl');
+    const win = window.open(blobUrl, '_blank', 'noopener');
+    if (!win) {
+      doc.save(fileName);
+    }
+    return;
   }
 
   doc.save(fileName);
