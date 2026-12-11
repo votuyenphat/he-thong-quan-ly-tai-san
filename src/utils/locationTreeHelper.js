@@ -3,9 +3,11 @@ import {
   removeVietnameseDiacritics,
   canonicalCondition,
   canonicalStatus,
+  getFloorSortKey,
   sortLocationNodes,
   deduplicateAndMergeLocationTree
 } from './normalize.js';
+import { isAssetActiveInCatalog } from './c53LedgerHelper.js';
 import { Building, Layers, MapPin, DoorOpen } from 'lucide-react';
 
 // Level hierarchy definitions
@@ -143,7 +145,9 @@ export function buildEffectiveLocationTree(locations, assets) {
   const assetList = assets || [];
 
   for (let i = 0; i < assetList.length; i++) {
-    const rawLoc = assetList[i]?.locationPath;
+    const asset = assetList[i];
+    if (!isAssetActiveInCatalog(asset)) continue;
+    const rawLoc = asset?.locationPath;
     if (!rawLoc || typeof rawLoc !== 'string' || seenRawPaths.has(rawLoc)) continue;
     seenRawPaths.add(rawLoc);
     if (isUnassignedLocationPath(rawLoc)) continue;
@@ -207,10 +211,11 @@ export function buildLocationAssetIndex(assets) {
   const unassignedAssets = [];
   const searchMeta = new WeakMap();
   const list = Array.isArray(assets) ? assets : [];
+  let assignedCount = 0;
 
   for (let i = 0; i < list.length; i++) {
     const asset = list[i];
-    if (!asset) continue;
+    if (!isAssetActiveInCatalog(asset)) continue;
 
     // Lưu sẵn chuỗi tìm kiếm & phân loại chữ thường để bộ lọc chạy tức thì trên mỗi phím gõ
     searchMeta.set(asset, {
@@ -227,6 +232,12 @@ export function buildLocationAssetIndex(assets) {
     }
 
     const parts = parseLocationParts(asset.locationPath);
+    if (parts.length === 0) {
+      unassignedAssets.push(asset);
+      continue;
+    }
+
+    assignedCount++;
     let prefix = '';
     for (let j = 0; j < parts.length; j++) {
       const partLower = parts[j].toLowerCase();
@@ -248,10 +259,421 @@ export function buildLocationAssetIndex(assets) {
     assetsByPath,
     unassignedAssets,
     unassignedCount: unassignedAssets.length,
-    assignedCount: list.length - unassignedAssets.length,
+    assignedCount,
     searchMeta
   };
 }
 
 // Re-export deduplicateAndMergeLocationTree for convenience if needed
 export { deduplicateAndMergeLocationTree };
+
+function extractAreaIdentifier(areaName = '') {
+  const clean = cleanText(areaName);
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  const m = lower.match(/^(?:khu|tòa nhà|toa nha|tòa|toa|block|dãy|day|nhà|nha)\s+([a-z0-9]+)(?=$|[\s\-–(])/i);
+  if (m) return m[1].toUpperCase();
+  const compact = lower.match(/^(?:khu|tòa|toa|block|dãy|day)([a-z]\d?|\d+[a-z]?)$/i);
+  if (compact) return compact[1].toUpperCase();
+  if (/^[a-z]\d?$/i.test(clean)) return clean.toUpperCase();
+  return '';
+}
+
+function formatNewAreaName(areaToken, siblingAreas = []) {
+  const tokenUpper = cleanText(areaToken).toUpperCase();
+  for (let i = 0; i < siblingAreas.length; i++) {
+    const sibName = cleanText(siblingAreas[i]?.name);
+    const m = sibName.match(/^(khu|tòa nhà|toa nha|tòa|toa|block|dãy|day)\s+[a-z0-9]+/i);
+    if (m) {
+      return `${m[1]} ${tokenUpper}`;
+    }
+  }
+  return `KHU ${tokenUpper}`;
+}
+
+function formatNewFloorName(floorKey, campusNode) {
+  const areas = Array.isArray(campusNode?.children) ? campusNode.children : [];
+  let sampleFloorName = '';
+
+  // Ưu tiên tái sử dụng đúng tên tầng cùng cấp (VD: TẦNG TRỆT, Tầng 2) đã tồn tại ở các khu khác trong cùng cơ sở
+  for (let i = 0; i < areas.length; i++) {
+    const floors = Array.isArray(areas[i]?.children) ? areas[i].children : [];
+    for (let j = 0; j < floors.length; j++) {
+      const fName = cleanText(floors[j]?.name);
+      if (!fName) continue;
+      if (!sampleFloorName) sampleFloorName = fName;
+      if (getFloorSortKey(fName) === floorKey) {
+        return fName;
+      }
+    }
+  }
+
+  const isUpperStyle = sampleFloorName
+    ? sampleFloorName === sampleFloorName.toUpperCase() && /[A-ZÀ-Ỹ]/.test(sampleFloorName)
+    : true;
+  const usesLau = /^lầu\b|^lau\b/i.test(sampleFloorName);
+
+  if (floorKey === 0) return isUpperStyle ? 'TẦNG TRỆT' : 'Tầng trệt';
+  if (floorKey === 0.5) return isUpperStyle ? 'TẦNG LỬNG' : 'Tầng lửng';
+  if (floorKey === 999) return isUpperStyle ? 'SÂN THƯỢNG' : 'Sân thượng';
+  if (floorKey < 0) {
+    const hamNum = Math.max(1, floorKey + 100);
+    if (hamNum === 1) return isUpperStyle ? 'TẦNG HẦM' : 'Tầng hầm';
+    return isUpperStyle ? `TẦNG HẦM ${hamNum}` : `Tầng hầm ${hamNum}`;
+  }
+  const prefix = usesLau
+    ? (isUpperStyle ? 'LẦU' : 'Lầu')
+    : (isUpperStyle ? 'TẦNG' : 'Tầng');
+  return `${prefix} ${floorKey}`;
+}
+
+/**
+ * Thu thập toàn bộ danh sách đường dẫn cha hợp lệ cho một node ở độ sâu targetDepth
+ * (VD: depth=3 Phòng -> liệt kê toàn bộ Tầng; depth=2 Tầng -> liệt kê toàn bộ Khu; depth=1 Khu -> liệt kê toàn bộ Cơ sở)
+ */
+export function collectLocationParentOptions(tree, targetDepth, excludeFullPath = '') {
+  if (!Array.isArray(tree) || targetDepth <= 0) return [];
+  const wantedDepth = targetDepth - 1;
+  const excludeNorm = excludeFullPath ? normalizeLocationPath(excludeFullPath) : '';
+  const options = [];
+
+  const traverse = (nodes, parentPath, depth) => {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (!node?.name) continue;
+      const fullPath = parentPath ? `${parentPath} > ${node.name}` : node.name;
+      const norm = normalizeLocationPath(fullPath);
+
+      // Không cho phép chọn chính node đang sửa hoặc cấp con của nó làm cha
+      if (excludeNorm && (norm === excludeNorm || norm.startsWith(`${excludeNorm} > `))) {
+        continue;
+      }
+
+      if (depth === wantedDepth) {
+        options.push(fullPath);
+      } else if (depth < wantedDepth && Array.isArray(node.children) && node.children.length > 0) {
+        traverse(node.children, fullPath, depth + 1);
+      }
+    }
+  };
+
+  traverse(tree, '', 0);
+  return options;
+}
+
+/**
+ * Tự động suy luận vị trí đích mới (Khu / Tầng) khi người dùng đổi tên node trên cây vị trí.
+ * Hỗ trợ:
+ * 1. Nhập trực tiếp đường dẫn đầy đủ có dấu ">" (VD: "Cơ sở 1 > KHU D > TẦNG TRỆT > D0.4")
+ * 2. Đổi tên phòng theo mã chuẩn Khu + Tầng (VD: "D0.4" -> KHU D > TẦNG TRỆT, "B2.05" -> KHU B > TẦNG 2, "A101" -> KHU A > TẦNG 1)
+ * 3. Đổi tên phòng có ghi rõ Khu/Tầng trong tên (VD: "Hành lang Tầng 2 Khu B" -> KHU B > TẦNG 2)
+ */
+export function inferTargetLocationChange(rawInputName, currentFullPath, depth, effectiveTree = []) {
+  const cleanInput = cleanText(rawInputName);
+  const currentParts = parseLocationParts(currentFullPath);
+  const currentParentPath = currentParts.length > 1 ? currentParts.slice(0, -1).join(' > ') : '';
+
+  const fallbackResult = {
+    resolvedName: cleanInput,
+    targetParentPath: currentParentPath,
+    currentParentPath,
+    willMove: false,
+    willCreateParents: [],
+    reason: ''
+  };
+
+  if (!cleanInput || depth <= 0) {
+    return fallbackResult;
+  }
+
+  // Kiểm tra sự tồn tại của từng cấp cha trên cây hiện hành
+  const findMissingParentSegments = (targetParentPathStr) => {
+    const segs = parseLocationParts(targetParentPathStr);
+    const missing = [];
+    let level = Array.isArray(effectiveTree) ? effectiveTree : [];
+    for (let i = 0; i < segs.length; i++) {
+      const segLower = segs[i].toLowerCase();
+      const matched = level.find(n => cleanText(n?.name).toLowerCase() === segLower);
+      if (!matched) {
+        missing.push(...segs.slice(i));
+        break;
+      }
+      level = Array.isArray(matched.children) ? matched.children : [];
+    }
+    return missing;
+  };
+
+  // Trường hợp 1: Người dùng gõ/dán trực tiếp đường dẫn phân cấp chứa dấu ">"
+  if (cleanInput.includes('>')) {
+    const typedParts = parseLocationParts(cleanInput);
+    if (typedParts.length >= 2) {
+      const resolvedName = typedParts[typedParts.length - 1];
+      const typedAncestors = typedParts.slice(0, -1);
+      const keepPrefixCount = Math.max(0, depth - typedAncestors.length);
+      const mergedAncestors = [
+        ...currentParts.slice(0, keepPrefixCount),
+        ...typedAncestors
+      ].slice(0, depth);
+      const targetParentPath = mergedAncestors.join(' > ');
+      const willMove = normalizeLocationPath(targetParentPath) !== normalizeLocationPath(currentParentPath);
+      return {
+        resolvedName,
+        targetParentPath,
+        currentParentPath,
+        willMove,
+        willCreateParents: willMove ? findMissingParentSegments(targetParentPath) : [],
+        reason: willMove ? 'Theo đường dẫn đã nhập' : ''
+      };
+    }
+  }
+
+  // Trường hợp 2: Tự động suy luận Khu & Tầng khi đổi tên cấp PHÒNG (depth === 3)
+  if (depth === 3 && currentParts.length >= 4) {
+    const campusName = currentParts[0];
+    const currentAreaName = currentParts[1];
+    const currentFloorName = currentParts[2];
+
+    const campusNode = (effectiveTree || []).find(
+      c => cleanText(c?.name).toLowerCase() === campusName.toLowerCase()
+    );
+    const siblingAreas = Array.isArray(campusNode?.children) ? campusNode.children : [];
+
+    let detectedAreaToken = '';
+    let detectedFloorKey = null;
+
+    // 2a. Nhận diện mã phòng có ký tự Khu + số Tầng kèm dấu phân cách: D0.4, A1.23B, Lab C4.02, P.D0.4, B2-01
+    const dottedCodeMatch = cleanInput.match(
+      /(?:^|[\s(.])([A-Za-z])(\d{1,2})[.\-_]\d+[A-Za-z0-9]*(?=$|[\s),;:/-])/i
+    );
+    if (dottedCodeMatch) {
+      const letter = dottedCodeMatch[1].toUpperCase();
+      const floorNum = parseInt(dottedCodeMatch[2], 10);
+      if (!Number.isNaN(floorNum) && floorNum >= 0 && floorNum <= 30) {
+        const hasMatchingAreaForLetter = siblingAreas.some(a => extractAreaIdentifier(a?.name) === letter);
+        if (letter !== 'P' || hasMatchingAreaForLetter) {
+          detectedAreaToken = letter;
+        }
+        detectedFloorKey = floorNum;
+      }
+    }
+
+    // 2b. Nhận diện mã phòng 3 chữ số có chữ cái đầu: A101, B205, D004, Phòng A101
+    if (!detectedAreaToken && detectedFloorKey === null) {
+      const threeDigitCodeMatch = cleanInput.match(
+        /(?:^|[\s(.])([A-Za-z])(\d)\d{2}[A-Za-z]?(?=$|[\s),;:/-])/i
+      );
+      if (threeDigitCodeMatch) {
+        const letter = threeDigitCodeMatch[1].toUpperCase();
+        const floorNum = parseInt(threeDigitCodeMatch[2], 10);
+        const hasMatchingAreaForLetter = siblingAreas.some(a => extractAreaIdentifier(a?.name) === letter);
+        if (letter !== 'P' || hasMatchingAreaForLetter) {
+          detectedAreaToken = letter;
+        }
+        detectedFloorKey = floorNum;
+      }
+    }
+
+    // 2c. Nhận diện từ khóa tường minh trong tên phòng: "KHU B", "TẦNG 2", "TẦNG TRỆT", "SÂN THƯỢNG"...
+    if (!detectedAreaToken) {
+      const explicitAreaMatch = cleanInput.match(
+        /\b(?:khu|tòa nhà|toa nha|tòa|toa|block|dãy|day)\s+([a-z]\d?|\d+[a-z]?)(?=$|[\s,.)/-])/i
+      );
+      if (explicitAreaMatch) {
+        detectedAreaToken = explicitAreaMatch[1].toUpperCase();
+      }
+    }
+
+    if (detectedFloorKey === null) {
+      const explicitFloorMatch = cleanInput.match(
+        /\b(?:tầng|tang|lầu|lau)\s*(trệt|tret|hầm(?:\s*\d+)?|ham(?:\s*\d+)?|lửng|lung|thượng|thuong|g|\d{1,2})(?=$|[\s,.)/-])/i
+      );
+      if (explicitFloorMatch) {
+        const floorPhrase = `tầng ${explicitFloorMatch[1]}`;
+        detectedFloorKey = getFloorSortKey(floorPhrase);
+      } else if (/\bsân\s*thượng\b|\bsan\s*thuong\b/i.test(cleanInput)) {
+        detectedFloorKey = 999;
+      }
+    }
+
+    // 2d. Nhận diện số phòng 3 chữ số thuần (VD: "205", "P.205", "Phòng 301") -> đổi tầng trong cùng Khu
+    if (!detectedAreaToken && detectedFloorKey === null) {
+      const pureThreeDigit = cleanInput.match(
+        /(?:^|[\s(.])(?:phòng|phong|p\.?)?\s*(\d)\d{2}[A-Za-z]?(?=$|[\s),;:/-])/i
+      );
+      if (pureThreeDigit) {
+        detectedFloorKey = parseInt(pureThreeDigit[1], 10);
+      }
+    }
+
+    if (!detectedAreaToken && detectedFloorKey === null) {
+      return fallbackResult;
+    }
+
+    // Xác định tên Khu đích (khớp với Khu sẵn có trong cơ sở hoặc tạo tên chuẩn theo phong cách cơ sở)
+    let resolvedAreaNode = null;
+    let resolvedAreaName = currentAreaName;
+    if (detectedAreaToken) {
+      resolvedAreaNode = siblingAreas.find(a => extractAreaIdentifier(a?.name) === detectedAreaToken) || null;
+      resolvedAreaName = resolvedAreaNode
+        ? cleanText(resolvedAreaNode.name)
+        : formatNewAreaName(detectedAreaToken, siblingAreas);
+    } else {
+      resolvedAreaNode = siblingAreas.find(
+        a => cleanText(a?.name).toLowerCase() === currentAreaName.toLowerCase()
+      ) || null;
+    }
+
+    // Xác định tên Tầng đích trong Khu đích
+    let resolvedFloorName = currentFloorName;
+    if (detectedFloorKey !== null) {
+      const areaFloors = Array.isArray(resolvedAreaNode?.children) ? resolvedAreaNode.children : [];
+      const matchedFloor = areaFloors.find(f => getFloorSortKey(f?.name) === detectedFloorKey);
+      resolvedFloorName = matchedFloor
+        ? cleanText(matchedFloor.name)
+        : formatNewFloorName(detectedFloorKey, campusNode);
+    } else if (resolvedAreaNode && cleanText(resolvedAreaName).toLowerCase() !== currentAreaName.toLowerCase()) {
+      // Nếu chỉ đổi Khu (giữ cùng bậc tầng), cố gắng khớp tên tầng cùng bậc bên Khu mới
+      const curFloorRank = getFloorSortKey(currentFloorName);
+      const areaFloors = Array.isArray(resolvedAreaNode.children) ? resolvedAreaNode.children : [];
+      const matchedFloor = areaFloors.find(f => getFloorSortKey(f?.name) === curFloorRank);
+      if (matchedFloor) {
+        resolvedFloorName = cleanText(matchedFloor.name);
+      }
+    }
+
+    const targetParentPath = `${campusName} > ${resolvedAreaName} > ${resolvedFloorName}`;
+    const willMove = normalizeLocationPath(targetParentPath) !== normalizeLocationPath(currentParentPath);
+
+    return {
+      resolvedName: cleanInput,
+      targetParentPath,
+      currentParentPath,
+      willMove,
+      willCreateParents: willMove ? findMissingParentSegments(targetParentPath) : [],
+      reason: willMove ? `Tự động nhận diện từ tên "${cleanInput}"` : ''
+    };
+  }
+
+  return fallbackResult;
+}
+
+/**
+ * Đổi tên và/hoặc di chuyển một node vị trí (kèm toàn bộ nhánh con) sang đường dẫn cha mới.
+ * Tự động tạo các cấp cha trung gian (Cơ sở / Khu / Tầng) nếu nhánh đích chưa tồn tại,
+ * đồng thời gộp trùng và sắp xếp lại toàn bộ cây.
+ */
+export function moveOrRenameNodeInTree(tree, id, oldFullPath, { newName, newCode, targetParentPath } = {}) {
+  const cleanNewName = cleanText(newName);
+  if (!cleanNewName) return null;
+
+  const targetOldNorm = oldFullPath ? normalizeLocationPath(oldFullPath) : '';
+  let extractedNode = null;
+  let matchedOldFullPath = cleanText(oldFullPath);
+  let originalParentPath = '';
+
+  const extractTarget = (nodes, ancestorPath = '') => {
+    const kept = [];
+    for (let i = 0; i < (nodes || []).length; i++) {
+      const node = nodes[i];
+      if (!node) continue;
+      const curFullPath = ancestorPath ? `${ancestorPath} > ${node.name}` : node.name;
+      const isTarget = targetOldNorm
+        ? normalizeLocationPath(curFullPath) === targetOldNorm
+        : node.id === id;
+
+      if (isTarget && !extractedNode) {
+        extractedNode = node;
+        matchedOldFullPath = curFullPath;
+        originalParentPath = ancestorPath;
+        continue;
+      }
+
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        kept.push({
+          ...node,
+          children: extractTarget(node.children, curFullPath)
+        });
+      } else {
+        kept.push(node);
+      }
+    }
+    return kept;
+  };
+
+  const treeWithoutTarget = extractTarget(tree || [], '');
+  if (!extractedNode) return null;
+
+  const resolvedParentPath = targetParentPath !== undefined && targetParentPath !== null
+    ? parseLocationParts(targetParentPath).join(' > ')
+    : originalParentPath;
+
+  const oldNorm = normalizeLocationPath(matchedOldFullPath);
+  const newParentNorm = normalizeLocationPath(resolvedParentPath);
+
+  // Chống vòng lặp: không cho phép di chuyển một nhánh vào bên trong chính nó hoặc cấp con của nó
+  if (oldNorm && newParentNorm && (newParentNorm === oldNorm || newParentNorm.startsWith(`${oldNorm} > `))) {
+    return null;
+  }
+
+  const updatedNode = {
+    ...extractedNode,
+    name: cleanNewName,
+    code: newCode !== undefined ? cleanText(newCode) : extractedNode.code
+  };
+
+  const computedNewFullPath = resolvedParentPath
+    ? `${resolvedParentPath} > ${cleanNewName}`
+    : cleanNewName;
+
+  const parentSegments = parseLocationParts(resolvedParentPath);
+
+  // Chèn node vào đúng nhánh đích, tự động tạo các cấp trung gian nếu chưa có
+  const insertAtParentSegments = (nodes, segs, depth = 0, ancestorPath = '') => {
+    if (segs.length === 0) {
+      return [...(nodes || []), updatedNode];
+    }
+
+    const head = segs[0];
+    const rest = segs.slice(1);
+    const headLower = head.toLowerCase();
+    const curPath = ancestorPath ? `${ancestorPath} > ${head}` : head;
+
+    let found = false;
+    const mapped = (nodes || []).map(node => {
+      if (cleanText(node?.name).toLowerCase() === headLower) {
+        found = true;
+        return {
+          ...node,
+          children: insertAtParentSegments(node.children || [], rest, depth + 1, curPath)
+        };
+      }
+      return node;
+    });
+
+    if (found) return mapped;
+
+    const safeId = `loc-${removeVietnameseDiacritics(curPath).toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+    const levelInfo = LEVEL_TYPES[Math.min(depth, 3)] || LEVEL_TYPES[3];
+    const createdAncestor = {
+      id: safeId,
+      name: head,
+      code: head.slice(0, 10).toUpperCase(),
+      type: levelInfo.type,
+      children: insertAtParentSegments([], rest, depth + 1, curPath)
+    };
+
+    return [...mapped, createdAncestor];
+  };
+
+  const rawNextTree = insertAtParentSegments(treeWithoutTarget, parentSegments, 0, '');
+  const nextTree = deduplicateAndMergeLocationTree(rawNextTree);
+  const moved = normalizeLocationPath(originalParentPath) !== newParentNorm;
+
+  return {
+    nextTree,
+    oldFullPath: matchedOldFullPath,
+    newFullPath: computedNewFullPath,
+    newName: cleanNewName,
+    moved
+  };
+}
