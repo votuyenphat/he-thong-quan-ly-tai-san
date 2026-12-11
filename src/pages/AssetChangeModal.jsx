@@ -6,15 +6,18 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Modal from '../components/common/Modal';
 import LocationTreeSelector from '../components/common/LocationTreeSelector';
 import { useAssets } from '../context/AssetContext';
+import { useAuth } from '../context/AuthContext';
 import { getTodayISO, formatDateVN } from '../utils/c53LedgerHelper';
 import { formatShortLocation } from '../utils/inventorySlipHelper';
-import { cleanText } from '../utils/normalize';
+import { generateAssetCode, formatVND } from '../utils/formatters';
+import { cleanText, resolveValidYear } from '../utils/normalize';
 import {
   ArrowLeftRight,
   RotateCcw,
   FileX,
   PlusCircle,
   MinusCircle,
+  PackagePlus,
   Plus,
   Minus,
   Calendar,
@@ -23,20 +26,32 @@ import {
 } from 'lucide-react';
 
 const QUICK_INCREASE_OPTIONS = [1, 2, 3, 5, 10, 20, 50];
+const UNIT_SUGGESTIONS = ['Cái', 'Bộ', 'Chiếc', 'Máy', 'Thiết bị', 'Hệ thống', 'Quyển', 'm2'];
 
 const REASON_OPTIONS = [
   { id: 'Điều chuyển', label: 'Điều chuyển đi nơi khác (Chọn nhánh điều chuyển)', icon: ArrowLeftRight, color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe', direction: 'down' },
   { id: 'Thanh lý', label: 'Thanh lý tài sản', icon: FileX, color: '#dc2626', bg: '#fef2f2', border: '#fecaca', direction: 'down' },
   { id: 'Thu hồi', label: 'Thu hồi về kho quản lý', icon: RotateCcw, color: '#d97706', bg: '#fffbeb', border: '#fde68a', direction: 'down' },
   { id: 'Tăng bổ sung', label: 'Tăng số lượng (Trang bị thêm / Kiểm kê thừa)', icon: PlusCircle, color: '#059669', bg: '#ecfdf5', border: '#a7f3d0', direction: 'up' },
-  { id: 'Hủy / Giảm', label: 'Ghi giảm khác (Hư hỏng hủy bỏ / Thất lạc)', icon: MinusCircle, color: '#475569', bg: '#f8fafc', border: '#cbd5e1', direction: 'down' }
+  { id: 'Hủy / Giảm', label: 'Ghi giảm khác (Hư hỏng hủy bỏ / Thất lạc)', icon: MinusCircle, color: '#475569', bg: '#f8fafc', border: '#cbd5e1', direction: 'down' },
+  { id: 'Bổ sung tài sản mới', label: 'Bổ sung tài sản mới (Thêm mã TS mới vào sổ)', icon: PackagePlus, color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe', direction: 'new' }
 ];
 
 export default function AssetChangeModal({ isOpen, onClose, asset, initialReason = 'Điều chuyển' }) {
-  const { departments, applyAssetMovement } = useAssets();
+  const {
+    assets,
+    departments,
+    applyAssetMovement,
+    addAsset,
+    assetTypeOptions,
+    conditionOptions,
+    statusOptions
+  } = useAssets();
+  const { currentUser, permissions } = useAuth();
 
   const maxQty = Math.max(1, Number(asset?.quantity) || 1);
   const unit = cleanText(asset?.unit) || 'Cái';
+  const canCreateNewAsset = permissions?.canCreateAsset !== false;
 
   const [reasonType, setReasonType] = useState(initialReason);
   const [changeQty, setChangeQty] = useState('1');
@@ -48,13 +63,45 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
   const [liquidationMethod, setLiquidationMethod] = useState('Thanh lý theo quy định');
   const [note, setNote] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [newAssetForm, setNewAssetForm] = useState({
+    name: '',
+    type: assetTypeOptions[0] || 'Thiết bị CNTT',
+    brand: '',
+    unit: 'Cái',
+    cost: '',
+    importYear: '',
+    exportYear: '',
+    departmentId: '',
+    locationPath: '',
+    responsiblePerson: '',
+    currentUser: '',
+    condition: conditionOptions[0] || 'Tốt',
+    status: statusOptions[0] || 'Đang sử dụng'
+  });
 
   const departmentsRef = useRef(departments);
   departmentsRef.current = departments;
+  const initMetaRef = useRef({
+    assetTypeOptions,
+    conditionOptions,
+    statusOptions,
+    isSuperAdmin: permissions?.isSuperAdmin,
+    userDeptId: currentUser?.departmentId,
+    userName: currentUser?.name
+  });
+  initMetaRef.current = {
+    assetTypeOptions,
+    conditionOptions,
+    statusOptions,
+    isSuperAdmin: permissions?.isSuperAdmin,
+    userDeptId: currentUser?.departmentId,
+    userName: currentUser?.name
+  };
 
   useEffect(() => {
     if (isOpen && asset) {
       const initQty = Math.max(1, Number(asset.quantity) || 1);
+      const meta = initMetaRef.current;
       setReasonType(initialReason || 'Điều chuyển');
       setChangeQty('1');
       setTargetTotalDraft(String(initQty + 1));
@@ -67,12 +114,43 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
       setLiquidationMethod('Thanh lý theo quy định');
       setNote('');
       setErrorMsg('');
+
+      const initNewDeptId = meta.isSuperAdmin
+        ? (asset.departmentId || deptList[0]?.id || '')
+        : (meta.userDeptId || asset.departmentId || deptList[0]?.id || '');
+      const initNewDept = deptList.find(d => d.id === initNewDeptId);
+      const defaultResp = cleanText(asset.responsiblePerson) || cleanText(initNewDept?.manager) || cleanText(meta.userName);
+      setNewAssetForm({
+        name: '',
+        type: cleanText(asset.type) || meta.assetTypeOptions[0] || 'Thiết bị CNTT',
+        brand: '',
+        unit: cleanText(asset.unit) || 'Cái',
+        cost: '',
+        importYear: '',
+        exportYear: '',
+        departmentId: initNewDeptId,
+        locationPath: cleanText(asset.locationPath),
+        responsiblePerson: defaultResp,
+        currentUser: cleanText(asset.currentUser) || defaultResp,
+        condition: meta.conditionOptions[0] || 'Tốt',
+        status: meta.statusOptions[0] || 'Đang sử dụng'
+      });
     }
   }, [isOpen, asset?.id, initialReason]);
 
   const selectedToDept = useMemo(
     () => departments.find(d => d.id === toDeptId) || null,
     [departments, toDeptId]
+  );
+
+  const selectedNewDept = useMemo(
+    () => departments.find(d => d.id === newAssetForm.departmentId) || null,
+    [departments, newAssetForm.departmentId]
+  );
+
+  const previewNewCode = useMemo(
+    () => generateAssetCode('TS', assets),
+    [assets]
   );
 
   const handleToDeptChange = (e) => {
@@ -84,20 +162,38 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
     }
   };
 
+  const handleNewAssetDeptChange = (e) => {
+    const nextId = e.target.value;
+    const found = departments.find(d => d.id === nextId);
+    setNewAssetForm(prev => ({
+      ...prev,
+      departmentId: nextId,
+      responsiblePerson: found?.manager || prev.responsiblePerson,
+      currentUser: prev.currentUser || found?.manager || ''
+    }));
+  };
+
   if (!asset) return null;
 
   const isIncrease = reasonType === 'Tăng bổ sung';
+  const isNewAsset = reasonType === 'Bổ sung tài sản mới';
+  const isUnlimitedQty = isIncrease || isNewAsset;
+  const newUnit = cleanText(newAssetForm.unit) || 'Cái';
+  const activeUnit = isNewAsset ? newUnit : unit;
+
   const parsedChangeQty = Math.round(Number(changeQty));
-  const safeQty = isIncrease
+  const safeQty = isUnlimitedQty
     ? Math.max(1, Math.min(99999, Number.isFinite(parsedChangeQty) && parsedChangeQty > 0 ? parsedChangeQty : 1))
     : Math.max(1, Math.min(maxQty, Number.isFinite(parsedChangeQty) && parsedChangeQty > 0 ? parsedChangeQty : 1));
 
   const resultingActualQty = isIncrease ? maxQty + safeQty : maxQty - safeQty;
   const previewDiff = isIncrease ? `+${safeQty}` : `-${safeQty}`;
   const dateVN = formatDateVN(updateDate);
+  const newAssetCostNum = Math.max(0, Number(newAssetForm.cost) || 0);
+  const newAssetTotalCost = newAssetCostNum * safeQty;
 
   const applyQtyValue = (nextVal) => {
-    const clamped = isIncrease
+    const clamped = isUnlimitedQty
       ? Math.max(1, Math.min(99999, Math.round(Number(nextVal) || 1)))
       : Math.max(1, Math.min(maxQty, Math.round(Number(nextVal) || 1)));
     setChangeQty(String(clamped));
@@ -117,8 +213,8 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
       return;
     }
     let num = parseInt(digitsOnly, 10);
-    if (!isIncrease && num > maxQty) num = maxQty;
-    if (isIncrease && num > 99999) num = 99999;
+    if (!isUnlimitedQty && num > maxQty) num = maxQty;
+    if (isUnlimitedQty && num > 99999) num = 99999;
     setChangeQty(String(num));
     if (num >= 1) {
       setTargetTotalDraft(String(maxQty + num));
@@ -173,6 +269,9 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
     if (reasonType === 'Tăng bổ sung') {
       return `Tăng +${safeQty} ${unit} (${dateVN})${extra}`;
     }
+    if (reasonType === 'Bổ sung tài sản mới') {
+      return `Nhập bổ sung mới ${safeQty} ${newUnit} (${dateVN})${extra}`;
+    }
     return `Giảm ${safeQty} ${unit} (${dateVN})${extra}`;
   })();
 
@@ -191,13 +290,87 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
       return;
     }
 
-    if (!isIncrease && submittedQty > maxQty) {
+    if (!isUnlimitedQty && submittedQty > maxQty) {
       setErrorMsg(`Số lượng chuyển / giảm không được vượt quá số lượng hiện tại (${maxQty} ${unit})!`);
       return;
     }
 
     if (isIncrease && targetTotalDraft !== '' && parseInt(targetTotalDraft, 10) <= maxQty) {
       setErrorMsg(`Tổng số lượng mới phải lớn hơn số lượng hiện tại (${maxQty} ${unit})!`);
+      return;
+    }
+
+    if (isNewAsset) {
+      if (!canCreateNewAsset) {
+        setErrorMsg('Tài khoản của bạn chưa được cấp quyền bổ sung tài sản mới!');
+        return;
+      }
+      if (!cleanText(newAssetForm.name)) {
+        setErrorMsg('Vui lòng nhập tên tài sản mới!');
+        return;
+      }
+      const resolvedDeptId = newAssetForm.departmentId || asset.departmentId;
+      const resolvedDeptObj = departments.find(d => d.id === resolvedDeptId);
+      const resolvedDeptName = resolvedDeptObj?.name || asset.departmentName || '';
+      if (!resolvedDeptId && !resolvedDeptName) {
+        setErrorMsg('Vui lòng chọn Phòng/Khoa tiếp nhận tài sản mới!');
+        return;
+      }
+      if (!cleanText(newAssetForm.locationPath)) {
+        setErrorMsg('Vui lòng chọn vị trí cụ thể cho tài sản mới!');
+        return;
+      }
+
+      const rawImpYear = cleanText(newAssetForm.importYear);
+      const rawExpYear = cleanText(newAssetForm.exportYear);
+      const impYear = resolveValidYear(rawImpYear);
+      const explicitExpYear = resolveValidYear(rawExpYear);
+      if (rawImpYear && !impYear) {
+        setErrorMsg('Năm nhập kho phải là năm hợp lệ (4 chữ số từ 1900 đến 2100)!');
+        return;
+      }
+      if (rawExpYear && !explicitExpYear) {
+        setErrorMsg('Năm sử dụng (C53-HD) phải là năm hợp lệ (4 chữ số từ 1900 đến 2100)!');
+        return;
+      }
+
+      const expYear = explicitExpYear || impYear || null;
+      const c53UseYear = expYear ? String(expYear) : '';
+      const newCode = generateAssetCode('TS', assets);
+      const resolvedResp = cleanText(newAssetForm.responsiblePerson) || cleanText(resolvedDeptObj?.manager) || cleanText(currentUser?.name);
+      const resolvedUser = cleanText(newAssetForm.currentUser) || resolvedResp;
+
+      addAsset({
+        code: newCode,
+        qrValue: newCode,
+        name: cleanText(newAssetForm.name),
+        type: cleanText(newAssetForm.type) || assetTypeOptions[0] || 'Thiết bị CNTT',
+        brand: cleanText(newAssetForm.brand),
+        quantity: safeQty,
+        unit: newUnit,
+        cost: newAssetCostNum,
+        lifespanYears: null,
+        importYear: impYear,
+        purchaseYear: impYear,
+        exportYear: expYear,
+        c53UseYear,
+        purchaseDate: impYear ? `${impYear}-01-01` : '',
+        importDate: impYear ? `${impYear}-01-01` : '',
+        updateDate,
+        departmentId: resolvedDeptId,
+        departmentName: resolvedDeptName,
+        locationPath: cleanText(newAssetForm.locationPath),
+        responsiblePerson: resolvedResp,
+        currentUser: resolvedUser,
+        condition: cleanText(newAssetForm.condition) || conditionOptions[0] || 'Tốt',
+        status: cleanText(newAssetForm.status) || statusOptions[0] || 'Đang sử dụng',
+        fundingSource: 'Ngân sách Nhà nước cấp',
+        trainingSuitability: 'Phù hợp đào tạo',
+        maintenanceStatus: 'Bình thường',
+        notes: cleanText(note)
+      });
+
+      onClose();
       return;
     }
 
@@ -241,7 +414,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
           </button>
           <button type="button" className="btn btn-primary" onClick={handleSubmit}>
             <CheckCircle size={16} />
-            Xác nhận cập nhật & Đồng bộ Form C53-HD
+            {isNewAsset ? 'Thêm tài sản mới & Đồng bộ Form C53-HD' : 'Xác nhận cập nhật & Đồng bộ Form C53-HD'}
           </button>
         </>
       }
@@ -299,8 +472,16 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
 
           <div>
             <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>{isIncrease ? `Số lượng tăng thêm (${unit}) *` : `Số lượng chuyển / giảm (${unit}) *`}</span>
-              {isIncrease ? (
+              <span>
+                {isNewAsset
+                  ? `Số lượng tài sản mới (${activeUnit}) *`
+                  : (isIncrease ? `Số lượng tăng thêm (${unit}) *` : `Số lượng chuyển / giảm (${unit}) *`)}
+              </span>
+              {isNewAsset ? (
+                <span style={{ fontSize: '0.75rem', color: '#7c3aed', fontWeight: 700, fontFamily: 'monospace' }}>
+                  Mã dự kiến: {previewNewCode}
+                </span>
+              ) : isIncrease ? (
                 <span style={{ fontSize: '0.75rem', color: '#059669', fontWeight: 600 }}>
                   Sau tăng: <strong>{resultingActualQty} {unit}</strong>
                 </span>
@@ -346,7 +527,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => applyQtyValue(safeQty + 1)}
-                disabled={!isIncrease && safeQty >= maxQty}
+                disabled={!isUnlimitedQty && safeQty >= maxQty}
                 title="Tăng 1"
                 style={{
                   width: 36,
@@ -356,12 +537,12 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                   alignItems: 'center',
                   justifyContent: 'center',
                   flexShrink: 0,
-                  opacity: (!isIncrease && safeQty >= maxQty) ? 0.45 : 1
+                  opacity: (!isUnlimitedQty && safeQty >= maxQty) ? 0.45 : 1
                 }}
               >
                 <Plus size={15} />
               </button>
-              {!isIncrease && maxQty > 1 && (
+              {!isUnlimitedQty && maxQty > 1 && (
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -384,12 +565,17 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
             {REASON_OPTIONS.map(opt => {
               const Icon = opt.icon;
               const selected = reasonType === opt.id;
+              const isDisabledOption = opt.id === 'Bổ sung tài sản mới' && !canCreateNewAsset;
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  disabled={isDisabledOption}
+                  title={isDisabledOption ? 'Tài khoản chưa được cấp quyền thêm tài sản mới' : undefined}
                   onClick={() => {
+                    if (isDisabledOption) return;
                     setReasonType(opt.id);
+                    setErrorMsg('');
                     if (opt.direction === 'down' && Number(changeQty) > maxQty) {
                       setChangeQty(String(maxQty));
                       setTargetTotalDraft(String(maxQty + maxQty));
@@ -405,7 +591,8 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                     textAlign: 'left',
                     padding: '10px 12px',
                     borderRadius: 8,
-                    cursor: 'pointer',
+                    cursor: isDisabledOption ? 'not-allowed' : 'pointer',
+                    opacity: isDisabledOption ? 0.5 : 1,
                     border: selected ? `2px solid ${opt.color}` : '1px solid #e2e8f0',
                     background: selected ? opt.bg : '#ffffff',
                     color: selected ? opt.color : '#334155',
@@ -421,6 +608,225 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
             })}
           </div>
         </div>
+
+        {/* Nếu là BỔ SUNG TÀI SẢN MỚI -> nhập thông tin tài sản mới để thêm vào danh mục & Form C53-HD */}
+        {isNewAsset && (
+          <div style={{
+            background: '#f5f3ff',
+            border: '1px solid #ddd6fe',
+            borderRadius: 10,
+            padding: 14,
+            marginBottom: 16
+          }}>
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 8,
+              marginBottom: 12
+            }}>
+              <div style={{ fontWeight: 700, color: '#5b21b6', fontSize: '0.88rem' }}>
+                Thông tin tài sản mới bổ sung (*)
+              </div>
+              <span style={{
+                fontSize: '0.76rem',
+                fontWeight: 700,
+                color: '#6d28d9',
+                background: '#ede9fe',
+                padding: '3px 9px',
+                borderRadius: 999,
+                fontFamily: 'monospace'
+              }}>
+                Mã dự kiến: {previewNewCode}
+              </span>
+            </div>
+
+            <div className="form-grid-2" style={{ marginBottom: 12 }}>
+              <div>
+                <label className="form-label">Tên tài sản mới (*)</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={newAssetForm.name}
+                  onChange={(e) => {
+                    setNewAssetForm(prev => ({ ...prev, name: e.target.value }));
+                    setErrorMsg('');
+                  }}
+                  placeholder="VD: Máy tính để bàn Dell, Bàn làm việc..."
+                  required
+                />
+              </div>
+              <div>
+                <label className="form-label">Loại tài sản</label>
+                <select
+                  className="form-select"
+                  value={newAssetForm.type}
+                  onChange={(e) => setNewAssetForm(prev => ({ ...prev, type: e.target.value }))}
+                >
+                  {assetTypeOptions.map(opt => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="form-grid-2" style={{ marginBottom: 12 }}>
+              <div>
+                <label className="form-label">Nhãn hiệu / Hãng SX</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={newAssetForm.brand}
+                  onChange={(e) => setNewAssetForm(prev => ({ ...prev, brand: e.target.value }))}
+                  placeholder="VD: Dell, HP, Panasonic, Hòa Phát..."
+                />
+              </div>
+              <div>
+                <label className="form-label">Đơn vị tính</label>
+                <input
+                  type="text"
+                  list="asset-change-unit-suggestions"
+                  className="form-input"
+                  value={newAssetForm.unit}
+                  onChange={(e) => setNewAssetForm(prev => ({ ...prev, unit: e.target.value }))}
+                  placeholder="VD: Cái, Bộ, Chiếc..."
+                />
+                <datalist id="asset-change-unit-suggestions">
+                  {UNIT_SUGGESTIONS.map(u => (
+                    <option key={u} value={u} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="form-grid-2" style={{ marginBottom: 12 }}>
+              <div>
+                <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Đơn giá mua vào (VNĐ)</span>
+                  {newAssetTotalCost > 0 && (
+                    <span style={{ fontSize: '0.75rem', color: '#6d28d9', fontWeight: 700 }}>
+                      Thành tiền: {formatVND(newAssetTotalCost)}
+                    </span>
+                  )}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  className="form-input"
+                  value={newAssetForm.cost}
+                  onChange={(e) => setNewAssetForm(prev => ({ ...prev, cost: e.target.value }))}
+                  placeholder="VD: 15000000 (tùy chọn)"
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div>
+                  <label className="form-label">Năm nhập kho</label>
+                  <input
+                    type="number"
+                    min={1900}
+                    max={2100}
+                    className="form-input"
+                    value={newAssetForm.importYear}
+                    onChange={(e) => setNewAssetForm(prev => ({ ...prev, importYear: e.target.value }))}
+                    placeholder="VD: 2026"
+                  />
+                </div>
+                <div>
+                  <label className="form-label">Năm SD (C53-HD)</label>
+                  <input
+                    type="number"
+                    min={1900}
+                    max={2100}
+                    className="form-input"
+                    value={newAssetForm.exportYear}
+                    onChange={(e) => setNewAssetForm(prev => ({ ...prev, exportYear: e.target.value }))}
+                    placeholder="Trống = tự ẩn"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="form-grid-2" style={{ marginBottom: 12 }}>
+              <div>
+                <label className="form-label">Phòng / Khoa tiếp nhận (*)</label>
+                <select
+                  className="form-select"
+                  value={newAssetForm.departmentId}
+                  onChange={handleNewAssetDeptChange}
+                  disabled={!permissions?.isSuperAdmin}
+                  required
+                >
+                  <option value="">-- Chọn Phòng/Khoa --</option>
+                  {departments.map(d => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="form-label">Người chịu trách nhiệm</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={newAssetForm.responsiblePerson}
+                  onChange={(e) => setNewAssetForm(prev => ({ ...prev, responsiblePerson: e.target.value }))}
+                  placeholder="Họ tên cán bộ phụ trách..."
+                />
+              </div>
+            </div>
+
+            <LocationTreeSelector
+              label="Vị trí cụ thể (*)"
+              value={newAssetForm.locationPath}
+              onChange={(val) => {
+                setNewAssetForm(prev => ({ ...prev, locationPath: val }));
+                setErrorMsg('');
+              }}
+              placeholder="Nhấn mở sơ đồ cây 4 cấp để chọn Cơ sở > Khu > Tầng > Phòng..."
+              required
+              marginBottom={12}
+            />
+
+            <div className="form-grid-2">
+              <div>
+                <label className="form-label">Người sử dụng trực tiếp</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={newAssetForm.currentUser}
+                  onChange={(e) => setNewAssetForm(prev => ({ ...prev, currentUser: e.target.value }))}
+                  placeholder="Họ tên người sử dụng / Kho quản lý..."
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div>
+                  <label className="form-label">Tình trạng</label>
+                  <select
+                    className="form-select"
+                    value={newAssetForm.condition}
+                    onChange={(e) => setNewAssetForm(prev => ({ ...prev, condition: e.target.value }))}
+                  >
+                    {conditionOptions.map(opt => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="form-label">Trạng thái</label>
+                  <select
+                    className="form-select"
+                    value={newAssetForm.status}
+                    onChange={(e) => setNewAssetForm(prev => ({ ...prev, status: e.target.value }))}
+                  >
+                    {statusOptions.map(opt => (
+                      <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Nếu là TĂNG BỔ SUNG -> chọn nhanh số lượng tăng hoặc nhập tổng số lượng mới */}
         {isIncrease && (
@@ -586,7 +992,9 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
         {/* Ghi chú chi tiết */}
         <div style={{ marginBottom: 16 }}>
           <label className="form-label">
-            Ghi chú chi tiết lý do (Sẽ ghi vào cột GHI CHÚ trên Form C53-HD & Lịch sử tài sản)
+            {isNewAsset
+              ? 'Ghi chú tài sản mới (Lưu vào hồ sơ tài sản & lịch sử nhập mới)'
+              : 'Ghi chú chi tiết lý do (Sẽ ghi vào cột GHI CHÚ trên Form C53-HD & Lịch sử tài sản)'}
           </label>
           <input
             type="text"
@@ -598,7 +1006,9 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                 ? 'VD: Phục vụ giảng dạy học kỳ mới...'
                 : reasonType === 'Thanh lý'
                   ? 'VD: Hư hỏng nặng không khắc phục được...'
-                  : 'Nhập thêm chi tiết nếu cần...'
+                  : isNewAsset
+                    ? 'VD: Trang bị bổ sung phục vụ phòng thực hành...'
+                    : 'Nhập thêm chi tiết nếu cần...'
             }
           />
         </div>
@@ -616,20 +1026,40 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
             <ClipboardCheck size={16} />
             Xem trước cập nhật tự động trên Biên bản Kiểm kê (Mẫu C53-HD):
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
-            <div>
-              • Cột <strong>Theo kiểm kê</strong> (mới): <strong>{resultingActualQty} {unit}</strong>
-              {resultingActualQty === 0 && (
-                <span style={{ color: '#b91c1c', fontWeight: 700 }}> (Sang năm sau sẽ tự ẩn khỏi Form)</span>
-              )}
-            </div>
-            <div>
-              • Biến động <strong>Chênh lệch</strong>: <strong style={{ color: isIncrease ? '#15803d' : '#b91c1c' }}>{previewDiff} {unit}</strong>
-            </div>
-          </div>
-          <div style={{ marginTop: 6 }}>
-            • Nội dung cột <strong>GHI CHÚ</strong>: <em>"{previewNoteText}"</em>
-          </div>
+          {isNewAsset ? (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+                <div>
+                  • Dòng mới: <strong>{cleanText(newAssetForm.name) || '(Chưa nhập tên tài sản)'}</strong>{' '}
+                  <span style={{ fontFamily: 'monospace', color: '#6d28d9' }}>({previewNewCode})</span>
+                </div>
+                <div>
+                  • Cột <strong>Theo sổ KT / Kiểm kê</strong>: <strong style={{ color: '#6d28d9' }}>{safeQty} {newUnit}</strong> (Chênh lệch: <strong>0</strong>)
+                </div>
+              </div>
+              <div style={{ marginTop: 6 }}>
+                • Đơn vị / Vị trí: <strong>{selectedNewDept?.name || asset.departmentName || '---'}</strong> —{' '}
+                <em>{cleanText(newAssetForm.locationPath) || 'Chưa chọn vị trí'}</em>
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+                <div>
+                  • Cột <strong>Theo kiểm kê</strong> (mới): <strong>{resultingActualQty} {unit}</strong>
+                  {resultingActualQty === 0 && (
+                    <span style={{ color: '#b91c1c', fontWeight: 700 }}> (Sang năm sau sẽ tự ẩn khỏi Form)</span>
+                  )}
+                </div>
+                <div>
+                  • Biến động <strong>Chênh lệch</strong>: <strong style={{ color: isIncrease ? '#15803d' : '#b91c1c' }}>{previewDiff} {unit}</strong>
+                </div>
+              </div>
+              <div style={{ marginTop: 6 }}>
+                • Nội dung cột <strong>GHI CHÚ</strong>: <em>"{previewNoteText}"</em>
+              </div>
+            </>
+          )}
         </div>
       </form>
     </Modal>

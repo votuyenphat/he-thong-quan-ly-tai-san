@@ -9,6 +9,7 @@ import {
   ArrowLeftRight,
   RotateCcw,
   Trash2,
+  ArchiveRestore,
   FolderTree,
   MapPin,
   FileSpreadsheet,
@@ -18,21 +19,31 @@ import {
   ClipboardCheck,
   X
 } from 'lucide-react';
+import { isTrashEntryVisibleToUser } from '../../utils/trashHelper';
 
 export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }) {
   const { permissions, currentUser } = useAuth();
-  const { transfers = [], recalls = [], liquidations = [] } = useAssets();
+  const { transfers = [], recalls = [], liquidations = [], trash = [] } = useAssets();
   const [renderBackdrop, setRenderBackdrop] = useState(false);
   const [backdropClosing, setBackdropClosing] = useState(false);
 
+  const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
+
   const pendingCounts = useMemo(() => {
-    if (!permissions?.isSuperAdmin) return { transfer: 0, recall: 0, liquidation: 0 };
+    const visibleTrashCount = (trash || []).filter(entry =>
+      isTrashEntryVisibleToUser(entry, currentUser, isSuperAdmin)
+    ).length;
+
+    if (!isSuperAdmin) {
+      return { transfer: 0, recall: 0, liquidation: 0, trash: visibleTrashCount };
+    }
     return {
       transfer: transfers.filter(t => t.status === 'Chờ duyệt').length,
       recall: recalls.filter(r => r.status === 'Chờ duyệt').length,
-      liquidation: liquidations.filter(l => l.status === 'Đề nghị').length
+      liquidation: liquidations.filter(l => l.status === 'Đề nghị').length,
+      trash: visibleTrashCount
     };
-  }, [permissions?.isSuperAdmin, transfers, recalls, liquidations]);
+  }, [isSuperAdmin, currentUser, transfers, recalls, liquidations, trash]);
 
   useEffect(() => {
     if (mobileOpen) {
@@ -81,7 +92,8 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
       items: [
         { id: 'reports', label: 'Báo cáo (Excel / PDF)', icon: FileSpreadsheet, visible: true },
         { id: 'users', label: 'Tài khoản & Phân quyền', icon: Users, visible: permissions.isSuperAdmin },
-        { id: 'audit', label: 'Nhật ký Hệ thống', icon: History, visible: permissions.isSuperAdmin }
+        { id: 'audit', label: 'Nhật ký Hệ thống', icon: History, visible: permissions.isSuperAdmin },
+        { id: 'trash', label: 'Thùng rác', icon: ArchiveRestore, visible: permissions.isSuperAdmin || permissions.canDeleteAsset, badge: pendingCounts.trash || null }
       ]
     }
   ];

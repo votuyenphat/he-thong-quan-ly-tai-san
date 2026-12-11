@@ -17,6 +17,10 @@ import {
   loadSlipExclusionConfig,
   saveSlipExclusionConfig,
   evaluateSlipExclusion,
+  applyAssetsSlipExclusion,
+  areSlipExclusionConfigsEqual,
+  getSlipAssetKey,
+  filterAndSortAssetsByScope,
   formatFixedBoxAssetName,
   extractCampusFromLocation,
   formatShortLocation,
@@ -51,70 +55,99 @@ import {
   Plus,
   X,
   RotateCcw,
-  Search
+  Search,
+  Save,
+  CheckCircle2
 } from 'lucide-react';
 
 export default function InventorySlipGenerator() {
   const { assets = [], departments = [], inventorySessions = [], c53Config } = useAssets();
   const { currentUser, permissions } = useAuth();
 
-  // Bộ lọc tự động loại trừ các tài sản không in tem (tự lưu cấu hình vào trình duyệt)
+  // Bộ lọc tự động loại trừ các tài sản không in tem (bản đã lưu + bản đang chọn chỉnh sửa trước khi bấm Lưu lại)
   const [exclusionConfig, setExclusionConfig] = useState(() => loadSlipExclusionConfig());
+  const [draftExclusionConfig, setDraftExclusionConfig] = useState(() => loadSlipExclusionConfig());
   const [showExclusionPanel, setShowExclusionPanel] = useState(false);
-  const [exclusionPanelTab, setExclusionPanelTab] = useState('excluded'); // 'excluded' | 'included'
+  const [exclusionPanelTab, setExclusionPanelTab] = useState('all'); // 'all' | 'excluded' | 'included'
   const [customKeywordInput, setCustomKeywordInput] = useState('');
   const [assetFilterSearch, setAssetFilterSearch] = useState('');
+  const [lastSavedMessage, setLastSavedMessage] = useState('');
 
-  const updateExclusionConfig = (updater) => {
-    setExclusionConfig(prev => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      saveSlipExclusionConfig(next);
-      return next;
+  const hasUnsavedFilterChanges = useMemo(
+    () => !areSlipExclusionConfigsEqual(draftExclusionConfig, exclusionConfig),
+    [draftExclusionConfig, exclusionConfig]
+  );
+
+  const isCustomOrModifiedDefault = useMemo(
+    () => !areSlipExclusionConfigsEqual(draftExclusionConfig, DEFAULT_SLIP_EXCLUSION_CONFIG),
+    [draftExclusionConfig]
+  );
+
+  const handleToggleExclusionPanel = () => {
+    setShowExclusionPanel(prev => {
+      const nextOpen = !prev;
+      if (nextOpen) {
+        setDraftExclusionConfig(exclusionConfig);
+        setExclusionPanelTab('all');
+        setLastSavedMessage('');
+      }
+      return nextOpen;
     });
-    setCurrentPage(1);
   };
 
   const handleAddCustomKeyword = (e) => {
     e.preventDefault();
     const kw = cleanText(customKeywordInput);
     if (!kw) return;
-    updateExclusionConfig(prev => {
+    setDraftExclusionConfig(prev => {
       const exists = (prev.customKeywords || []).some(k => cleanText(k).toLowerCase() === kw.toLowerCase());
       if (exists) return prev;
       return { ...prev, customKeywords: [...(prev.customKeywords || []), kw] };
     });
+    setLastSavedMessage('');
     setCustomKeywordInput('');
   };
 
   const handleRemoveCustomKeyword = (kwToRemove) => {
-    updateExclusionConfig(prev => ({
+    setDraftExclusionConfig(prev => ({
       ...prev,
       customKeywords: (prev.customKeywords || []).filter(k => k !== kwToRemove)
     }));
+    setLastSavedMessage('');
   };
 
-  const handleForceIncludeAsset = (asset) => {
-    const key = cleanText(asset?.id || asset?.code);
-    if (!key) return;
-    updateExclusionConfig(prev => ({
-      ...prev,
-      forceExcludeIds: (prev.forceExcludeIds || []).filter(id => id !== key),
-      forceIncludeIds: Array.from(new Set([...(prev.forceIncludeIds || []), key]))
-    }));
+  const handleToggleAssetExclusion = (asset, shouldExclude) => {
+    if (!asset) return;
+    setDraftExclusionConfig(prev => applyAssetsSlipExclusion(prev, [asset], shouldExclude));
+    setLastSavedMessage('');
   };
 
-  const handleForceExcludeAsset = (asset) => {
-    const key = cleanText(asset?.id || asset?.code);
-    if (!key) return;
-    updateExclusionConfig(prev => ({
-      ...prev,
-      forceIncludeIds: (prev.forceIncludeIds || []).filter(id => id !== key),
-      forceExcludeIds: Array.from(new Set([...(prev.forceExcludeIds || []), key]))
-    }));
+  const handleBulkExcludeVisible = (assetsList, shouldExclude) => {
+    if (!assetsList || assetsList.length === 0) return;
+    setDraftExclusionConfig(prev => applyAssetsSlipExclusion(prev, assetsList, shouldExclude));
+    setLastSavedMessage('');
   };
 
   const handleResetExclusionConfig = () => {
-    updateExclusionConfig({ ...DEFAULT_SLIP_EXCLUSION_CONFIG });
+    setDraftExclusionConfig({ ...DEFAULT_SLIP_EXCLUSION_CONFIG });
+    setLastSavedMessage('');
+  };
+
+  const handleDiscardFilterChanges = () => {
+    setDraftExclusionConfig(exclusionConfig);
+    setLastSavedMessage('');
+  };
+
+  const handleSaveExclusionConfig = () => {
+    saveSlipExclusionConfig(draftExclusionConfig);
+    setExclusionConfig(draftExclusionConfig);
+    setCurrentPage(1);
+    const timeLabel = new Date().toLocaleTimeString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+    setLastSavedMessage(`Đã lưu cấu hình bộ lọc không in tem lúc ${timeLabel}.`);
   };
 
   // Tổng hợp danh sách lựa chọn "Vị trí cơ sở - Phòng/Khoa" từ dữ liệu hệ thống (tính số phiếu thực in sau lọc)
@@ -326,26 +359,91 @@ export default function InventorySlipGenerator() {
     });
   }, [assets, departments, selectedScope, inventoryYear, selectedLocationPath, exclusionConfig]);
 
-  const filteredExcludedForPanel = useMemo(() => {
-    const q = cleanText(assetFilterSearch).toLowerCase();
-    if (!q) return excludedAssets;
-    return excludedAssets.filter(item =>
-      cleanText(item.asset?.name).toLowerCase().includes(q) ||
-      cleanText(item.asset?.code).toLowerCase().includes(q) ||
-      cleanText(item.asset?.locationPath).toLowerCase().includes(q) ||
-      cleanText(item.reason).toLowerCase().includes(q)
-    );
-  }, [excludedAssets, assetFilterSearch]);
+  // Toàn bộ tài sản của Cơ sở - Phòng/Khoa đang chọn để hiển thị đầy đủ trong Bộ lọc không in tem
+  const panelDepartmentAssets = useMemo(() => {
+    if (!selectedScope) return [];
+    const { scopedAssets, sortAssets } = filterAndSortAssetsByScope({
+      assets,
+      departments,
+      selectedScope,
+      selectedLocationPath: 'ALL'
+    });
+    return sortAssets(scopedAssets);
+  }, [assets, departments, selectedScope]);
 
-  const filteredIncludedForPanel = useMemo(() => {
+  const panelAssetEntries = useMemo(() => {
+    return panelDepartmentAssets.map((asset, index) => {
+      const qty = Math.max(1, Math.round(Number(asset.quantity) || 1));
+      const draftEval = evaluateSlipExclusion(asset, draftExclusionConfig);
+      const savedEval = evaluateSlipExclusion(asset, exclusionConfig);
+      const isModified = draftEval.excluded !== savedEval.excluded;
+      return {
+        key: getSlipAssetKey(asset) || `${index}`,
+        asset,
+        qty,
+        draftExcluded: draftEval.excluded,
+        reason: draftEval.reason,
+        isManualOverride: Boolean(draftEval.isManualOverride),
+        isModified
+      };
+    });
+  }, [panelDepartmentAssets, draftExclusionConfig, exclusionConfig]);
+
+  const panelStats = useMemo(() => {
+    let excludedCount = 0;
+    let excludedSlips = 0;
+    let includedCount = 0;
+    let includedSlips = 0;
+    let changedCount = 0;
+
+    panelAssetEntries.forEach(item => {
+      if (item.draftExcluded) {
+        excludedCount += 1;
+        excludedSlips += item.qty;
+      } else {
+        includedCount += 1;
+        includedSlips += item.qty;
+      }
+      if (item.isModified) changedCount += 1;
+    });
+
+    return {
+      totalCount: panelAssetEntries.length,
+      totalSlips: excludedSlips + includedSlips,
+      excludedCount,
+      excludedSlips,
+      includedCount,
+      includedSlips,
+      changedCount
+    };
+  }, [panelAssetEntries]);
+
+  const filteredPanelEntries = useMemo(() => {
     const q = cleanText(assetFilterSearch).toLowerCase();
-    if (!q) return matchedAssets;
-    return matchedAssets.filter(asset =>
-      cleanText(asset?.name).toLowerCase().includes(q) ||
-      cleanText(asset?.code).toLowerCase().includes(q) ||
-      cleanText(asset?.locationPath).toLowerCase().includes(q)
-    );
-  }, [matchedAssets, assetFilterSearch]);
+    const qNoDau = removeVietnameseDiacritics(q).toLowerCase();
+
+    return panelAssetEntries.filter(item => {
+      if (exclusionPanelTab === 'excluded' && !item.draftExcluded) return false;
+      if (exclusionPanelTab === 'included' && item.draftExcluded) return false;
+
+      if (!q) return true;
+      const fields = [
+        item.asset?.name,
+        item.asset?.code,
+        item.asset?.locationPath,
+        item.reason
+      ];
+      return fields.some(val => {
+        const str = cleanText(val).toLowerCase();
+        if (!str) return false;
+        if (str.includes(q)) return true;
+        return qNoDau && removeVietnameseDiacritics(str).toLowerCase().includes(qNoDau);
+      });
+    });
+  }, [panelAssetEntries, exclusionPanelTab, assetFilterSearch]);
+
+  const allVisibleExcluded =
+    filteredPanelEntries.length > 0 && filteredPanelEntries.every(item => item.draftExcluded);
 
   const totalPages = Math.max(1, Math.ceil(slips.length / SLIPS_PER_A4_PAGE));
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
@@ -689,7 +787,7 @@ export default function InventorySlipGenerator() {
 
           <button
             type="button"
-            onClick={() => setShowExclusionPanel(prev => !prev)}
+            onClick={handleToggleExclusionPanel}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -703,16 +801,31 @@ export default function InventorySlipGenerator() {
               fontSize: '0.8rem',
               cursor: 'pointer'
             }}
-            title="Xem danh sách các tài sản đã tự động loại trừ không in tem, bật/tắt nhóm lọc hoặc tùy chỉnh từng tài sản"
+            title="Xem toàn bộ tài sản của khoa/đơn vị, tìm kiếm và chọn tài sản không in tem rồi lưu lại"
           >
             <Filter size={14} />
             {showExclusionPanel
               ? 'Thu gọn bộ lọc không in tem'
               : `Bộ lọc không in tem: đã lọc bỏ ${excludedAssets.length} mục (${excludedSlipCount} phiếu)`}
+            {hasUnsavedFilterChanges && (
+              <span
+                style={{
+                  marginLeft: 4,
+                  padding: '1px 6px',
+                  borderRadius: '999px',
+                  background: '#ef4444',
+                  color: '#ffffff',
+                  fontSize: '0.7rem',
+                  fontWeight: 800
+                }}
+              >
+                Chưa lưu
+              </span>
+            )}
           </button>
         </div>
 
-        {/* Khối quản lý Bộ lọc loại trừ tài sản không in tem */}
+        {/* Khối quản lý Bộ lọc loại trừ tài sản không in tem: hiển thị toàn bộ tài sản của khoa + tìm kiếm + chọn + Lưu lại */}
         {showExclusionPanel && (
           <div
             style={{
@@ -723,87 +836,99 @@ export default function InventorySlipGenerator() {
               border: '1px solid #cbd5e1'
             }}
           >
-            {/* Thêm từ khóa loại trừ tùy chỉnh */}
-            <form
-              onSubmit={handleAddCustomKeyword}
+            {/* Tiêu đề & nút Lưu nhanh */}
+            <div
               style={{
                 display: 'flex',
-                gap: 8,
                 alignItems: 'center',
+                justifyContent: 'space-between',
                 flexWrap: 'wrap',
-                marginBottom: 12,
-                paddingBottom: 12,
-                borderBottom: '1px dashed #cbd5e1'
+                gap: 10,
+                marginBottom: 12
               }}
             >
-              <input
-                type="text"
-                className="form-input"
-                style={{ flex: '1 1 240px', maxWidth: 380, height: 36, fontSize: '0.82rem' }}
-                placeholder="Thêm tên tài sản / từ khóa không muốn in (VD: điện thoại bàn, bình chữa cháy)..."
-                value={customKeywordInput}
-                onChange={(e) => setCustomKeywordInput(e.target.value)}
-              />
-              <button type="submit" className="btn btn-primary btn-sm" style={{ height: 36 }}>
-                <Plus size={14} />
-                Thêm từ khóa loại trừ
-              </button>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.92rem', color: '#0f172a' }}>
+                  Danh sách toàn bộ tài sản của đơn vị ({panelStats.totalCount} mục / {panelStats.totalSlips} phiếu)
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: 2 }}>
+                  Tick chọn ô <strong>Không in tem</strong> ở những tài sản muốn bỏ qua (hoặc bỏ tick để cho in lại), sau đó nhấn <strong>Lưu lại</strong> để áp dụng.
+                </div>
+              </div>
 
-              {((exclusionConfig.customKeywords || []).length > 0 ||
-                (exclusionConfig.forceIncludeIds || []).length > 0 ||
-                (exclusionConfig.forceExcludeIds || []).length > 0) && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {isCustomOrModifiedDefault && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ height: 36 }}
+                    onClick={handleResetExclusionConfig}
+                    title="Đưa danh sách chọn và từ khóa về bộ lọc mặc định ban đầu"
+                  >
+                    <RotateCcw size={13} />
+                    Khôi phục mặc định
+                  </button>
+                )}
+
+                {hasUnsavedFilterChanges && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ height: 36, color: '#475569' }}
+                    onClick={handleDiscardFilterChanges}
+                  >
+                    Hủy thay đổi
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  style={{ height: 36 }}
-                  onClick={handleResetExclusionConfig}
-                  title="Đưa toàn bộ từ khóa tùy chỉnh và các ngoại lệ về mặc định ban đầu"
+                  onClick={handleSaveExclusionConfig}
+                  className="btn btn-sm"
+                  style={{
+                    height: 36,
+                    padding: '0 14px',
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    background: hasUnsavedFilterChanges ? '#15803d' : '#1e3a8a',
+                    color: '#ffffff',
+                    border: 'none',
+                    boxShadow: hasUnsavedFilterChanges ? '0 4px 12px rgba(21, 128, 61, 0.28)' : 'none',
+                    cursor: 'pointer'
+                  }}
                 >
-                  <RotateCcw size={13} />
-                  Khôi phục mặc định
+                  <Save size={15} />
+                  {hasUnsavedFilterChanges
+                    ? `Lưu lại (${panelStats.changedCount > 0 ? `${panelStats.changedCount} thay đổi` : 'cấu hình mới'})`
+                    : 'Lưu lại'}
                 </button>
-              )}
+              </div>
+            </div>
 
-              {(exclusionConfig.customKeywords || []).length > 0 && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {exclusionConfig.customKeywords.map(kw => (
-                    <span
-                      key={kw}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        padding: '4px 9px',
-                        borderRadius: '999px',
-                        background: '#fee2e2',
-                        color: '#991b1b',
-                        fontSize: '0.76rem',
-                        fontWeight: 600
-                      }}
-                    >
-                      {kw}
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveCustomKeyword(kw)}
-                        style={{
-                          border: 'none',
-                          background: 'transparent',
-                          color: '#991b1b',
-                          cursor: 'pointer',
-                          padding: 0,
-                          display: 'inline-flex'
-                        }}
-                        title="Xóa từ khóa này"
-                      >
-                        <X size={13} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </form>
+            {lastSavedMessage && !hasUnsavedFilterChanges && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 12px',
+                  marginBottom: 12,
+                  borderRadius: '8px',
+                  background: '#dcfce7',
+                  border: '1px solid #86efac',
+                  color: '#166534',
+                  fontSize: '0.82rem',
+                  fontWeight: 600
+                }}
+              >
+                <CheckCircle2 size={16} color="#15803d" />
+                <span>{lastSavedMessage} Bạn có thể tùy chọn thay đổi và lưu lại bất kỳ lúc nào.</span>
+              </div>
+            )}
 
-            {/* Danh sách chi tiết Tài sản đã loại trừ / Sẽ in của đơn vị đang chọn */}
+            {/* Thanh tìm kiếm tài sản + Lọc nhanh trạng thái + Chọn nhanh */}
             <div
               style={{
                 display: 'flex',
@@ -814,14 +939,62 @@ export default function InventorySlipGenerator() {
                 marginBottom: 10
               }}
             >
-              <div style={{ display: 'inline-flex', background: '#ffffff', borderRadius: 8, padding: 3, border: '1px solid #cbd5e1' }}>
+              <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: 420 }}>
+                <Search size={15} color="#64748b" style={{ position: 'absolute', left: 10, top: 10 }} />
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ height: 36, paddingLeft: 32, paddingRight: assetFilterSearch ? 30 : 12, fontSize: '0.82rem', background: '#ffffff' }}
+                  placeholder="Tìm kiếm tài sản theo tên, mã TS, vị trí phòng..."
+                  value={assetFilterSearch}
+                  onChange={(e) => setAssetFilterSearch(e.target.value)}
+                />
+                {assetFilterSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setAssetFilterSearch('')}
+                    style={{
+                      position: 'absolute',
+                      right: 8,
+                      top: 9,
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#64748b',
+                      cursor: 'pointer',
+                      padding: 2,
+                      display: 'inline-flex'
+                    }}
+                    title="Xóa từ khóa tìm kiếm"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'inline-flex', background: '#ffffff', borderRadius: 8, padding: 3, border: '1px solid #cbd5e1', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={() => setExclusionPanelTab('all')}
+                  style={{
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '5px 11px',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    background: exclusionPanelTab === 'all' ? '#1e3a8a' : 'transparent',
+                    color: exclusionPanelTab === 'all' ? '#ffffff' : '#475569'
+                  }}
+                >
+                  Tất cả tài sản ({panelStats.totalCount})
+                </button>
                 <button
                   type="button"
                   onClick={() => setExclusionPanelTab('excluded')}
                   style={{
                     border: 'none',
                     borderRadius: 6,
-                    padding: '5px 12px',
+                    padding: '5px 11px',
                     fontSize: '0.78rem',
                     fontWeight: 700,
                     cursor: 'pointer',
@@ -829,7 +1002,7 @@ export default function InventorySlipGenerator() {
                     color: exclusionPanelTab === 'excluded' ? '#ffffff' : '#475569'
                   }}
                 >
-                  Đã loại trừ không in ({excludedAssets.length} mục / {excludedSlipCount} phiếu)
+                  Không in tem ({panelStats.excludedCount} mục / {panelStats.excludedSlips} phiếu)
                 </button>
                 <button
                   type="button"
@@ -837,7 +1010,7 @@ export default function InventorySlipGenerator() {
                   style={{
                     border: 'none',
                     borderRadius: 6,
-                    padding: '5px 12px',
+                    padding: '5px 11px',
                     fontSize: '0.78rem',
                     fontWeight: 700,
                     cursor: 'pointer',
@@ -845,127 +1018,298 @@ export default function InventorySlipGenerator() {
                     color: exclusionPanelTab === 'included' ? '#ffffff' : '#475569'
                   }}
                 >
-                  Sẽ in phiếu ({matchedAssets.length} mục / {slips.length} phiếu)
+                  Sẽ in tem ({panelStats.includedCount} mục / {panelStats.includedSlips} phiếu)
                 </button>
-              </div>
-
-              <div style={{ position: 'relative', minWidth: 230 }}>
-                <Search size={14} color="#64748b" style={{ position: 'absolute', left: 10, top: 10 }} />
-                <input
-                  type="text"
-                  className="form-input"
-                  style={{ height: 34, paddingLeft: 30, fontSize: '0.8rem' }}
-                  placeholder="Tìm nhanh trong danh sách..."
-                  value={assetFilterSearch}
-                  onChange={(e) => setAssetFilterSearch(e.target.value)}
-                />
               </div>
             </div>
 
+            {/* Thêm từ khóa loại trừ tùy chỉnh + Thao tác chọn hàng loạt đang hiển thị */}
             <div
               style={{
-                maxHeight: '260px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 8,
+                marginBottom: 10,
+                paddingBottom: 10,
+                borderBottom: '1px dashed #cbd5e1'
+              }}
+            >
+              <form
+                onSubmit={handleAddCustomKeyword}
+                style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', flex: '1 1 320px' }}
+              >
+                <input
+                  type="text"
+                  className="form-input"
+                  style={{ flex: '1 1 200px', maxWidth: 320, height: 34, fontSize: '0.8rem', background: '#ffffff' }}
+                  placeholder="Thêm từ khóa không in nhanh (VD: điện thoại bàn)..."
+                  value={customKeywordInput}
+                  onChange={(e) => setCustomKeywordInput(e.target.value)}
+                />
+                <button type="submit" className="btn btn-secondary btn-sm" style={{ height: 34, fontSize: '0.78rem' }}>
+                  <Plus size={13} />
+                  Thêm từ khóa
+                </button>
+                {(draftExclusionConfig.customKeywords || []).map(kw => (
+                  <span
+                    key={kw}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      padding: '3px 8px',
+                      borderRadius: '999px',
+                      background: '#fee2e2',
+                      color: '#991b1b',
+                      fontSize: '0.74rem',
+                      fontWeight: 600
+                    }}
+                  >
+                    {kw}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCustomKeyword(kw)}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#991b1b',
+                        cursor: 'pointer',
+                        padding: 0,
+                        display: 'inline-flex'
+                      }}
+                      title="Xóa từ khóa này"
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </form>
+
+              {filteredPanelEntries.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ height: 32, fontSize: '0.75rem', color: '#dc2626', borderColor: '#fecaca' }}
+                    onClick={() => handleBulkExcludeVisible(filteredPanelEntries.map(e => e.asset), true)}
+                    title="Đánh dấu Không in tem cho toàn bộ các dòng đang hiển thị"
+                  >
+                    Chọn bỏ đang xem ({filteredPanelEntries.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ height: 32, fontSize: '0.75rem', color: '#15803d', borderColor: '#bbf7d0' }}
+                    onClick={() => handleBulkExcludeVisible(filteredPanelEntries.map(e => e.asset), false)}
+                    title="Bỏ đánh dấu (Cho phép in tem) đối với các dòng đang hiển thị"
+                  >
+                    Cho in hết đang xem ({filteredPanelEntries.length})
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Bảng hiển thị toàn bộ tài sản của khoa để chọn */}
+            <div
+              style={{
+                maxHeight: '360px',
                 overflowY: 'auto',
                 background: '#ffffff',
                 borderRadius: '8px',
                 border: '1px solid #e2e8f0'
               }}
             >
-              {exclusionPanelTab === 'excluded' ? (
-                filteredExcludedForPanel.length === 0 ? (
-                  <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
-                    Không có tài sản nào bị loại trừ trong phạm vi đang chọn.
-                  </div>
-                ) : (
-                  <table className="table" style={{ fontSize: '0.8rem' }}>
-                    <thead>
-                      <tr>
-                        <th style={{ padding: '8px 10px' }}>Tên tài sản</th>
-                        <th style={{ padding: '8px 10px' }}>Vị trí</th>
-                        <th style={{ padding: '8px 10px', textAlign: 'center' }}>SL</th>
-                        <th style={{ padding: '8px 10px' }}>Lý do không in</th>
-                        <th style={{ padding: '8px 10px', textAlign: 'center' }}>Tùy chọn</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredExcludedForPanel.map(({ asset, qty, reason }) => (
-                        <tr key={asset.id || asset.code}>
-                          <td style={{ padding: '7px 10px', fontWeight: 600 }}>
-                            {asset.name}
-                            <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 400 }}>{asset.code}</div>
-                          </td>
-                          <td style={{ padding: '7px 10px', color: '#475569' }}>{formatShortLocation(asset.locationPath)}</td>
-                          <td style={{ padding: '7px 10px', textAlign: 'center', fontWeight: 700 }}>{qty}</td>
-                          <td style={{ padding: '7px 10px' }}>
+              {filteredPanelEntries.length === 0 ? (
+                <div style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
+                  {panelAssetEntries.length === 0
+                    ? 'Đơn vị đang chọn chưa có tài sản nào.'
+                    : 'Không tìm thấy tài sản nào phù hợp với từ khóa hoặc bộ lọc hiện tại.'}
+                </div>
+              ) : (
+                <table className="table" style={{ fontSize: '0.8rem', marginBottom: 0 }}>
+                  <thead style={{ position: 'sticky', top: 0, background: '#f1f5f9', zIndex: 2 }}>
+                    <tr>
+                      <th style={{ padding: '8px 10px', width: 92, textAlign: 'center' }}>
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            cursor: 'pointer',
+                            fontWeight: 700,
+                            userSelect: 'none'
+                          }}
+                          title="Chọn hoặc bỏ chọn tất cả tài sản đang hiển thị"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={allVisibleExcluded}
+                            onChange={(e) =>
+                              handleBulkExcludeVisible(filteredPanelEntries.map(it => it.asset), e.target.checked)
+                            }
+                            style={{ width: 15, height: 15, cursor: 'pointer', accentColor: '#dc2626' }}
+                          />
+                          Không in
+                        </label>
+                      </th>
+                      <th style={{ padding: '8px 10px' }}>Tên tài sản</th>
+                      <th style={{ padding: '8px 10px' }}>Vị trí / Phòng</th>
+                      <th style={{ padding: '8px 10px', textAlign: 'center', width: 70 }}>SL tem</th>
+                      <th style={{ padding: '8px 10px', width: 220 }}>Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredPanelEntries.map(({ key, asset, qty, draftExcluded, reason, isModified }) => (
+                      <tr
+                        key={key}
+                        onClick={() => handleToggleAssetExclusion(asset, !draftExcluded)}
+                        style={{
+                          cursor: 'pointer',
+                          background: isModified
+                            ? '#fefce8'
+                            : draftExcluded
+                            ? '#fff7f7'
+                            : '#ffffff'
+                        }}
+                      >
+                        <td
+                          style={{ padding: '7px 10px', textAlign: 'center', verticalAlign: 'middle' }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={draftExcluded}
+                            onChange={(e) => handleToggleAssetExclusion(asset, e.target.checked)}
+                            aria-label={`Không in tem tài sản ${asset.name}`}
+                            style={{ width: 16, height: 16, cursor: 'pointer', accentColor: '#dc2626' }}
+                          />
+                        </td>
+                        <td style={{ padding: '7px 10px', fontWeight: 600 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span style={{ color: draftExcluded ? '#7f1d1d' : '#0f172a' }}>{asset.name}</span>
+                            {isModified && (
+                              <span
+                                style={{
+                                  padding: '1px 6px',
+                                  borderRadius: '999px',
+                                  background: '#fef08a',
+                                  color: '#854d0e',
+                                  fontSize: '0.68rem',
+                                  fontWeight: 700
+                                }}
+                              >
+                                Chưa lưu
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: '0.71rem', color: '#64748b', fontWeight: 400 }}>{asset.code}</div>
+                        </td>
+                        <td style={{ padding: '7px 10px', color: '#475569' }}>{formatShortLocation(asset.locationPath)}</td>
+                        <td
+                          style={{
+                            padding: '7px 10px',
+                            textAlign: 'center',
+                            fontWeight: 700,
+                            color: draftExcluded ? '#94a3b8' : '#15803d'
+                          }}
+                        >
+                          {qty}
+                        </td>
+                        <td style={{ padding: '7px 10px' }}>
+                          {draftExcluded ? (
+                            <div>
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  background: '#fee2e2',
+                                  color: '#b91c1c',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700
+                                }}
+                              >
+                                Không in tem
+                              </span>
+                              {reason && (
+                                <div style={{ fontSize: '0.7rem', color: '#991b1b', marginTop: 2 }}>{reason}</div>
+                              )}
+                            </div>
+                          ) : (
                             <span
                               style={{
                                 display: 'inline-block',
                                 padding: '2px 8px',
                                 borderRadius: '999px',
-                                background: '#fef2f2',
-                                color: '#b91c1c',
+                                background: '#dcfce7',
+                                color: '#15803d',
                                 fontSize: '0.72rem',
-                                fontWeight: 600
+                                fontWeight: 700
                               }}
                             >
-                              {reason}
+                              Sẽ in tem
                             </span>
-                          </td>
-                          <td style={{ padding: '7px 10px', textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              style={{ padding: '3px 8px', fontSize: '0.74rem', color: '#15803d', borderColor: '#bbf7d0' }}
-                              onClick={() => handleForceIncludeAsset(asset)}
-                            >
-                              + Cho in lại
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )
-              ) : filteredIncludedForPanel.length === 0 ? (
-                <div style={{ padding: '20px', textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
-                  Không có tài sản nào phù hợp từ khóa tìm kiếm.
-                </div>
-              ) : (
-                <table className="table" style={{ fontSize: '0.8rem' }}>
-                  <thead>
-                    <tr>
-                      <th style={{ padding: '8px 10px' }}>Tên tài sản</th>
-                      <th style={{ padding: '8px 10px' }}>Vị trí</th>
-                      <th style={{ padding: '8px 10px', textAlign: 'center' }}>SL phiếu</th>
-                      <th style={{ padding: '8px 10px', textAlign: 'center' }}>Tùy chọn</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredIncludedForPanel.map(asset => (
-                      <tr key={asset.id || asset.code}>
-                        <td style={{ padding: '7px 10px', fontWeight: 600 }}>
-                          {asset.name}
-                          <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 400 }}>{asset.code}</div>
-                        </td>
-                        <td style={{ padding: '7px 10px', color: '#475569' }}>{formatShortLocation(asset.locationPath)}</td>
-                        <td style={{ padding: '7px 10px', textAlign: 'center', fontWeight: 700, color: '#15803d' }}>
-                          {Math.max(1, Math.round(Number(asset.quantity) || 1))}
-                        </td>
-                        <td style={{ padding: '7px 10px', textAlign: 'center' }}>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            style={{ padding: '3px 8px', fontSize: '0.74rem', color: '#dc2626', borderColor: '#fecaca' }}
-                            onClick={() => handleForceExcludeAsset(asset)}
-                          >
-                            ✕ Bỏ không in
-                          </button>
+                          )}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
+            </div>
+
+            {/* Thanh chân bảng: Tóm tắt & nút Lưu lại */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+                marginTop: 12,
+                paddingTop: 10,
+                borderTop: '1px solid #e2e8f0'
+              }}
+            >
+              <div style={{ fontSize: '0.8rem', color: hasUnsavedFilterChanges ? '#b45309' : '#334155', fontWeight: hasUnsavedFilterChanges ? 700 : 500 }}>
+                {hasUnsavedFilterChanges
+                  ? `Đang có thay đổi chưa lưu (${panelStats.excludedCount} mục không in / ${panelStats.includedCount} mục sẽ in). Nhấn "Lưu lại" để áp dụng vào danh sách phiếu.`
+                  : `Đang áp dụng: bỏ không in ${panelStats.excludedCount} mục (${panelStats.excludedSlips} phiếu) • sẽ in ${panelStats.includedCount} mục (${panelStats.includedSlips} phiếu).`}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {hasUnsavedFilterChanges && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleDiscardFilterChanges}
+                  >
+                    Hủy thay đổi
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSaveExclusionConfig}
+                  className="btn btn-sm"
+                  style={{
+                    height: 36,
+                    padding: '0 16px',
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    background: hasUnsavedFilterChanges ? '#15803d' : '#1e3a8a',
+                    color: '#ffffff',
+                    border: 'none',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Save size={15} />
+                  Lưu lại
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1026,8 +1370,10 @@ export default function InventorySlipGenerator() {
         <div
           className="card"
           onClick={() => {
+            setDraftExclusionConfig(exclusionConfig);
             setShowExclusionPanel(true);
             setExclusionPanelTab('excluded');
+            setLastSavedMessage('');
           }}
           style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }}
           title="Bấm để xem chi tiết danh sách tài sản đã loại trừ không in tem"

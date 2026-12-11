@@ -20,6 +20,7 @@ import DepartmentTree from './pages/DepartmentTree';
 import LocationTree from './pages/LocationTree';
 import ReportsPage from './pages/ReportsPage';
 import AuditLogsPage from './pages/AuditLogsPage';
+import TrashPage from './pages/TrashPage';
 import CategoryConfig from './pages/CategoryConfig';
 import UserManagement from './pages/UserManagement';
 import InventorySlipGenerator from './pages/InventorySlipGenerator';
@@ -31,7 +32,7 @@ import ToastContainer from './components/common/ToastContainer';
 const VALID_TABS = new Set([
   'dashboard', 'assets', 'inbound', 'inventory-slips', 'c53-form',
   'categories', 'transfer', 'recall', 'liquidation', 'departments', 'locations',
-  'reports', 'audit', 'users'
+  'reports', 'audit', 'trash', 'users'
 ]);
 
 function MainApplication() {
@@ -90,6 +91,8 @@ function MainApplication() {
         return <ReportsPage />;
       case 'audit':
         return <AuditLogsPage />;
+      case 'trash':
+        return <TrashPage setActiveTab={setActiveTab} />;
       case 'users':
         return <UserManagement />;
       default:

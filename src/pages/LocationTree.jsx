@@ -13,7 +13,6 @@ import {
   canonicalStatus,
   canonicalCondition
 } from '../utils/normalize';
-import { isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 
 import {
   MapPin, Building,
@@ -21,8 +20,7 @@ import {
   Plus, Edit2, Trash2, Save, X, AlertTriangle,
   RefreshCw, Search, CheckCircle, Check,
   Globe, Download, Eye, QrCode,
-  ChevronLeft, ChevronsLeft, ChevronsRight,
-  ArrowRight
+  ChevronLeft, ChevronsLeft, ChevronsRight
 } from 'lucide-react';
 
 import {
@@ -30,10 +28,7 @@ import {
   buildEffectiveLocationTree,
   buildLocationAssetIndex,
   normalizeLocationPath,
-  parseLocationParts,
-  replaceLocationPathPrefix,
-  collectLocationParentOptions,
-  inferTargetLocationChange
+  replaceLocationPathPrefix
 } from '../utils/locationTreeHelper';
 
 const EMPTY_ASSETS = [];
@@ -51,114 +46,19 @@ function getPageNumbers(current, total) {
   return [1, '...', current - 1, current, current + 1, '...', total];
 }
 
-// Form sửa tên & vị trí cục bộ để gõ phím không gây re-render toàn bộ cây 4 cấp
+// Form sửa tên vị trí cục bộ để gõ phím không gây re-render toàn bộ cây 4 cấp
 const InlineEditLocationForm = React.memo(function InlineEditLocationForm({
   initialName,
   initialCode,
-  depth = 0,
-  oldFullPath = '',
-  ancestorPath = '',
-  effectiveTree = [],
-  isSelected = false,
   onSave,
   onCancel
 }) {
   const [name, setName] = useState(initialName || '');
   const [code, setCode] = useState(initialCode || '');
-  const [codeTouched, setCodeTouched] = useState(false);
-  const [manualParentPath, setManualParentPath] = useState(null);
-
-  const shouldAutoSyncCode = useMemo(() => {
-    const initNameClean = cleanText(initialName).toLowerCase();
-    const initCodeClean = cleanText(initialCode).toLowerCase();
-    if (!initCodeClean) return true;
-    return (
-      initCodeClean === initNameClean ||
-      initCodeClean === initNameClean.slice(0, 10)
-    );
-  }, [initialName, initialCode]);
-
-  const inferred = useMemo(
-    () => inferTargetLocationChange(name, oldFullPath, depth, effectiveTree),
-    [name, oldFullPath, depth, effectiveTree]
-  );
-
-  const parentOptions = useMemo(
-    () => (depth > 0 ? collectLocationParentOptions(effectiveTree, depth, oldFullPath) : []),
-    [effectiveTree, depth, oldFullPath]
-  );
-
-  const effectiveTargetParent = manualParentPath !== null
-    ? manualParentPath
-    : inferred.targetParentPath;
-
-  const ancestorNorm = normalizeLocationPath(ancestorPath);
-  const targetNorm = normalizeLocationPath(effectiveTargetParent);
-  const willMove = depth > 0 && Boolean(targetNorm) && targetNorm !== ancestorNorm;
-
-  const mergedParentOptions = useMemo(() => {
-    if (depth <= 0) return [];
-    const seen = new Set();
-    const list = [];
-
-    const pushOpt = (pathStr, isAutoNew = false) => {
-      const norm = normalizeLocationPath(pathStr);
-      if (!norm || seen.has(norm)) return;
-      seen.add(norm);
-      list.push({
-        value: pathStr,
-        isCurrent: norm === ancestorNorm,
-        isAutoNew
-      });
-    };
-
-    // Nếu nhánh đích tự suy luận chưa tồn tại trên cây, hiển thị lên đầu để tạo mới tự động
-    if (inferred.targetParentPath) {
-      const existsInTree = parentOptions.some(
-        p => normalizeLocationPath(p) === normalizeLocationPath(inferred.targetParentPath)
-      );
-      if (!existsInTree) {
-        pushOpt(inferred.targetParentPath, true);
-      }
-    }
-
-    if (ancestorPath) {
-      const existsInOptions = parentOptions.some(
-        p => normalizeLocationPath(p) === ancestorNorm
-      );
-      if (!existsInOptions) {
-        pushOpt(ancestorPath, false);
-      }
-    }
-
-    for (let i = 0; i < parentOptions.length; i++) {
-      pushOpt(parentOptions[i], false);
-    }
-
-    return list;
-  }, [depth, inferred.targetParentPath, parentOptions, ancestorPath, ancestorNorm]);
-
-  const selectedParentOptionValue = useMemo(() => {
-    const match = mergedParentOptions.find(opt => normalizeLocationPath(opt.value) === targetNorm);
-    return match ? match.value : effectiveTargetParent;
-  }, [mergedParentOptions, targetNorm, effectiveTargetParent]);
-
-  const handleNameChange = (nextVal) => {
-    setName(nextVal);
-    if (!codeTouched && shouldAutoSyncCode) {
-      const parsed = parseLocationParts(nextVal);
-      const leaf = parsed.length > 0 ? parsed[parsed.length - 1] : nextVal.trim();
-      setCode(leaf.slice(0, 10).toUpperCase());
-    }
-  };
 
   const triggerSave = () => {
     if (!name.trim()) return;
-    onSave(
-      inferred.resolvedName || name,
-      code,
-      depth > 0 ? selectedParentOptionValue : ''
-    );
+    onSave(name, code);
   };
 
   const handleKeyDown = (e) => {
@@ -173,96 +73,39 @@ const InlineEditLocationForm = React.memo(function InlineEditLocationForm({
   };
 
   return (
-    <div
-      style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, minWidth: 0 }}
-      onClick={e => e.stopPropagation()}
-    >
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-        <input
-          className="form-input"
-          style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', flex: 1, minWidth: 90, color: '#0f172a', background: '#ffffff' }}
-          value={name}
-          onChange={e => handleNameChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Tên mới (VD: D0.4)"
-          autoFocus
-        />
-        <input
-          className="form-input"
-          style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', width: 68, color: '#0f172a', background: '#ffffff' }}
-          value={code}
-          onChange={e => {
-            setCodeTouched(true);
-            setCode(e.target.value);
-          }}
-          onKeyDown={handleKeyDown}
-          placeholder="Mã"
-        />
-        <button
-          type="button"
-          title="Lưu & cập nhật vị trí (Enter)"
-          style={{ background: '#059669', color: '#fff', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', flexShrink: 0 }}
-          onClick={triggerSave}
-        >
-          <Save size={13} />
-        </button>
-        <button
-          type="button"
-          title="Hủy (Esc)"
-          style={{ background: '#94a3b8', color: '#fff', border: 'none', borderRadius: 6, padding: '4px 8px', cursor: 'pointer', flexShrink: 0 }}
-          onClick={onCancel}
-        >
-          <X size={13} />
-        </button>
-      </div>
-
-      {depth > 0 && mergedParentOptions.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <span style={{
-              fontSize: '0.68rem',
-              fontWeight: 700,
-              whiteSpace: 'nowrap',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 3,
-              color: willMove
-                ? (isSelected ? '#bbf7d0' : '#059669')
-                : (isSelected ? 'rgba(255,255,255,0.85)' : '#64748b')
-            }}>
-              {willMove ? <><ArrowRight size={11} /> Chuyển đến:</> : 'Thuộc:'}
-            </span>
-            <select
-              className="form-select"
-              style={{
-                height: 24,
-                padding: '1px 6px',
-                fontSize: '0.72rem',
-                flex: 1,
-                minWidth: 0,
-                color: '#0f172a',
-                background: willMove ? '#ecfdf5' : '#ffffff',
-                borderColor: willMove ? '#34d399' : '#cbd5e1',
-                fontWeight: willMove ? 600 : 400
-              }}
-              value={selectedParentOptionValue}
-              onChange={e => setManualParentPath(e.target.value)}
-              onKeyDown={handleKeyDown}
-              title="Chọn vị trí cha trên cây (tự động nhận diện theo tên phòng mới hoặc chọn thủ công)"
-            >
-              {mergedParentOptions.map(opt => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.isAutoNew
-                    ? `✨ ${opt.value} (tự tạo mới)`
-                    : opt.isCurrent
-                      ? `${opt.value} (hiện tại)`
-                      : opt.value}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      )}
+    <div style={{ display: 'flex', gap: 6, flex: 1, alignItems: 'center' }} onClick={e => e.stopPropagation()}>
+      <input
+        className="form-input"
+        style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', flex: 1, color: '#0f172a', background: '#ffffff' }}
+        value={name}
+        onChange={e => setName(e.target.value)}
+        onKeyDown={handleKeyDown}
+        autoFocus
+      />
+      <input
+        className="form-input"
+        style={{ height: 28, padding: '2px 8px', fontSize: '0.8rem', width: 70, color: '#0f172a', background: '#ffffff' }}
+        value={code}
+        onChange={e => setCode(e.target.value)}
+        onKeyDown={handleKeyDown}
+        placeholder="Mã"
+      />
+      <button
+        type="button"
+        title="Lưu tên mới (Enter)"
+        style={{ background: '#059669', color: '#fff', border: 'none', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}
+        onClick={triggerSave}
+      >
+        <Save size={13} />
+      </button>
+      <button
+        type="button"
+        title="Hủy (Esc)"
+        style={{ background: '#94a3b8', color: '#fff', border: 'none', borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}
+        onClick={onCancel}
+      >
+        <X size={13} />
+      </button>
     </div>
   );
 });
@@ -335,10 +178,8 @@ const AssetLocationTableRow = React.memo(function AssetLocationTableRow({
   asset,
   stt,
   canPrintQRForRow,
-  canDeleteForRow,
   onViewDetail,
-  onOpenQR,
-  onDeleteAsset
+  onOpenQR
 }) {
   return (
     <tr>
@@ -390,17 +231,6 @@ const AssetLocationTableRow = React.memo(function AssetLocationTableRow({
               <QrCode size={14} />
             </button>
           )}
-          {canDeleteForRow && (
-            <button
-              type="button"
-              className="btn-icon"
-              style={{ color: '#dc2626' }}
-              onClick={() => onDeleteAsset(asset)}
-              title="Xóa tài sản (đồng bộ xóa ở cả Cây Phòng/Ban)"
-            >
-              <Trash2 size={14} />
-            </button>
-          )}
         </div>
       </td>
     </tr>
@@ -443,7 +273,7 @@ const LocationTreeDiagram = React.memo(function LocationTreeDiagram({
 
     const nodeStyle = {
       display: 'flex',
-      alignItems: isEditing ? 'flex-start' : 'center',
+      alignItems: 'center',
       gap: 6,
       padding: '8px 10px',
       borderRadius: '8px',
@@ -466,7 +296,6 @@ const LocationTreeDiagram = React.memo(function LocationTreeDiagram({
     return (
       <div key={normPath || node.id} style={{ marginBottom: depth === 0 ? 6 : 2 }}>
         <div
-          data-location-norm={normPath}
           style={nodeStyle}
           className={`location-tree-node ${isSelected ? 'selected' : ''}`}
           onClick={() => onNodeClick(node, fullPath, depth, hasChildren, levelInfo)}
@@ -509,11 +338,6 @@ const LocationTreeDiagram = React.memo(function LocationTreeDiagram({
             <InlineEditLocationForm
               initialName={node.name}
               initialCode={node.code || ''}
-              depth={depth}
-              oldFullPath={fullPath}
-              ancestorPath={ancestorPath}
-              effectiveTree={effectiveTree}
-              isSelected={isSelected}
               onSave={onSaveEditNode}
               onCancel={onCancelEdit}
             />
@@ -687,23 +511,18 @@ export default function LocationTree() {
     addLocation,
     updateLocation,
     deleteLocation,
-    deleteAsset,
-    deleteAssetsBatch,
     syncLocationsFromAssets
   } = useAssets();
   const { currentUser, permissions } = useAuth();
   const canEditLocations = Boolean(permissions?.canManageLocations);
 
-  // Chỉ đồng bộ & hiển thị các tài sản đang hiện diện hoạt động trong Danh mục (khớp 100% với Cây Phòng/Ban)
-  const activeCatalogAssets = useMemo(() => assets.filter(isAssetActiveInCatalog), [assets]);
-
   // Chỉ mục vị trí & metadata tìm kiếm được lập 1 lần duy nhất O(N) khi danh sách tài sản thay đổi
-  const locationIndex = useMemo(() => buildLocationAssetIndex(activeCatalogAssets), [activeCatalogAssets]);
+  const locationIndex = useMemo(() => buildLocationAssetIndex(assets), [assets]);
 
-  // Effective location tree automatically including all locations from active assets
+  // Effective location tree automatically including all locations from assets
   const effectiveTree = useMemo(() => {
-    return buildEffectiveLocationTree(locations, activeCatalogAssets);
-  }, [locations, activeCatalogAssets]);
+    return buildEffectiveLocationTree(locations, assets);
+  }, [locations, assets]);
 
   // Chuẩn hóa thông tin phòng ban của người dùng hiện tại 1 lần duy nhất
   const userDeptLower = useMemo(() => ({
@@ -743,13 +562,10 @@ export default function LocationTree() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
 
-  // Edit / Add / Delete state for location nodes & assets
+  // Edit / Add / Delete state for location nodes
   const [editingNode, setEditingNode] = useState(null); // { id, oldName, oldFullPath, normPath, ancestorPath, depth }
   const [addingTo, setAddingTo] = useState(null); // { parentId, parentFullPath, parentNormPath, depth }
   const [deleteConfirm, setDeleteConfirm] = useState(null);
-  const [deleteAlsoAssets, setDeleteAlsoAssets] = useState(false);
-  const [isDeleteLocAssetsOpen, setIsDeleteLocAssetsOpen] = useState(false);
-  const [assetToDelete, setAssetToDelete] = useState(null);
   const [notification, setNotification] = useState(null);
 
   // Asset detail & QR modals
@@ -811,7 +627,7 @@ export default function LocationTree() {
 
     let list;
     if (selectedLocation.type === 'ALL') {
-      list = activeCatalogAssets;
+      list = assets;
     } else if (selectedLocation.type === 'UNASSIGNED') {
       list = locationIndex.unassignedAssets;
     } else {
@@ -833,13 +649,13 @@ export default function LocationTree() {
         const matchedText = meta
           ? meta.searchBlob.includes(q)
           : (
-              a.code?.toLowerCase().includes(q) ||
-              a.name?.toLowerCase().includes(q) ||
-              a.currentUser?.toLowerCase().includes(q) ||
-              a.departmentName?.toLowerCase().includes(q) ||
-              a.brand?.toLowerCase().includes(q) ||
-              a.locationPath?.toLowerCase().includes(q)
-            );
+            a.code?.toLowerCase().includes(q) ||
+            a.name?.toLowerCase().includes(q) ||
+            a.currentUser?.toLowerCase().includes(q) ||
+            a.departmentName?.toLowerCase().includes(q) ||
+            a.brand?.toLowerCase().includes(q) ||
+            a.locationPath?.toLowerCase().includes(q)
+          );
         if (!matchedText) return false;
       }
 
@@ -855,47 +671,7 @@ export default function LocationTree() {
 
       return true;
     });
-  }, [activeCatalogAssets, locationIndex, selectedLocation, deferredSearchQuery, filterCondition, filterStatus]);
-
-  const selectedLocationAssets = useMemo(() => {
-    if (!selectedLocation) return EMPTY_ASSETS;
-    if (selectedLocation.type === 'UNASSIGNED') return locationIndex.unassignedAssets;
-    if (selectedLocation.type === 'NODE') {
-      const normTarget = normalizeLocationPath(selectedLocation.fullPath);
-      return locationIndex.assetsByPath.get(normTarget) || EMPTY_ASSETS;
-    }
-    return EMPTY_ASSETS;
-  }, [selectedLocation, locationIndex]);
-
-  const selectedLocationTotalValue = useMemo(() => {
-    let sum = 0;
-    for (let i = 0; i < selectedLocationAssets.length; i++) {
-      const a = selectedLocationAssets[i];
-      sum += (Number(a.cost) || 0) * Math.max(1, Number(a.quantity) || 1);
-    }
-    return sum;
-  }, [selectedLocationAssets]);
-
-  const deleteTargetAssets = useMemo(() => {
-    if (!deleteConfirm || typeof deleteConfirm !== 'object' || !deleteConfirm.fullPath) return EMPTY_ASSETS;
-    const normDeleted = normalizeLocationPath(deleteConfirm.fullPath);
-    if (!normDeleted) return EMPTY_ASSETS;
-    return assets.filter(asset => {
-      if (!asset?.locationPath) return false;
-      const normAsset = normalizeLocationPath(asset.locationPath);
-      return normAsset === normDeleted || normAsset.startsWith(`${normDeleted} > `);
-    });
-  }, [deleteConfirm, assets]);
-
-  const deleteTargetActiveCount = useMemo(
-    () => deleteTargetAssets.filter(isAssetActiveInCatalog).length,
-    [deleteTargetAssets]
-  );
-
-  const deleteTargetTotalValue = useMemo(
-    () => deleteTargetAssets.reduce((sum, a) => sum + (Number(a.cost) || 0) * Math.max(1, Number(a.quantity) || 1), 0),
-    [deleteTargetAssets]
-  );
+  }, [assets, locationIndex, selectedLocation, deferredSearchQuery, filterCondition, filterStatus]);
 
   // Total value of filtered assets
   const totalValue = useMemo(() => {
@@ -919,10 +695,10 @@ export default function LocationTree() {
   const handleSyncFromAssets = () => {
     if (!canEditLocations) return;
     if (syncLocationsFromAssets) {
-      syncLocationsFromAssets(activeCatalogAssets);
-      setNotification(`Đã đồng bộ thành công cấu trúc vị trí từ ${activeCatalogAssets.length} tài sản!`);
+      syncLocationsFromAssets(assets);
+      setNotification(`Đã đồng bộ thành công cấu trúc vị trí từ ${assets.length} tài sản!`);
     } else if (setLocations) {
-      const newTree = buildEffectiveLocationTree(locations, activeCatalogAssets);
+      const newTree = buildEffectiveLocationTree(locations, assets);
       setLocations(newTree);
       setNotification(`Đã lưu ${newTree.length} cơ sở vào hệ thống!`);
     }
@@ -944,40 +720,28 @@ export default function LocationTree() {
     setEditingNode(null);
   }, []);
 
-  const handleSaveEditNode = useCallback((rawName, rawCode, targetParentPath) => {
+  const handleSaveEditNode = useCallback((rawName, rawCode) => {
     const { canEditLocations: canEdit, editingNode: curEditing, updateLocation: doUpdate } = crudRef.current;
     if (!canEdit || !curEditing) return;
     const newName = cleanText(rawName);
     if (!newName) return;
     const newCode = cleanText(rawCode);
     const oldFullPath = curEditing.oldFullPath || curEditing.oldName || '';
+    const newFullPath = curEditing.ancestorPath
+      ? `${curEditing.ancestorPath} > ${newName}`
+      : newName;
 
     const result = doUpdate(
       curEditing.id,
-      {
-        name: newName,
-        code: newCode,
-        ...(targetParentPath !== undefined ? { targetParentPath } : {})
-      },
+      { name: newName, code: newCode },
       oldFullPath
     );
 
-    if (!result) {
-      setEditingNode(null);
-      return;
-    }
+    const oldNorm = normalizeLocationPath(oldFullPath);
+    const newNorm = normalizeLocationPath(newFullPath);
 
-    const finalNewName = result.newName || newName;
-    const finalNewFullPath = result.newFullPath || (curEditing.ancestorPath
-      ? `${curEditing.ancestorPath} > ${finalNewName}`
-      : finalNewName);
-
-    const oldNorm = normalizeLocationPath(result.oldFullPath || oldFullPath);
-    const newNorm = normalizeLocationPath(finalNewFullPath);
-
-    // Mở sẵn toàn bộ nhánh cha mới và giữ nguyên trạng thái đóng/mở của nhánh con bên trong
+    // Giữ nguyên trạng thái đóng/mở của nhánh vừa đổi tên
     if (oldNorm && newNorm && oldNorm !== newNorm) {
-      const newParts = parseLocationParts(finalNewFullPath);
       setExpanded(prev => {
         const next = {};
         Object.keys(prev).forEach(k => {
@@ -990,73 +754,34 @@ export default function LocationTree() {
             next[k] = true;
           }
         });
-        // Đảm bảo mở toàn bộ các cấp cha dẫn tới vị trí mới (Cơ sở -> Khu -> Tầng)
-        let acc = '';
-        for (let i = 0; i < newParts.length - 1; i++) {
-          acc = acc ? `${acc} > ${newParts[i].toLowerCase()}` : newParts[i].toLowerCase();
-          next[acc] = true;
-        }
         return next;
       });
     }
 
-    // Cập nhật ngay thông tin vị trí đang được chọn ở khung bên phải (và chọn luôn vị trí mới nếu vừa di chuyển)
+    // Cập nhật ngay thông tin vị trí đang được chọn ở khung bên phải
     setSelectedLocation(prev => {
-      if (result.moved) {
-        const levelInfo = LEVEL_TYPES[curEditing.depth] || LEVEL_TYPES[3];
-        return {
-          type: 'NODE',
-          id: curEditing.id,
-          name: finalNewName,
-          fullPath: finalNewFullPath,
-          depth: curEditing.depth,
-          label: levelInfo.label
-        };
-      }
       if (prev?.type !== 'NODE' || !prev.fullPath || !oldNorm) return prev;
       const selNorm = normalizeLocationPath(prev.fullPath);
       if (selNorm === oldNorm) {
-        return { ...prev, name: finalNewName, fullPath: finalNewFullPath };
+        return { ...prev, name: newName, fullPath: newFullPath };
       }
       if (selNorm.startsWith(`${oldNorm} > `)) {
         return {
           ...prev,
-          fullPath: replaceLocationPathPrefix(prev.fullPath, oldFullPath, finalNewFullPath)
+          fullPath: replaceLocationPathPrefix(prev.fullPath, oldFullPath, newFullPath)
         };
       }
       return prev;
     });
 
     setEditingNode(null);
-
-    // Cuộn mượt cây vị trí tới đúng nhánh mới vừa chuyển sang để người dùng thấy ngay sự thay đổi
-    if (result.moved && newNorm) {
-      requestAnimationFrame(() => {
-        const nodes = document.querySelectorAll('[data-location-norm]');
-        for (let i = 0; i < nodes.length; i++) {
-          if (nodes[i].getAttribute('data-location-norm') === newNorm) {
-            nodes[i].scrollIntoView({ behavior: 'smooth', block: 'center' });
-            break;
-          }
-        }
-      });
-    }
-
-    const updatedCount = result.updatedAssetCount || 0;
-    if (result.moved) {
-      setNotification(
-        updatedCount > 0
-          ? `Đã chuyển vị trí sang "${finalNewFullPath}" và đồng bộ tự động cho ${updatedCount} tài sản!`
-          : `Đã chuyển vị trí sang "${finalNewFullPath}" thành công!`
-      );
-    } else {
-      setNotification(
-        updatedCount > 0
-          ? `Đã đổi tên thành "${finalNewName}" và đồng bộ tự động cho ${updatedCount} tài sản!`
-          : `Đã lưu tên vị trí "${finalNewName}" thành công!`
-      );
-    }
-    setTimeout(() => setNotification(null), 5000);
+    const updatedCount = result?.updatedAssetCount || 0;
+    setNotification(
+      updatedCount > 0
+        ? `Đã đổi tên thành "${newName}" và đồng bộ tự động cho ${updatedCount} tài sản!`
+        : `Đã lưu tên vị trí "${newName}" thành công!`
+    );
+    setTimeout(() => setNotification(null), 4000);
   }, []);
 
   const handleStartAddChild = useCallback((parentId, parentFullPath, parentNormPath, depth) => {
@@ -1088,18 +813,12 @@ export default function LocationTree() {
     setAddingTo(null);
   }, []);
 
-  const handleRequestDeleteNode = useCallback((nodeMeta) => {
-    setDeleteAlsoAssets(false);
-    setDeleteConfirm(nodeMeta);
-  }, []);
-
   const handleDeleteConfirm = () => {
     if (!canEditLocations || !deleteConfirm) return;
     const targetId = typeof deleteConfirm === 'object' ? deleteConfirm.id : deleteConfirm;
     const targetFullPath = typeof deleteConfirm === 'object' ? deleteConfirm.fullPath : '';
-    deleteLocation(targetId, targetFullPath, { deleteAssets: deleteAlsoAssets });
+    deleteLocation(targetId, targetFullPath);
     setDeleteConfirm(null);
-    setDeleteAlsoAssets(false);
 
     if (selectedLocation?.type === 'NODE') {
       const selNorm = normalizeLocationPath(selectedLocation.fullPath);
@@ -1116,42 +835,6 @@ export default function LocationTree() {
         });
         setCurrentPage(1);
       }
-    }
-  };
-
-  const handleDeleteLocAssetsConfirm = () => {
-    if (!canEditLocations || selectedLocationAssets.length === 0) return;
-    const assetIds = selectedLocationAssets.map(a => a.id);
-    deleteAssetsBatch(
-      assetIds,
-      `Xóa toàn bộ ${assetIds.length} tài sản tại vị trí: ${selectedLocation?.fullPath || selectedLocation?.name}`
-    );
-    setIsDeleteLocAssetsOpen(false);
-    if (selectedLocation?.type === 'UNASSIGNED') {
-      setSelectedLocation({
-        type: 'ALL',
-        name: 'Toàn bộ địa bàn đơn vị',
-        fullPath: 'Tất cả vị trí',
-        label: 'Toàn đơn vị'
-      });
-      setCurrentPage(1);
-    }
-  };
-
-  const handleConfirmDeleteSingleAsset = () => {
-    if (!assetToDelete) return;
-    const allowed = canEditLocations || (permissions?.canDeleteAsset && isOwnDeptAsset(assetToDelete));
-    if (!allowed) return;
-    deleteAsset(assetToDelete.id);
-    setAssetToDelete(null);
-    if (selectedLocation?.type === 'UNASSIGNED' && locationIndex.unassignedAssets.length <= 1) {
-      setSelectedLocation({
-        type: 'ALL',
-        name: 'Toàn bộ địa bàn đơn vị',
-        fullPath: 'Tất cả vị trí',
-        label: 'Toàn đơn vị'
-      });
-      setCurrentPage(1);
     }
   };
 
@@ -1347,7 +1030,7 @@ export default function LocationTree() {
                 background: selectedLocation?.type === 'ALL' ? 'rgba(255,255,255,0.2)' : '#e2e8f0',
                 color: selectedLocation?.type === 'ALL' ? '#fff' : '#475569'
               }}>
-                {activeCatalogAssets.length}
+                {assets.length}
               </span>
             </div>
 
@@ -1423,7 +1106,7 @@ export default function LocationTree() {
             onStartEditNode={handleStartEditNode}
             onSaveEditNode={handleSaveEditNode}
             onCancelEdit={handleCancelEditNode}
-            onRequestDeleteNode={handleRequestDeleteNode}
+            onRequestDeleteNode={setDeleteConfirm}
           />
         </div>
 
@@ -1575,42 +1258,6 @@ export default function LocationTree() {
                         {permissions?.isSuperAdmin ? 'Xuất Excel' : `Xuất Excel phòng (${exportableLocationAssets.length})`}
                       </button>
                     )}
-
-                    {/* Bulk delete all assets at selected location */}
-                    {canEditLocations && selectedLocation?.type !== 'ALL' && selectedLocationAssets.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{
-                          background: '#fef2f2',
-                          color: '#dc2626',
-                          border: '1px solid #fecaca',
-                          fontSize: '0.8rem',
-                          fontWeight: 600,
-                          height: 32,
-                          padding: '0 12px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          cursor: 'pointer',
-                          borderRadius: 6,
-                          transition: 'all 0.15s ease'
-                        }}
-                        onMouseEnter={(e) => {
-                          e.currentTarget.style.background = '#fee2e2';
-                          e.currentTarget.style.borderColor = '#f87171';
-                        }}
-                        onMouseLeave={(e) => {
-                          e.currentTarget.style.background = '#fef2f2';
-                          e.currentTarget.style.borderColor = '#fecaca';
-                        }}
-                        onClick={() => setIsDeleteLocAssetsOpen(true)}
-                        title={`Xóa toàn bộ ${selectedLocationAssets.length} tài sản tại vị trí ${selectedLocation?.name}`}
-                      >
-                        <Trash2 size={14} />
-                        Xóa toàn bộ tài sản vị trí ({selectedLocationAssets.length})
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -1628,7 +1275,7 @@ export default function LocationTree() {
                         <th style={{ textAlign: 'right' }}>Nguyên giá</th>
                         <th style={{ textAlign: 'center' }}>Tình trạng</th>
                         <th style={{ textAlign: 'center' }}>Trạng thái</th>
-                        <th style={{ textAlign: 'center', width: 96 }}>Thao tác</th>
+                        <th style={{ textAlign: 'center', width: 70 }}>Thao tác</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1646,10 +1293,8 @@ export default function LocationTree() {
                             asset={asset}
                             stt={startIndex + idx + 1}
                             canPrintQRForRow={Boolean(permissions?.canPrintQR && isOwnDeptAsset(asset))}
-                            canDeleteForRow={Boolean(canEditLocations || (permissions?.canDeleteAsset && isOwnDeptAsset(asset)))}
                             onViewDetail={setDetailAsset}
                             onOpenQR={setQrAsset}
-                            onDeleteAsset={setAssetToDelete}
                           />
                         ))
                       )}
@@ -1794,264 +1439,36 @@ export default function LocationTree() {
         </div>
       </div>
 
-      {/* Delete Confirmation Modal for Location Node */}
+      {/* Delete Confirmation Modal */}
       {deleteConfirm && (
         <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)',
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999
         }}>
           <div style={{
-            background: '#fff', borderRadius: '16px', padding: '26px', maxWidth: '500px', width: '92%',
-            boxShadow: '0 20px 40px rgba(0,0,0,0.22)'
+            background: '#fff', borderRadius: '16px', padding: '28px', maxWidth: '420px', width: '90%',
+            boxShadow: '0 20px 40px rgba(0,0,0,0.2)'
           }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16 }}>
-              <div style={{
-                width: 42, height: 42, borderRadius: '50%', background: '#fef2f2',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
-              }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+              <div style={{ width: 42, height: 42, borderRadius: '50%', background: '#fef2f2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <AlertTriangle size={20} color="#dc2626" />
               </div>
               <div>
-                <h3 style={{ fontWeight: 800, color: '#0f172a', fontSize: '1.05rem', margin: 0 }}>
-                  Xóa vị trí "{typeof deleteConfirm === 'object' ? deleteConfirm.name : deleteConfirm}"?
-                </h3>
-                <p style={{ color: '#475569', fontSize: '0.82rem', margin: '4px 0 0', lineHeight: 1.45 }}>
-                  {deleteTargetAssets.length === 0
-                    ? 'Toàn bộ các vị trí cấp con bên trong cũng sẽ bị xóa khỏi cây địa lý.'
-                    : `Vị trí này (gồm cả cấp con) đang có ${deleteTargetActiveCount} tài sản hoạt động (${deleteTargetAssets.length} bản ghi${deleteTargetTotalValue > 0 ? `, tổng nguyên giá ${formatVND(deleteTargetTotalValue)}` : ''}).`}
+                <h3 style={{ fontWeight: 800, color: '#0f172a', fontSize: '1rem', margin: 0 }}>Xóa vị trí này?</h3>
+                <p style={{ color: '#dc2626', fontSize: '0.8rem', margin: '2px 0 0' }}>
+                  Toàn bộ các vị trí cấp con bên trong cũng sẽ bị xóa khỏi cây!
                 </p>
               </div>
             </div>
-
-            {deleteTargetAssets.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 18 }}>
-                <div style={{
-                  background: '#fffbeb',
-                  border: '1px solid #fde68a',
-                  borderRadius: 10,
-                  padding: '10px 12px',
-                  fontSize: '0.8rem',
-                  color: '#92400e',
-                  lineHeight: 1.45
-                }}>
-                  <strong>Lưu ý đồng bộ:</strong> Nếu chọn xóa kèm tài sản, toàn bộ{' '}
-                  <strong>{deleteTargetAssets.length} bản ghi tài sản</strong> tại vị trí này sẽ bị xóa đồng thời khỏi{' '}
-                  <strong>Cây Phòng/Ban</strong>, <strong>Danh mục tài sản</strong> và <strong>Form C53-HD</strong>.
-                </div>
-
-                <label style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  border: !deleteAlsoAssets ? '2px solid #2563eb' : '1px solid #e2e8f0',
-                  background: !deleteAlsoAssets ? '#eff6ff' : '#f8fafc',
-                  cursor: 'pointer'
-                }}>
-                  <input
-                    type="radio"
-                    name="locDeleteMode"
-                    checked={!deleteAlsoAssets}
-                    onChange={() => setDeleteAlsoAssets(false)}
-                    style={{ marginTop: 3 }}
-                  />
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#0f172a' }}>
-                      Chỉ xóa vị trí trên cây (Giữ lại {deleteTargetAssets.length} tài sản)
-                    </div>
-                    <div style={{ fontSize: '0.76rem', color: '#475569', marginTop: 2 }}>
-                      Tài sản vẫn được giữ ở Cây Phòng/Ban và chuyển về vị trí cấp cha hoặc Chưa phân vị trí.
-                    </div>
-                  </div>
-                </label>
-
-                <label style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  border: deleteAlsoAssets ? '2px solid #dc2626' : '1px solid #e2e8f0',
-                  background: deleteAlsoAssets ? '#fef2f2' : '#f8fafc',
-                  cursor: 'pointer'
-                }}>
-                  <input
-                    type="radio"
-                    name="locDeleteMode"
-                    checked={deleteAlsoAssets}
-                    onChange={() => setDeleteAlsoAssets(true)}
-                    style={{ marginTop: 3 }}
-                  />
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#b91c1c' }}>
-                      Xóa vị trí VÀ xóa vĩnh viễn toàn bộ {deleteTargetAssets.length} tài sản đi kèm
-                    </div>
-                    <div style={{ fontSize: '0.76rem', color: '#991b1b', marginTop: 2 }}>
-                      Xóa đồng bộ ở cả Cây Phòng/Ban và dữ liệu biến động C53-HD liên quan. Không thể hoàn tác!
-                    </div>
-                  </div>
-                </label>
-              </div>
-            )}
-
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setDeleteConfirm(null);
-                  setDeleteAlsoAssets(false);
-                }}
-              >
-                Hủy
-              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => setDeleteConfirm(null)}>Hủy</button>
               <button
                 type="button"
                 className="btn"
-                style={{ background: '#dc2626', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
+                style={{ background: '#dc2626', color: '#fff' }}
                 onClick={handleDeleteConfirm}
               >
-                <Trash2 size={14} />
-                {deleteTargetAssets.length > 0 && deleteAlsoAssets
-                  ? `Xóa vị trí & ${deleteTargetAssets.length} tài sản`
-                  : 'Xóa vị trí'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete All Assets at Selected Location Modal */}
-      {isDeleteLocAssetsOpen && selectedLocation && selectedLocation.type !== 'ALL' && (
-        <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999
-        }}>
-          <div style={{
-            background: '#fff', borderRadius: '16px', padding: '24px 28px', maxWidth: '520px', width: '92%',
-            boxShadow: '0 20px 40px rgba(0,0,0,0.25)', maxHeight: '90vh', display: 'flex', flexDirection: 'column'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, marginBottom: 16 }}>
-              <div style={{
-                width: 44, height: 44, borderRadius: '50%', background: '#fef2f2',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
-              }}>
-                <AlertTriangle size={24} color="#dc2626" />
-              </div>
-              <div>
-                <h3 style={{ fontWeight: 800, fontSize: '1.05rem', margin: 0, color: '#991b1b' }}>
-                  Xóa toàn bộ tài sản: {selectedLocation.name}?
-                </h3>
-                <p style={{ color: '#475569', fontSize: '0.85rem', margin: '6px 0 0', lineHeight: 1.5 }}>
-                  Bạn có chắc chắn muốn xóa vĩnh viễn tất cả <strong>{selectedLocationAssets.length}</strong> tài sản tại{' '}
-                  <strong>{selectedLocation.fullPath}</strong>?
-                </p>
-                <div style={{
-                  background: '#fef2f2',
-                  border: '1px solid #fecaca',
-                  borderRadius: 8,
-                  padding: '10px 12px',
-                  marginTop: 10,
-                  fontSize: '0.8rem',
-                  color: '#b91c1c'
-                }}>
-                  ⚠️ <strong>Cảnh báo:</strong> Tổng giá trị tài sản sẽ bị xóa là <strong>{formatVND(selectedLocationTotalValue)}</strong>. Thao tác này sẽ xóa hoàn toàn các tài sản này khỏi cả <strong>Cây Vị Trí</strong>, <strong>Cây Phòng/Ban</strong> và <strong>Form C53-HD</strong>!
-                </div>
-              </div>
-            </div>
-
-            <div style={{
-              border: '1px solid #e2e8f0',
-              borderRadius: 8,
-              padding: '10px 12px',
-              maxHeight: 180,
-              overflowY: 'auto',
-              background: '#f8fafc',
-              fontSize: '0.8rem',
-              marginBottom: 18
-            }}>
-              <div style={{ fontWeight: 700, color: '#475569', marginBottom: 6, fontSize: '0.75rem' }}>
-                DANH SÁCH TÀI SẢN SẼ BỊ XÓA ({selectedLocationAssets.length}):
-              </div>
-              {selectedLocationAssets.map((a, idx) => (
-                <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '5px 0', borderBottom: idx < selectedLocationAssets.length - 1 ? '1px solid #e2e8f0' : 'none' }}>
-                  <span><strong style={{ color: '#1e3a8a' }}>[{a.code}]</strong> {a.name}</span>
-                  <span style={{ color: '#059669', fontWeight: 600 }}>{formatVND(a.cost)}</span>
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setIsDeleteLocAssetsOpen(false)}>
-                Hủy bỏ
-              </button>
-              <button
-                type="button"
-                className="btn"
-                style={{ background: '#dc2626', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
-                onClick={handleDeleteLocAssetsConfirm}
-              >
-                <Trash2 size={16} />
-                Xác nhận xóa {selectedLocationAssets.length} tài sản
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Single Asset Modal */}
-      {assetToDelete && (
-        <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999
-        }}>
-          <div style={{
-            background: '#fff', borderRadius: '16px', padding: '24px 28px', maxWidth: '460px', width: '92%',
-            boxShadow: '0 20px 40px rgba(0,0,0,0.22)'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, marginBottom: 16 }}>
-              <div style={{
-                width: 42, height: 42, borderRadius: '50%', background: '#fef2f2',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
-              }}>
-                <AlertTriangle size={20} color="#dc2626" />
-              </div>
-              <div>
-                <h3 style={{ fontWeight: 800, fontSize: '1.02rem', margin: 0, color: '#991b1b' }}>
-                  Xóa tài sản "{assetToDelete.name}"?
-                </h3>
-                <p style={{ color: '#475569', fontSize: '0.82rem', margin: '4px 0 0', lineHeight: 1.45 }}>
-                  Mã tài sản: <strong>{assetToDelete.code}</strong> • Phòng/Ban: <strong>{assetToDelete.departmentName || '---'}</strong>
-                </p>
-              </div>
-            </div>
-
-            <div style={{
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
-              borderRadius: 8,
-              padding: '10px 12px',
-              fontSize: '0.8rem',
-              color: '#991b1b',
-              lineHeight: 1.45,
-              marginBottom: 18
-            }}>
-              Thao tác này sẽ xóa vĩnh viễn tài sản khỏi <strong>Cây Vị Trí</strong>, <strong>Cây Phòng/Ban</strong>, <strong>Danh mục tài sản</strong> và <strong>Form C53-HD</strong>. Không thể hoàn tác!
-            </div>
-
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setAssetToDelete(null)}>
-                Hủy bỏ
-              </button>
-              <button
-                type="button"
-                className="btn"
-                style={{ background: '#dc2626', color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}
-                onClick={handleConfirmDeleteSingleAsset}
-              >
-                <Trash2 size={14} />
-                Xác nhận xóa tài sản
+                <Trash2 size={14} /> Xóa
               </button>
             </div>
           </div>

@@ -409,6 +409,68 @@ export function saveSlipExclusionConfig(config) {
   }
 }
 
+export function getSlipAssetKey(asset) {
+  return cleanText(asset?.id || asset?.code);
+}
+
+/**
+ * Cập nhật trạng thái Không in tem / Sẽ in tem cho một hoặc nhiều tài sản trên bản sao cấu hình
+ * và tự tối ưu để không lưu trùng ID ngoại lệ dư thừa.
+ */
+export function applyAssetsSlipExclusion(rawConfig = DEFAULT_SLIP_EXCLUSION_CONFIG, assetsList = [], shouldExclude = true) {
+  const baseCfg = {
+    ...DEFAULT_SLIP_EXCLUSION_CONFIG,
+    ...(rawConfig || {}),
+    customKeywords: [...(rawConfig?.customKeywords || [])],
+    forceIncludeIds: [...(rawConfig?.forceIncludeIds || [])],
+    forceExcludeIds: [...(rawConfig?.forceExcludeIds || [])]
+  };
+
+  const includeSet = new Set(baseCfg.forceIncludeIds);
+  const excludeSet = new Set(baseCfg.forceExcludeIds);
+  const ruleOnlyCfg = {
+    ...baseCfg,
+    forceIncludeIds: [],
+    forceExcludeIds: []
+  };
+
+  (assetsList || []).forEach(asset => {
+    const key = getSlipAssetKey(asset);
+    if (!key) return;
+    includeSet.delete(key);
+    excludeSet.delete(key);
+
+    const baseEval = evaluateSlipExclusion(asset, ruleOnlyCfg);
+    if (shouldExclude && !baseEval.excluded) {
+      excludeSet.add(key);
+    } else if (!shouldExclude && baseEval.excluded) {
+      includeSet.add(key);
+    }
+  });
+
+  return {
+    ...baseCfg,
+    forceIncludeIds: Array.from(includeSet),
+    forceExcludeIds: Array.from(excludeSet)
+  };
+}
+
+/**
+ * So sánh 2 cấu hình bộ lọc không in tem để nhận biết có thay đổi chưa lưu hay không
+ */
+export function areSlipExclusionConfigsEqual(a, b) {
+  const norm = (c = {}) => ({
+    excludeFansAcSpeakers: Boolean(c.excludeFansAcSpeakers ?? true),
+    excludeDormitoryFixtures: Boolean(c.excludeDormitoryFixtures ?? true),
+    excludeRequestedSmallItems: Boolean(c.excludeRequestedSmallItems ?? true),
+    excludeOtherHandheldTools: Boolean(c.excludeOtherHandheldTools ?? true),
+    customKeywords: [...(c.customKeywords || [])].sort(),
+    forceIncludeIds: [...(c.forceIncludeIds || [])].sort(),
+    forceExcludeIds: [...(c.forceExcludeIds || [])].sort()
+  });
+  return JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+}
+
 const VI_WORD_CHAR = 'a-z0-9àáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ';
 const phraseRegexCache = new Map();
 
@@ -841,6 +903,99 @@ export function parseScopeSelection(selectionValue = '') {
 }
 
 /**
+ * Lọc và sắp xếp tài sản theo Cơ sở - Phòng/Khoa (và phòng cụ thể nếu có)
+ */
+export function filterAndSortAssetsByScope({
+  assets = [],
+  departments = [],
+  selectedScope = '',
+  selectedDept = '',
+  selectedLocationPath = 'ALL'
+}) {
+  const scope = parseScopeSelection(selectedScope || selectedDept);
+
+  const deptById = new Map();
+  const deptByName = new Map();
+  (departments || []).forEach(d => {
+    if (d?.id) deptById.set(cleanText(d.id).toLowerCase(), d);
+    if (d?.name) deptByName.set(cleanText(d.name).toLowerCase(), d);
+  });
+
+  const normTargetCampus = cleanText(scope.campus).toLowerCase();
+  const normTargetDept = cleanText(scope.deptName).toLowerCase();
+
+  const scopedAssets = (assets || []).filter(asset => {
+    if (!asset) return false;
+
+    const status = canonicalStatus(asset.status);
+    if (status === 'Đã thanh lý' || status === 'Mất') return false;
+
+    if (normTargetCampus && normTargetCampus !== 'all') {
+      const assetCampus = extractCampusFromLocation(asset.locationPath).toLowerCase();
+      if (assetCampus !== normTargetCampus) return false;
+    }
+
+    if (normTargetDept && normTargetDept !== 'all') {
+      const aId = cleanText(asset.departmentId).toLowerCase();
+      const aName = cleanText(asset.departmentName).toLowerCase();
+      const targetDeptObj = deptById.get(normTargetDept) || deptByName.get(normTargetDept);
+
+      if (targetDeptObj) {
+        const tId = cleanText(targetDeptObj.id).toLowerCase();
+        const tName = cleanText(targetDeptObj.name).toLowerCase();
+        if (aId !== tId && aName !== tName) return false;
+      } else if (aId !== normTargetDept && aName !== normTargetDept) {
+        return false;
+      }
+    }
+
+    if (selectedLocationPath && selectedLocationPath !== 'ALL') {
+      const aLoc = cleanText(asset.locationPath).toLowerCase();
+      const targetLoc = cleanText(selectedLocationPath).toLowerCase();
+      if (aLoc !== targetLoc) return false;
+    }
+
+    return true;
+  });
+
+  const sortAssets = (list = []) => {
+    const roomOrderMap = new Map();
+    list.forEach(a => {
+      const locKey = cleanText(a.locationPath).toLowerCase() || '__none__';
+      const codeStr = cleanText(a.code) || 'ZZZZ';
+      const prevMin = roomOrderMap.get(locKey);
+      if (!prevMin || codeStr.localeCompare(prevMin, 'vi', { numeric: true, sensitivity: 'base' }) < 0) {
+        roomOrderMap.set(locKey, codeStr);
+      }
+    });
+
+    return [...list].sort((a, b) => {
+      if (!normTargetDept || normTargetDept === 'all') {
+        const deptCmp = cleanText(a.departmentName).localeCompare(cleanText(b.departmentName), 'vi', { sensitivity: 'base' });
+        if (deptCmp !== 0) return deptCmp;
+      }
+
+      const locA = cleanText(a.locationPath).toLowerCase() || '__none__';
+      const locB = cleanText(b.locationPath).toLowerCase() || '__none__';
+      if (locA !== locB) {
+        const minCodeA = roomOrderMap.get(locA) || '';
+        const minCodeB = roomOrderMap.get(locB) || '';
+        const roomCodeCmp = minCodeA.localeCompare(minCodeB, 'vi', { numeric: true, sensitivity: 'base' });
+        if (roomCodeCmp !== 0) return roomCodeCmp;
+        return locA.localeCompare(locB, 'vi', { numeric: true, sensitivity: 'base' });
+      }
+
+      const codeCmp = cleanText(a.code).localeCompare(cleanText(b.code), 'vi', { numeric: true, sensitivity: 'base' });
+      if (codeCmp !== 0) return codeCmp;
+
+      return cleanText(a.name).localeCompare(cleanText(b.name), 'vi', { sensitivity: 'base' });
+    });
+  };
+
+  return { scopedAssets, sortAssets, deptById, deptByName };
+}
+
+/**
  * Lọc, sắp xếp và nhân bản tự động danh sách phiếu kiểm kê kèm Mã QR bên phải:
  * - Mỗi tài sản có số lượng N sẽ tự động sinh ra đúng N phiếu kiểm kê
  * - Hiển thị tên Cơ sở / Phân hiệu ngay phía dưới dòng 'TEM KIỂM KÊ TÀI SẢN'
@@ -857,54 +1012,13 @@ export function generateInventorySlips({
 }) {
   const yearNum = Number(inventoryYear) || getDefaultInventoryYear();
   const timeText = formatInventoryTimestamp(yearNum);
-  const scope = parseScopeSelection(selectedScope || selectedDept);
 
-  const deptById = new Map();
-  const deptByName = new Map();
-  (departments || []).forEach(d => {
-    if (d?.id) deptById.set(cleanText(d.id).toLowerCase(), d);
-    if (d?.name) deptByName.set(cleanText(d.name).toLowerCase(), d);
-  });
-
-  const normTargetCampus = cleanText(scope.campus).toLowerCase();
-  const normTargetDept = cleanText(scope.deptName).toLowerCase();
-
-  // 1. Lọc tài sản theo Cơ sở & Phòng/Khoa được chọn
-  const scopedAssets = (assets || []).filter(asset => {
-    if (!asset) return false;
-
-    const status = canonicalStatus(asset.status);
-    if (status === 'Đã thanh lý' || status === 'Mất') return false;
-
-    // Lọc theo Cơ sở (nếu người dùng chọn Cơ sở - Phòng/Khoa hoặc Toàn Cơ sở)
-    if (normTargetCampus && normTargetCampus !== 'all') {
-      const assetCampus = extractCampusFromLocation(asset.locationPath).toLowerCase();
-      if (assetCampus !== normTargetCampus) return false;
-    }
-
-    // Lọc theo Phòng / Khoa
-    if (normTargetDept && normTargetDept !== 'all') {
-      const aId = cleanText(asset.departmentId).toLowerCase();
-      const aName = cleanText(asset.departmentName).toLowerCase();
-      const targetDeptObj = deptById.get(normTargetDept) || deptByName.get(normTargetDept);
-
-      if (targetDeptObj) {
-        const tId = cleanText(targetDeptObj.id).toLowerCase();
-        const tName = cleanText(targetDeptObj.name).toLowerCase();
-        if (aId !== tId && aName !== tName) return false;
-      } else if (aId !== normTargetDept && aName !== normTargetDept) {
-        return false;
-      }
-    }
-
-    // Lọc theo phòng/vị trí cụ thể nếu được chọn
-    if (selectedLocationPath && selectedLocationPath !== 'ALL') {
-      const aLoc = cleanText(asset.locationPath).toLowerCase();
-      const targetLoc = cleanText(selectedLocationPath).toLowerCase();
-      if (aLoc !== targetLoc) return false;
-    }
-
-    return true;
+  const { scopedAssets, sortAssets, deptById, deptByName } = filterAndSortAssetsByScope({
+    assets,
+    departments,
+    selectedScope,
+    selectedDept,
+    selectedLocationPath
   });
 
   // 1b. Phân tách danh sách tài sản SẼ IN và tài sản ĐÃ LOẠI TRỪ KHÔNG IN theo bộ quy tắc
@@ -932,37 +1046,7 @@ export function generateInventorySlips({
   });
 
   // 2. Sắp xếp tài sản theo cụm phòng/vị trí -> Mã TS tăng dần -> Tên TS
-  const roomOrderMap = new Map();
-  matchedAssets.forEach(a => {
-    const locKey = cleanText(a.locationPath).toLowerCase() || '__none__';
-    const codeStr = cleanText(a.code) || 'ZZZZ';
-    const prevMin = roomOrderMap.get(locKey);
-    if (!prevMin || codeStr.localeCompare(prevMin, 'vi', { numeric: true, sensitivity: 'base' }) < 0) {
-      roomOrderMap.set(locKey, codeStr);
-    }
-  });
-
-  const sortedAssets = [...matchedAssets].sort((a, b) => {
-    if (!normTargetDept || normTargetDept === 'all') {
-      const deptCmp = cleanText(a.departmentName).localeCompare(cleanText(b.departmentName), 'vi', { sensitivity: 'base' });
-      if (deptCmp !== 0) return deptCmp;
-    }
-
-    const locA = cleanText(a.locationPath).toLowerCase() || '__none__';
-    const locB = cleanText(b.locationPath).toLowerCase() || '__none__';
-    if (locA !== locB) {
-      const minCodeA = roomOrderMap.get(locA) || '';
-      const minCodeB = roomOrderMap.get(locB) || '';
-      const roomCodeCmp = minCodeA.localeCompare(minCodeB, 'vi', { numeric: true, sensitivity: 'base' });
-      if (roomCodeCmp !== 0) return roomCodeCmp;
-      return locA.localeCompare(locB, 'vi', { numeric: true, sensitivity: 'base' });
-    }
-
-    const codeCmp = cleanText(a.code).localeCompare(cleanText(b.code), 'vi', { numeric: true, sensitivity: 'base' });
-    if (codeCmp !== 0) return codeCmp;
-
-    return cleanText(a.name).localeCompare(cleanText(b.name), 'vi', { sensitivity: 'base' });
-  });
+  const sortedAssets = sortAssets(matchedAssets);
 
   // 3. Nhân bản mỗi tài sản có số lượng SL thành đúng SL phiếu kiểm kê kèm Mã QR bên phải
   const slips = [];

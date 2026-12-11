@@ -20,7 +20,8 @@ const DEFAULT_DB = {
   conditionOptions: [],
   statusOptions: [],
   c53Events: [],
-  c53Config: {}
+  c53Config: {},
+  trash: []
 };
 
 // Đảm bảo thư mục lưu trữ dữ liệu tồn tại
@@ -144,6 +145,7 @@ export function handleSyncRequest(req, res, next) {
             statusOptions: Array.isArray(payload.statusOptions) ? payload.statusOptions : current.statusOptions,
             c53Events: Array.isArray(payload.c53Events) ? payload.c53Events : (current.c53Events || []),
             c53Config: payload.c53Config && typeof payload.c53Config === 'object' ? payload.c53Config : (current.c53Config || {}),
+            trash: Array.isArray(payload.trash) ? payload.trash : (current.trash || []),
             lastUpdated: payload.lastUpdated || Date.now()
           };
 

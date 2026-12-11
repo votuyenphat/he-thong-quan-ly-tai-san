@@ -923,10 +923,10 @@ export default function DepartmentTree({ setActiveTab }) {
                   />
                   <div>
                     <div style={{ fontWeight: 700, fontSize: '0.85rem', color: '#b91c1c' }}>
-                      Xóa phòng/ban VÀ xóa vĩnh viễn toàn bộ {deleteTargetAssets.length} tài sản đi kèm
+                      Xóa phòng/ban VÀ chuyển toàn bộ {deleteTargetAssets.length} tài sản đi kèm vào Thùng rác
                     </div>
                     <div style={{ fontSize: '0.76rem', color: '#991b1b', marginTop: 2 }}>
-                      Dùng khi muốn xóa sạch để import lại từ đầu (xóa cả dữ liệu biến động C53-HD liên quan). Không thể hoàn tác!
+                      Dùng khi muốn xóa sạch để import lại từ đầu (ẩn khỏi Danh mục & C53-HD, vẫn có thể khôi phục trong Thùng rác 30 ngày).
                     </div>
                   </div>
                 </label>
@@ -980,7 +980,7 @@ export default function DepartmentTree({ setActiveTab }) {
                   Xóa toàn bộ tài sản: {activeDept.name}?
                 </h3>
                 <p style={{ color: '#475569', fontSize: '0.85rem', margin: '6px 0 0', lineHeight: 1.5 }}>
-                  Bạn có chắc chắn muốn xóa vĩnh viễn tất cả <strong>{deptAssets.length}</strong> tài sản thuộc phòng ban <strong>{activeDept.name}</strong>?
+                  Bạn có chắc chắn muốn chuyển tất cả <strong>{deptAssets.length}</strong> tài sản thuộc phòng ban <strong>{activeDept.name}</strong> vào Thùng rác?
                 </p>
                 <div style={{
                   background: '#fef2f2',
@@ -991,7 +991,7 @@ export default function DepartmentTree({ setActiveTab }) {
                   fontSize: '0.8rem',
                   color: '#b91c1c'
                 }}>
-                  ⚠️ <strong>Cảnh báo:</strong> Tổng giá trị tài sản sẽ bị xóa là <strong>{formatVND(deptTotalValue)}</strong>. Thao tác này sẽ xóa hoàn toàn các tài sản này khỏi hệ thống!
+                  ⚠️ <strong>Lưu ý:</strong> Tổng giá trị tài sản sẽ bị xóa là <strong>{formatVND(deptTotalValue)}</strong>. Các tài sản sẽ được chuyển vào <strong>Thùng rác</strong> và có thể khôi phục lại trong vòng 30 ngày.
                 </div>
               </div>
             </div>
@@ -1072,7 +1072,7 @@ export default function DepartmentTree({ setActiveTab }) {
               lineHeight: 1.45,
               marginBottom: 18
             }}>
-              Thao tác này sẽ xóa vĩnh viễn tài sản khỏi <strong>Cây Phòng/Ban</strong>, <strong>Cây Vị Trí</strong>, <strong>Danh mục tài sản</strong> và <strong>Form C53-HD</strong>. Không thể hoàn tác!
+              Thao tác này sẽ chuyển tài sản vào <strong>Thùng rác</strong> (tạm gỡ khỏi Cây Phòng/Ban, Cây Vị Trí, Danh mục tài sản và Form C53-HD). Bạn có thể khôi phục lại trong vòng 30 ngày.
             </div>
 
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>

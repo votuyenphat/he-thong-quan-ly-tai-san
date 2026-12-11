@@ -61,7 +61,8 @@ VALUES (
         'conditionOptions', '[]'::jsonb,
         'statusOptions', '[]'::jsonb,
         'c53Events', '[]'::jsonb,
-        'c53Config', '{}'::jsonb
+        'c53Config', '{}'::jsonb,
+        'trash', '[]'::jsonb
     ),
     (EXTRACT(EPOCH FROM NOW()) * 1000)::BIGINT
 )
