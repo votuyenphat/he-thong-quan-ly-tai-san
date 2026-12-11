@@ -10,7 +10,6 @@ import AssetFormModal from './AssetFormModal';
 import LiquidationQuickModal from './LiquidationQuickModal';
 import AssetChangeModal from './AssetChangeModal';
 import LocationTreeSelector from '../components/common/LocationTreeSelector';
-import LocationFilterDropdown from '../components/common/LocationFilterDropdown';
 import Modal from '../components/common/Modal';
 import { exportToExcel } from '../utils/exportExcel';
 import {
@@ -20,10 +19,9 @@ import {
   extractYearFromDate
 } from '../utils/c53LedgerHelper';
 import {
-  buildEffectiveLocationTree,
-  buildLocationAssetIndex,
   isAssetAtLocation,
-  isUnassignedLocationPath
+  isUnassignedLocationPath,
+  parseLocationParts
 } from '../utils/locationTreeHelper';
 import {
   Search,
@@ -36,7 +34,6 @@ import {
   Building,
   Edit2,
   Trash2,
-  AlertTriangle,
   FileX,
   X,
   RotateCcw,
@@ -79,7 +76,6 @@ export default function AssetList({ setActiveTab }) {
     assets = [],
     highlightedAssetIds = [],
     departments = [],
-    locations = [],
     transfers = [],
     recalls = [],
     liquidations = [],
@@ -290,14 +286,15 @@ export default function AssetList({ setActiveTab }) {
     return map;
   }, [assets, c53Events, transfers, recalls, liquidations, activeLedgerYear]);
 
-  // Cây vị trí 4 cấp & chỉ mục đếm số tài sản theo Phòng/Khoa đang chọn
-  const effectiveLocationTree = useMemo(() => {
-    return buildEffectiveLocationTree(locations, assets);
-  }, [locations, assets]);
+  const isViewingArchivedStatuses =
+    quickFilter === 'liquidated' ||
+    selectedMovement === 'DECREASE' ||
+    ['Đã thanh lý', 'Chờ thanh lý', 'Đã thu hồi'].includes(canonicalStatus(selectedStatus));
 
-  const deptScopedCatalogAssets = useMemo(() => {
+  // Danh sách phòng thuộc đơn vị đang chọn (lọc theo quyền & Phòng/Khoa)
+  const deptScopedAssetsForRooms = useMemo(() => {
     return (assets || []).filter(a => {
-      if (!isAssetActiveInCatalog(a)) return false;
+      if (!isViewingArchivedStatuses && !isAssetActiveInCatalog(a)) return false;
       if (!permissions?.isSuperAdmin) {
         const userDeptId = currentUser?.departmentId;
         const userDeptName = currentUser?.departmentName || currentUser?.department;
@@ -312,11 +309,62 @@ export default function AssetList({ setActiveTab }) {
       }
       return true;
     });
-  }, [assets, permissions?.isSuperAdmin, currentUser, selectedDept]);
+  }, [assets, isViewingArchivedStatuses, permissions?.isSuperAdmin, currentUser, selectedDept]);
 
-  const locationIndex = useMemo(() => {
-    return buildLocationAssetIndex(deptScopedCatalogAssets);
-  }, [deptScopedCatalogAssets]);
+  const { roomOptions: availableRoomOptions, unassignedRoomCount } = useMemo(() => {
+    const roomMap = new Map();
+    let unassignedCount = 0;
+
+    deptScopedAssetsForRooms.forEach(a => {
+      if (isUnassignedLocationPath(a.locationPath)) {
+        unassignedCount += 1;
+        return;
+      }
+      const parts = parseLocationParts(a.locationPath);
+      if (parts.length === 0) {
+        unassignedCount += 1;
+        return;
+      }
+      const fullPath = parts.join(' > ');
+      const normPath = fullPath.toLowerCase();
+      const leafName = parts[parts.length - 1];
+      const campusName = parts[0] || '';
+      const existing = roomMap.get(normPath);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        roomMap.set(normPath, {
+          value: normPath,
+          leafName,
+          fullPath,
+          campusName,
+          count: 1
+        });
+      }
+    });
+
+    const leafCount = new Map();
+    for (const item of roomMap.values()) {
+      const k = item.leafName.toLowerCase();
+      leafCount.set(k, (leafCount.get(k) || 0) + 1);
+    }
+
+    const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
+    const list = Array.from(roomMap.values()).map(item => ({
+      ...item,
+      label: (leafCount.get(item.leafName.toLowerCase()) || 0) > 1 && item.campusName && item.campusName !== item.leafName
+        ? `${item.leafName} (${item.campusName})`
+        : item.leafName
+    }));
+    list.sort((a, b) => collator.compare(a.label, b.label));
+
+    return { roomOptions: list, unassignedRoomCount: unassignedCount };
+  }, [deptScopedAssetsForRooms]);
+
+  const handleDeptFilterChange = (nextDept) => {
+    setSelectedDept(nextDept);
+    setSelectedLocation('ALL');
+  };
 
   // Check if any filter is active
   const hasActiveFilters =
@@ -360,10 +408,6 @@ export default function AssetList({ setActiveTab }) {
 
       // Mặc định chỉ hiển thị tài sản đang hiện diện hoạt động trong Danh mục của đơn vị
       // (Các tài sản đã Thanh lý hết / Thu hồi hết / Giảm hết đã rời khỏi Danh mục nhưng vẫn giữ trên Form C53-HD năm hiện tại)
-      const isViewingArchivedStatuses =
-        quickFilter === 'liquidated' ||
-        selectedMovement === 'DECREASE' ||
-        ['Đã thanh lý', 'Chờ thanh lý', 'Đã thu hồi'].includes(canonicalStatus(selectedStatus));
       if (!isViewingArchivedStatuses && !isAssetActiveInCatalog(a)) {
         return false;
       }
@@ -456,7 +500,7 @@ export default function AssetList({ setActiveTab }) {
 
       return true;
     });
-  }, [assets, currentUser, permissions?.isSuperAdmin, searchTerm, selectedDept, selectedLocation, selectedMovement, movementFlagsByAssetId, selectedCondition, selectedStatus, selectedType, selectedYear, selectedPriceRange, quickFilter]);
+  }, [assets, currentUser, permissions?.isSuperAdmin, isViewingArchivedStatuses, searchTerm, selectedDept, selectedLocation, selectedMovement, movementFlagsByAssetId, selectedCondition, selectedStatus, selectedType, selectedYear, selectedPriceRange, quickFilter]);
 
 
   const totalFilteredQuantity = useMemo(() => {
@@ -762,7 +806,7 @@ export default function AssetList({ setActiveTab }) {
             <select
               className="form-select"
               value={!permissions?.isSuperAdmin ? (currentUser?.departmentName || currentUser?.department || 'ALL') : selectedDept}
-              onChange={(e) => setSelectedDept(e.target.value)}
+              onChange={(e) => handleDeptFilterChange(e.target.value)}
               disabled={!permissions?.isSuperAdmin}
               title={!permissions?.isSuperAdmin ? `Phạm vi cố định theo đơn vị: ${currentUser?.departmentName || currentUser?.department}` : 'Lọc tài sản theo Phòng/Khoa'}
             >
@@ -773,15 +817,25 @@ export default function AssetList({ setActiveTab }) {
             </select>
           </div>
 
-          {/* Location Filter (Vị trí 4 cấp) */}
-          <LocationFilterDropdown
-            value={selectedLocation}
-            onChange={setSelectedLocation}
-            tree={effectiveLocationTree}
-            countsByPath={locationIndex.countsByPath}
-            unassignedCount={locationIndex.unassignedCount}
-            totalCount={deptScopedCatalogAssets.length}
-          />
+          {/* Location Filter (Phòng thuộc đơn vị đang chọn) */}
+          <div>
+            <select
+              className="form-select"
+              value={selectedLocation}
+              onChange={(e) => setSelectedLocation(e.target.value)}
+              title="Lọc theo phòng thuộc đơn vị đang chọn"
+            >
+              <option value="ALL">-- Vị trí / Phòng (Tất cả) --</option>
+              {availableRoomOptions.map(room => (
+                <option key={room.value} value={room.value} title={room.fullPath}>
+                  {room.label} ({room.count})
+                </option>
+              ))}
+              {unassignedRoomCount > 0 && (
+                <option value="UNASSIGNED">Chưa phân bổ vị trí ({unassignedRoomCount})</option>
+              )}
+            </select>
+          </div>
 
           {/* Movement / Biến động Filter */}
           <div>
