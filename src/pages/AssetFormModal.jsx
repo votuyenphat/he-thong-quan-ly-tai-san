@@ -8,7 +8,7 @@ import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { Save, Calendar, AlertCircle } from 'lucide-react';
 import { formatVND } from '../utils/formatters';
-import { canonicalStatus, canonicalCondition, cleanText, resolveValidYear } from '../utils/normalize';
+import { canonicalStatus, canonicalCondition, canonicalAssetCategory, ASSET_CATEGORIES, cleanText, resolveValidYear } from '../utils/normalize';
 import { getTodayISO } from '../utils/c53LedgerHelper';
 
 export default function AssetFormModal({ isOpen, onClose, asset }) {
@@ -33,6 +33,7 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
   const [formData, setFormData] = useState({
     name: asset?.name || '',
     type: asset?.type || assetTypeOptions[0] || 'Thiết bị CNTT',
+    assetCategory: canonicalAssetCategory(asset?.assetCategory),
     brand: asset?.brand || '',
     quantity: asset?.quantity !== undefined ? asset.quantity : 1,
     unit: asset?.unit || 'Cái',
@@ -71,6 +72,7 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
       setFormData({
         name: asset.name || '',
         type: asset.type || assetTypeOptions[0] || 'Thiết bị CNTT',
+        assetCategory: canonicalAssetCategory(asset.assetCategory),
         brand: asset.brand || '',
         quantity: asset.quantity !== undefined ? asset.quantity : 1,
         unit: asset.unit || 'Cái',
@@ -320,10 +322,27 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
           </div>
         </div>
 
-        {/* Row 2: Nhãn hiệu */}
-        <div style={{ marginBottom: 14 }}>
-          <label className="form-label">Nhãn hiệu</label>
-          <input className="form-input" value={formData.brand} onChange={e => setFormData(p => ({ ...p, brand: e.target.value }))} />
+        {/* Row 2: Phân loại quản lý & Nhãn hiệu */}
+        <div className="form-grid-2" style={{ marginBottom: 14 }}>
+          <div>
+            <label className="form-label" style={{ color: '#1e3a8a', fontWeight: 700 }}>
+              Phân loại quản lý
+            </label>
+            <select
+              className="form-select"
+              value={formData.assetCategory}
+              onChange={e => setFormData(p => ({ ...p, assetCategory: e.target.value }))}
+            >
+              <option value="">-- Không phân loại (Để trống) --</option>
+              {ASSET_CATEGORIES.map(cat => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="form-label">Nhãn hiệu</label>
+            <input className="form-input" value={formData.brand} onChange={e => setFormData(p => ({ ...p, brand: e.target.value }))} />
+          </div>
         </div>
 
         {/* Row 3: Số lượng & Đơn vị & Giá trị */}

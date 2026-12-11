@@ -27,6 +27,16 @@ const CANONICAL_CONDITION_SET = new Set([
   'Không sử dụng được'
 ]);
 
+export const ASSET_CATEGORIES = [
+  'Công cụ dụng cụ',
+  'Tài sản hay điều chuyển',
+  'Tài sản cá nhân'
+];
+
+export const UNCLASSIFIED_CATEGORY_LABEL = 'Không phân loại';
+
+const CANONICAL_ASSET_CATEGORY_SET = new Set(ASSET_CATEGORIES);
+
 // Cache tham chiếu các object tài sản đã qua sanitizeAsset để bỏ qua chuẩn hóa lặp lại O(1)
 const SANITIZED_ASSET_CACHE = new WeakSet();
 
@@ -149,6 +159,50 @@ export function canonicalCondition(raw) {
 }
 
 /**
+ * Chuẩn hóa phân loại quản lý tài sản về 3 nhóm chuẩn hệ thống:
+ * - 'Công cụ dụng cụ'
+ * - 'Tài sản hay điều chuyển'
+ * - 'Tài sản cá nhân'
+ * Trả về '' nếu tài sản cũ chưa được phân loại.
+ */
+export function canonicalAssetCategory(raw) {
+  if (!raw) return '';
+  if (typeof raw === 'string' && CANONICAL_ASSET_CATEGORY_SET.has(raw)) return raw;
+
+  const cleaned = cleanText(raw);
+  if (!cleaned) return '';
+  if (CANONICAL_ASSET_CATEGORY_SET.has(cleaned)) return cleaned;
+
+  const lower = cleaned.toLowerCase();
+  const noDau = removeVietnameseDiacritics(lower);
+
+  if (
+    lower.includes('công cụ') ||
+    lower.includes('dụng cụ') ||
+    noDau.includes('cong cu') ||
+    noDau.includes('dung cu') ||
+    noDau === 'ccdc'
+  ) {
+    return 'Công cụ dụng cụ';
+  }
+  if (
+    lower.includes('điều chuyển') ||
+    noDau.includes('dieu chuyen') ||
+    noDau.includes('luan chuyen')
+  ) {
+    return 'Tài sản hay điều chuyển';
+  }
+  if (
+    lower.includes('cá nhân') ||
+    noDau.includes('ca nhan')
+  ) {
+    return 'Tài sản cá nhân';
+  }
+
+  return '';
+}
+
+/**
  * Trích xuất năm hợp lệ (4 chữ số từ 1900 đến 2100), trả về null nếu trống hoặc "Chưa xuất"
  */
 export function resolveValidYear(val) {
@@ -184,6 +238,7 @@ export function sanitizeAsset(asset) {
     code: cleanText(asset.code),
     name: cleanText(asset.name),
     type: cleanText(asset.type),
+    assetCategory: canonicalAssetCategory(asset.assetCategory),
     brand: cleanText(asset.brand),
     unit: cleanText(asset.unit) || 'Cái',
     ...(resolvedImportYear ? { importYear: resolvedImportYear } : {}),

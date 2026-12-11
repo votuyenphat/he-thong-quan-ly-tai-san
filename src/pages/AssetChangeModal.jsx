@@ -10,7 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import { getTodayISO, formatDateVN } from '../utils/c53LedgerHelper';
 import { formatShortLocation } from '../utils/inventorySlipHelper';
 import { generateAssetCode, formatVND } from '../utils/formatters';
-import { cleanText, resolveValidYear } from '../utils/normalize';
+import { cleanText, resolveValidYear, canonicalAssetCategory, ASSET_CATEGORIES } from '../utils/normalize';
 import {
   ArrowLeftRight,
   RotateCcw,
@@ -66,6 +66,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
   const [newAssetForm, setNewAssetForm] = useState({
     name: '',
     type: assetTypeOptions[0] || 'Thiết bị CNTT',
+    assetCategory: '',
     brand: '',
     unit: 'Cái',
     cost: '',
@@ -123,6 +124,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
       setNewAssetForm({
         name: '',
         type: cleanText(asset.type) || meta.assetTypeOptions[0] || 'Thiết bị CNTT',
+        assetCategory: canonicalAssetCategory(asset.assetCategory),
         brand: '',
         unit: cleanText(asset.unit) || 'Cái',
         cost: '',
@@ -345,6 +347,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
         qrValue: newCode,
         name: cleanText(newAssetForm.name),
         type: cleanText(newAssetForm.type) || assetTypeOptions[0] || 'Thiết bị CNTT',
+        assetCategory: canonicalAssetCategory(newAssetForm.assetCategory),
         brand: cleanText(newAssetForm.brand),
         quantity: safeQty,
         unit: newUnit,
@@ -673,6 +676,19 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
 
             <div className="form-grid-2" style={{ marginBottom: 12 }}>
               <div>
+                <label className="form-label">Phân loại quản lý</label>
+                <select
+                  className="form-select"
+                  value={newAssetForm.assetCategory}
+                  onChange={(e) => setNewAssetForm(prev => ({ ...prev, assetCategory: e.target.value }))}
+                >
+                  <option value="">-- Không phân loại (Để trống) --</option>
+                  {ASSET_CATEGORIES.map(cat => (
+                    <option key={cat} value={cat}>{cat}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <label className="form-label">Nhãn hiệu / Hãng SX</label>
                 <input
                   type="text"
@@ -682,6 +698,9 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                   placeholder="VD: Dell, HP, Panasonic, Hòa Phát..."
                 />
               </div>
+            </div>
+
+            <div className="form-grid-2" style={{ marginBottom: 12 }}>
               <div>
                 <label className="form-label">Đơn vị tính</label>
                 <input
@@ -1034,7 +1053,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                   <span style={{ fontFamily: 'monospace', color: '#6d28d9' }}>({previewNewCode})</span>
                 </div>
                 <div>
-                  • Cột <strong>Theo sổ KT / Kiểm kê</strong>: <strong style={{ color: '#6d28d9' }}>{safeQty} {newUnit}</strong> (Chênh lệch: <strong>0</strong>)
+                  • Theo sổ KT: <strong>0</strong> | Theo kiểm kê: <strong style={{ color: '#6d28d9' }}>{safeQty} {newUnit}</strong> (Chênh lệch: <strong style={{ color: '#15803d' }}>+{safeQty}</strong>)
                 </div>
               </div>
               <div style={{ marginTop: 6 }}>

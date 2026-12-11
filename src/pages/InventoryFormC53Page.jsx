@@ -6,7 +6,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import Modal from '../components/common/Modal';
-import { cleanText, sortDepartments, isKhoaDepartment } from '../utils/normalize';
+import { cleanText, sortDepartments, isKhoaDepartment, removeVietnameseDiacritics } from '../utils/normalize';
+import { exportToExcel } from '../utils/exportExcel';
 import {
   DEFAULT_C53_COMMITTEE,
   defaultInspectionTimeText,
@@ -32,7 +33,10 @@ import {
   Trash2,
   History,
   CheckCircle,
-  Edit3
+  Edit3,
+  User,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 
 export default function InventoryFormC53Page({ setActiveTab }) {
@@ -265,6 +269,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const [useYearInputVal, setUseYearInputVal] = useState('');
   const [noteInputVal, setNoteInputVal] = useState('');
   const [pctInputVal, setPctInputVal] = useState('');
+  const [showPersonalPreview, setShowPersonalPreview] = useState(false);
 
   const handleOpenConfig = () => {
     if (isViewingSnapshot) {
@@ -365,6 +370,107 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     showToast(`Đã tải xuống file Word: ${fName}`, 'success', {
       title: 'Xuất Word C53-HD thành công'
     });
+  };
+
+  // Danh sách Tài sản cá nhân của Phòng/Khoa đang chọn (để xuất file riêng khi có tài sản phân loại "Tài sản cá nhân")
+  const personalRows = useMemo(() => {
+    return (formResult.flatRows || [])
+      .filter(r => r.assetCategory === 'Tài sản cá nhân')
+      .map((r, idx) => ({ ...r, stt: idx + 1 }));
+  }, [formResult.flatRows]);
+
+  const personalTotals = useMemo(() => {
+    return personalRows.reduce(
+      (acc, r) => ({
+        bookQty: acc.bookQty + (Number(r.bookQty) || 0),
+        actualQty: acc.actualQty + (Number(r.actualQty) || 0),
+        actualValue: acc.actualValue + (Number(r.actualValue) || 0)
+      }),
+      { bookQty: 0, actualQty: 0, actualValue: 0 }
+    );
+  }, [personalRows]);
+
+  const personalExportPayload = useMemo(() => {
+    const deptNameStr = cleanText(displayDept?.name) || 'Phòng / Khoa';
+    const enrichedRows = personalRows.map(r => {
+      const userTag = r.currentUser ? `Người sử dụng: ${r.currentUser}` : '';
+      let note = cleanText(r.note);
+      if (userTag && !note.toLowerCase().includes(r.currentUser.toLowerCase())) {
+        note = note ? `${userTag} • ${note}` : userTag;
+      }
+      return { ...r, note };
+    });
+
+    return {
+      dept: displayDept,
+      year: displaySaveYear,
+      sections: [
+        {
+          roman: 'I',
+          title: 'I. TÀI SẢN CÁ NHÂN:',
+          rows: enrichedRows
+        }
+      ],
+      committee: displayCommittee,
+      timeText: displayTimeText,
+      repInfo: displayRepInfo,
+      highlightChanges,
+      showCostValues,
+      reportTitle: 'BIÊN BẢN KIỂM KÊ TÀI SẢN CÁ NHÂN',
+      introSentence: `Đã tiến hành kiểm kê tài sản cá nhân thuộc ${deptNameStr} và kết quả như sau:`,
+      fileNamePrefix: 'Tai_San_Ca_Nhan_C53_HD',
+      sheetNamePrefix: 'TS_CaNhan',
+      titlePrefix: 'Tài sản cá nhân C53-HD'
+    };
+  }, [personalRows, displayDept, displaySaveYear, displayCommittee, displayTimeText, displayRepInfo, highlightChanges, showCostValues]);
+
+  const handleExportPersonalListXlsx = () => {
+    if (!displayDept || personalRows.length === 0) return;
+    const deptNameStr = cleanText(displayDept.name) || 'Don_Vi';
+    const slug = removeVietnameseDiacritics(deptNameStr).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    const rowsData = personalRows.map(r => ({
+      'STT': r.stt,
+      'Mã tài sản': r.assetCode || '',
+      'Tên tài sản': r.name,
+      'Người sử dụng trực tiếp': r.currentUser || '---',
+      'Người chịu trách nhiệm': r.responsiblePerson || '---',
+      'Phòng/Khoa': deptNameStr,
+      'Vị trí cụ thể': r.locationPath || '---',
+      'Năm sử dụng': r.useYear || '',
+      'ĐVT': r.unit || 'Cái',
+      'SL (Sổ kế toán)': r.bookQty,
+      'SL (Theo kiểm kê)': r.actualQty,
+      'Chênh lệch': r.diffQty,
+      ...(showCostValues
+        ? {
+            'Đơn giá (VNĐ)': r.unitCost || 0,
+            'Thành tiền kiểm kê (VNĐ)': r.actualValue || 0
+          }
+        : {}),
+      'Ghi chú': r.note || ''
+    }));
+    exportToExcel(rowsData, `Danh_Sach_Tai_San_Ca_Nhan_${slug}_Nam_${displaySaveYear}.xlsx`, 'Tai_San_Ca_Nhan');
+  };
+
+  const handleExportPersonalC53Excel = () => {
+    if (!displayDept || personalRows.length === 0) return;
+    const fName = exportC53ToExcel(personalExportPayload);
+    showToast(`Đã tải xuống file Excel Tài sản cá nhân: ${fName}`, 'success', {
+      title: 'Xuất Excel Tài sản cá nhân thành công'
+    });
+  };
+
+  const handleExportPersonalWord = () => {
+    if (!displayDept || personalRows.length === 0) return;
+    const fName = exportC53ToWord(personalExportPayload);
+    showToast(`Đã tải xuống file Word Tài sản cá nhân: ${fName}`, 'success', {
+      title: 'Xuất Word Tài sản cá nhân thành công'
+    });
+  };
+
+  const handlePrintPersonal = () => {
+    if (!displayDept || personalRows.length === 0) return;
+    printC53Form(personalExportPayload);
   };
 
   const buildCompactSnapshotData = () => ({
@@ -618,9 +724,9 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                 setViewingSnapshot(null);
               }}
             >
-              <option value="auto">Tự động (Chia theo Phòng nếu &gt; 1 phòng)</option>
-              <option value="single">Gộp chung 1 mục "I. TRANG THIẾT BỊ:"</option>
-              <option value="by_room">Luôn chia mục I, II... theo từng Phòng</option>
+              <option value="auto">Tự động (Chia theo Phòng nếu &gt; 1 phòng + Tách CCDC)</option>
+              <option value="single">Gộp chung "I. TRANG THIẾT BỊ:" (+ Tách CCDC)</option>
+              <option value="by_room">Luôn chia mục I, II... theo từng Phòng (+ Tách CCDC)</option>
             </select>
           </div>
 
@@ -758,6 +864,165 @@ export default function InventoryFormC53Page({ setActiveTab }) {
           </div>
         </div>
       </div>
+
+      {/* Mục Xuất File Tài Sản Cá Nhân (tự động hiện khi Phòng/Khoa có tài sản phân loại "Tài sản cá nhân") */}
+      {displayDept && personalRows.length > 0 && (
+        <div
+          className="card no-print"
+          style={{
+            marginBottom: 18,
+            padding: '16px 20px',
+            background: 'linear-gradient(135deg, #fdf2f8 0%, #ffffff 100%)',
+            border: '1.5px solid #f9a8d4'
+          }}
+        >
+          <div style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{
+                width: 40,
+                height: 40,
+                borderRadius: 10,
+                background: '#fce7f3',
+                color: '#be185d',
+                border: '1px solid #f9a8d4',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <User size={20} />
+              </div>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.98rem', fontWeight: 800, color: '#9d174d' }}>
+                    Xuất File Tài Sản Cá Nhân — {displayDept.name}
+                  </span>
+                  <span style={{
+                    padding: '2px 10px',
+                    borderRadius: 999,
+                    background: '#be185d',
+                    color: '#ffffff',
+                    fontSize: '0.75rem',
+                    fontWeight: 700
+                  }}>
+                    {personalRows.length} mục • {personalTotals.actualQty} hiện vật
+                  </span>
+                  {showCostValues && personalTotals.actualValue > 0 && (
+                    <span style={{
+                      padding: '2px 10px',
+                      borderRadius: 999,
+                      background: '#ffffff',
+                      color: '#9d174d',
+                      border: '1px solid #f9a8d4',
+                      fontSize: '0.75rem',
+                      fontWeight: 700
+                    }}>
+                      {formatNum(personalTotals.actualValue)} đ
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: '0.8rem', color: '#831843', marginTop: 3 }}>
+                  Phát hiện tài sản thuộc nhóm <strong>Tài sản cá nhân</strong> của đơn vị trong năm {displaySaveYear}. Có thể xuất file riêng theo mẫu C53-HD hoặc danh sách chi tiết người sử dụng.
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowPersonalPreview(p => !p)}
+                style={{ borderColor: '#f9a8d4', color: '#9d174d', background: '#ffffff' }}
+              >
+                {showPersonalPreview ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                {showPersonalPreview ? 'Thu gọn DS' : `Xem danh sách (${personalRows.length})`}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleExportPersonalListXlsx}
+                style={{ borderColor: '#f9a8d4', color: '#be185d', background: '#ffffff', fontWeight: 700 }}
+                title="Xuất danh sách Excel (.xlsx) có đầy đủ cột Người sử dụng trực tiếp & Vị trí"
+              >
+                <FileSpreadsheet size={15} color="#be185d" />
+                DS Chi tiết (.xlsx)
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleExportPersonalWord}
+                style={{ borderColor: '#93c5fd', color: '#1d4ed8', background: '#ffffff' }}
+                title="Xuất biên bản Word (.doc) chỉ gồm Tài sản cá nhân"
+              >
+                <FileText size={15} color="#2563eb" />
+                Word (.doc)
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-success btn-sm"
+                onClick={handleExportPersonalC53Excel}
+                title="Xuất biểu mẫu C53-HD Excel (.xls) chỉ gồm Tài sản cá nhân"
+              >
+                <FileSpreadsheet size={15} />
+                Excel C53 (.xls)
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handlePrintPersonal}
+                style={{ background: '#be185d', borderColor: '#be185d' }}
+                title="In A4 / Lưu PDF chỉ gồm Tài sản cá nhân"
+              >
+                <Printer size={15} />
+                In A4 / PDF
+              </button>
+            </div>
+          </div>
+
+          {showPersonalPreview && (
+            <div style={{ marginTop: 14, overflowX: 'auto', borderRadius: 8, border: '1px solid #fbcfe8', background: '#ffffff' }}>
+              <table className="table" style={{ marginBottom: 0, fontSize: '0.84rem' }}>
+                <thead>
+                  <tr style={{ background: '#fdf2f8' }}>
+                    <th style={{ width: 45, textAlign: 'center' }}>STT</th>
+                    <th>Mã TS</th>
+                    <th>Tên tài sản</th>
+                    <th>Người sử dụng</th>
+                    <th>Vị trí</th>
+                    <th style={{ textAlign: 'center' }}>SL Kiểm kê</th>
+                    {showCostValues && <th style={{ textAlign: 'right' }}>Giá trị (VNĐ)</th>}
+                    <th>Ghi chú</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {personalRows.map(r => (
+                    <tr key={`personal-preview-${r.rowKey}`}>
+                      <td style={{ textAlign: 'center', color: '#64748b' }}>{r.stt}</td>
+                      <td style={{ fontFamily: 'monospace', fontWeight: 700, color: '#9d174d' }}>{r.assetCode || '---'}</td>
+                      <td style={{ fontWeight: 600 }}>{r.name}</td>
+                      <td style={{ fontWeight: 600, color: '#059669' }}>{r.currentUser || r.responsiblePerson || '---'}</td>
+                      <td style={{ color: '#475569', fontSize: '0.8rem' }}>{r.locationPath || '---'}</td>
+                      <td style={{ textAlign: 'center', fontWeight: 700 }}>{r.actualQty} {r.unit}</td>
+                      {showCostValues && <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatNum(r.actualValue) || '0'}</td>}
+                      <td style={{ color: '#64748b' }}>{r.note || '---'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Khung Xem Trước Tờ Giấy A4 Chuẩn Mẫu Số C53-HD */}
       {!displayDept ? (

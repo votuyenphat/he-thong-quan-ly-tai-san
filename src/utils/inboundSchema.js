@@ -10,6 +10,8 @@ import {
   cleanText,
   canonicalCondition,
   canonicalStatus,
+  canonicalAssetCategory,
+  ASSET_CATEGORIES,
   sortDepartments,
   resolveValidYear
 } from './normalize.js';
@@ -213,6 +215,24 @@ export function buildInboundSchema({
           refValues: assetTypeOptions,
           excelDataType: 'Theo DanhMuc_ThamChieu',
           excelGuide: `Chọn theo cột "Loại tài sản hợp lệ" tại sheet DanhMuc_ThamChieu (có thể thêm/sửa tại nút "+ Tùy biến" hoặc "Tùy chỉnh danh mục"). Nếu để trống, mặc định lấy "${assetTypeOptions[0] || 'Thiết bị CNTT'}".`
+        },
+        {
+          key: 'assetCategory',
+          label: 'Phân loại quản lý',
+          required: false,
+          inputType: 'select',
+          dataKind: 'text',
+          allowEmptyOption: '-- Không phân loại (Để trống) --',
+          options: ASSET_CATEGORIES,
+          defaultValue: '',
+          resetValue: '',
+          defaultImportValue: '',
+          excelWidth: 26,
+          excelAliases: ['Phân loại quản lý (*)', 'Phân loại quản lý', 'Phân loại tài sản', 'Phân loại', 'Nhóm quản lý', 'assetCategory'],
+          refColumnTitle: 'Phân loại quản lý hợp lệ',
+          refValues: ASSET_CATEGORIES,
+          excelDataType: 'Theo DanhMuc_ThamChieu (Hoặc để trống)',
+          excelGuide: `Chọn 1 trong 3 nhóm: "${ASSET_CATEGORIES.join('", "')}", hoặc để trống (Không phân loại).`
         },
         {
           key: 'brand',
@@ -1023,6 +1043,7 @@ export function parseAndValidateExcelRowsWithSchema({
       code: generatedCode,
       name: cleanText(vals.name),
       type: cleanText(vals.type) || 'Thiết bị CNTT',
+      assetCategory: canonicalAssetCategory(vals.assetCategory),
       brand: cleanText(vals.brand),
       quantity: Math.max(1, Number(vals.quantity) || 1),
       unit: cleanText(vals.unit) || 'Cái',

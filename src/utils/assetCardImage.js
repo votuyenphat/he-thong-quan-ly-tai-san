@@ -4,7 +4,7 @@
 
 import schoolLogoUrl from '../assets/logo.png';
 import { formatVND } from './formatters.js';
-import { cleanText, canonicalCondition, canonicalStatus } from './normalize.js';
+import { cleanText, canonicalCondition, canonicalStatus, canonicalAssetCategory, UNCLASSIFIED_CATEGORY_LABEL } from './normalize.js';
 import { getActiveTransferOriginInfo, formatDateVN } from './c53LedgerHelper.js';
 
 let cachedLogoPromise = null;
@@ -103,6 +103,7 @@ export async function generateAssetCardImageDataUrl(asset, options = {}) {
   const code = cleanText(asset.code) || '---';
   const name = cleanText(asset.name) || '---';
   const type = cleanText(asset.type) || '---';
+  const assetCategory = canonicalAssetCategory(asset.assetCategory) || UNCLASSIFIED_CATEGORY_LABEL;
   const brand = cleanText(asset.brand) || '---';
   const qty = Math.max(1, Number(asset.quantity) || 1);
   const unit = cleanText(asset.unit) || 'Cái';
@@ -182,7 +183,13 @@ export async function generateAssetCardImageDataUrl(asset, options = {}) {
   const generalRows = measureFieldRows([
     {
       left: { label: 'LOẠI TÀI SẢN', value: type, color: '#0f172a' },
-      right: { label: 'NHÃN HIỆU / HÃNG SẢN XUẤT', value: brand, color: '#0f172a' }
+      right: { label: 'PHÂN LOẠI QUẢN LÝ', value: assetCategory, color: '#1e3a8a', bold: true }
+    },
+    {
+      fullWidth: true,
+      label: 'NHÃN HIỆU / HÃNG SẢN XUẤT',
+      value: brand,
+      color: '#0f172a'
     },
     {
       left: { label: 'SỐ LƯỢNG & ĐƠN VỊ TÍNH', value: `${qty} ${unit}`, color: '#1e3a8a', bold: true },

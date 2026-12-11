@@ -15,6 +15,8 @@ import {
   cleanText,
   canonicalStatus,
   canonicalCondition,
+  canonicalAssetCategory,
+  ASSET_CATEGORIES,
   sanitizeAsset,
   sanitizeAssetList,
   deduplicateAndMergeLocationTree,
@@ -223,6 +225,7 @@ export function AssetProvider({ children }) {
         clean.condition !== a.condition ||
         clean.departmentName !== a.departmentName ||
         clean.type !== a.type ||
+        clean.assetCategory !== a.assetCategory ||
         clean.name !== a.name
       ) {
         hasDirtyData = true;
@@ -905,6 +908,9 @@ export function AssetProvider({ children }) {
       code: cleanText(a?.code),
       name: cleanText(a?.name),
       unit: cleanText(a?.unit) || 'Cái',
+      assetCategory: canonicalAssetCategory(a?.assetCategory),
+      currentUser: cleanText(a?.currentUser),
+      responsiblePerson: cleanText(a?.responsiblePerson),
       c53UseYear: validUseYear ? String(validUseYear) : '',
       importYear: a?.importYear || a?.purchaseYear || null,
       cost: Number(a?.cost) || 0,
@@ -3780,6 +3786,7 @@ export function AssetProvider({ children }) {
       alerts,
       // Custom option lists & actions
       assetTypeOptions, setAssetTypeOptions,
+      assetCategoryOptions: ASSET_CATEGORIES,
       conditionOptions, setConditionOptions,
       statusOptions, setStatusOptions,
       addAssetType, deleteAssetType, updateAssetType,

@@ -3,7 +3,7 @@ import React, { useState, useMemo } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { formatVND } from '../utils/formatters';
-import { ConditionBadge, StatusBadge } from '../components/common/Badge';
+import { ConditionBadge, StatusBadge, AssetCategoryBadge } from '../components/common/Badge';
 import AssetDetailModal from './AssetDetailModal';
 import QRModal from '../components/common/QRModal';
 import AssetFormModal from './AssetFormModal';
@@ -44,7 +44,11 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
-  ChevronsRight
+  ChevronsRight,
+  Wrench,
+  User,
+  Tag,
+  RefreshCw
 } from 'lucide-react';
 
 const getAssetQty = (asset) => (
@@ -68,6 +72,9 @@ import {
   cleanText,
   canonicalStatus,
   canonicalCondition,
+  canonicalAssetCategory,
+  ASSET_CATEGORIES,
+  UNCLASSIFIED_CATEGORY_LABEL,
   sortDepartments
 } from '../utils/normalize';
 
@@ -97,6 +104,7 @@ export default function AssetList({ setActiveTab }) {
   const [selectedCondition, setSelectedCondition] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [selectedType, setSelectedType] = useState('ALL');
+  const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedYear, setSelectedYear] = useState('ALL');
   const [selectedPriceRange, setSelectedPriceRange] = useState('ALL');
   const [quickFilter, setQuickFilter] = useState('ALL'); // 'ALL' | 'inUse' | 'inStock' | 'hasMovement' | 'damaged' | 'infinite' | 'liquidated'
@@ -367,6 +375,26 @@ export default function AssetList({ setActiveTab }) {
     setSelectedLocation('ALL');
   };
 
+  // Thống kê số lượng từng nhóm Phân loại quản lý theo phạm vi quyền & Phòng/Khoa đang chọn
+  const categoryCounts = useMemo(() => {
+    const counts = {
+      ALL: deptScopedAssetsForRooms.length,
+      'Công cụ dụng cụ': 0,
+      'Tài sản hay điều chuyển': 0,
+      'Tài sản cá nhân': 0,
+      UNCLASSIFIED: 0
+    };
+    deptScopedAssetsForRooms.forEach(a => {
+      const cat = canonicalAssetCategory(a.assetCategory);
+      if (cat && counts[cat] !== undefined) {
+        counts[cat] += 1;
+      } else {
+        counts.UNCLASSIFIED += 1;
+      }
+    });
+    return counts;
+  }, [deptScopedAssetsForRooms]);
+
   // Check if any filter is active
   const hasActiveFilters =
     searchTerm.trim() !== '' ||
@@ -376,6 +404,7 @@ export default function AssetList({ setActiveTab }) {
     selectedCondition !== 'ALL' ||
     selectedStatus !== 'ALL' ||
     selectedType !== 'ALL' ||
+    selectedCategory !== 'ALL' ||
     selectedYear !== 'ALL' ||
     selectedPriceRange !== 'ALL' ||
     quickFilter !== 'ALL';
@@ -388,6 +417,7 @@ export default function AssetList({ setActiveTab }) {
     setSelectedCondition('ALL');
     setSelectedStatus('ALL');
     setSelectedType('ALL');
+    setSelectedCategory('ALL');
     setSelectedYear('ALL');
     setSelectedPriceRange('ALL');
     setQuickFilter('ALL');
@@ -429,6 +459,7 @@ export default function AssetList({ setActiveTab }) {
           a.name,
           a.brand,
           a.type,
+          canonicalAssetCategory(a.assetCategory) || UNCLASSIFIED_CATEGORY_LABEL,
           a.departmentName,
           a.locationPath,
           a.currentUser,
@@ -484,6 +515,16 @@ export default function AssetList({ setActiveTab }) {
         if (cleanText(a.type).toLowerCase() !== cleanText(selectedType).toLowerCase()) return false;
       }
 
+      // Asset Management Category Filter (Công cụ dụng cụ / Tài sản hay điều chuyển / Tài sản cá nhân)
+      if (selectedCategory !== 'ALL') {
+        const cat = canonicalAssetCategory(a.assetCategory);
+        if (selectedCategory === 'UNCLASSIFIED') {
+          if (cat !== '') return false;
+        } else if (cat !== selectedCategory) {
+          return false;
+        }
+      }
+
       // Import Year Filter
       if (selectedYear !== 'ALL') {
         const aYear = String(a.importYear || a.purchaseYear || (a.purchaseDate ? String(a.purchaseDate).slice(0, 4) : ''));
@@ -501,7 +542,7 @@ export default function AssetList({ setActiveTab }) {
 
       return true;
     });
-  }, [assets, currentUser, permissions?.isSuperAdmin, isViewingArchivedStatuses, searchTerm, selectedDept, selectedLocation, selectedMovement, movementFlagsByAssetId, selectedCondition, selectedStatus, selectedType, selectedYear, selectedPriceRange, quickFilter]);
+  }, [assets, currentUser, permissions?.isSuperAdmin, isViewingArchivedStatuses, searchTerm, selectedDept, selectedLocation, selectedMovement, movementFlagsByAssetId, selectedCondition, selectedStatus, selectedType, selectedCategory, selectedYear, selectedPriceRange, quickFilter]);
 
 
   const totalFilteredQuantity = useMemo(() => {
@@ -527,6 +568,7 @@ export default function AssetList({ setActiveTab }) {
     selectedCondition,
     selectedStatus,
     selectedType,
+    selectedCategory,
     selectedYear,
     selectedPriceRange,
     quickFilter,
@@ -551,6 +593,7 @@ export default function AssetList({ setActiveTab }) {
         'STT': idx + 1,
         'Mã tài sản': a.code,
         'Tên tài sản': a.name,
+        'Phân loại quản lý': canonicalAssetCategory(a.assetCategory) || UNCLASSIFIED_CATEGORY_LABEL,
         'Loại tài sản': a.type,
         'Nhãn hiệu': a.brand,
         'Năm nhập': impY,
@@ -700,6 +743,115 @@ export default function AssetList({ setActiveTab }) {
             </button>
           )}
         </div>
+      </div>
+
+      {/* Category Tabs: Công cụ dụng cụ / Tài sản hay điều chuyển / Tài sản cá nhân */}
+      <div style={{
+        display: 'flex',
+        gap: 10,
+        flexWrap: 'wrap',
+        marginBottom: 14
+      }}>
+        {[
+          {
+            id: 'ALL',
+            label: 'Tất cả tài sản',
+            count: categoryCounts.ALL,
+            Icon: Boxes,
+            activeBg: '#1e3a8a',
+            activeBorder: '#1e3a8a',
+            activeText: '#ffffff',
+            badgeBg: 'rgba(255,255,255,0.22)',
+            badgeText: '#ffffff',
+            idleIconColor: '#1e3a8a'
+          },
+          {
+            id: 'Công cụ dụng cụ',
+            label: 'Công cụ dụng cụ',
+            count: categoryCounts['Công cụ dụng cụ'],
+            Icon: Wrench,
+            activeBg: '#0e7490',
+            activeBorder: '#0e7490',
+            activeText: '#ffffff',
+            badgeBg: 'rgba(255,255,255,0.22)',
+            badgeText: '#ffffff',
+            idleIconColor: '#0e7490'
+          },
+          {
+            id: 'Tài sản hay điều chuyển',
+            label: 'Tài sản hay điều chuyển',
+            count: categoryCounts['Tài sản hay điều chuyển'],
+            Icon: ArrowLeftRight,
+            activeBg: '#6d28d9',
+            activeBorder: '#6d28d9',
+            activeText: '#ffffff',
+            badgeBg: 'rgba(255,255,255,0.22)',
+            badgeText: '#ffffff',
+            idleIconColor: '#6d28d9'
+          },
+          {
+            id: 'Tài sản cá nhân',
+            label: 'Tài sản cá nhân',
+            count: categoryCounts['Tài sản cá nhân'],
+            Icon: User,
+            activeBg: '#be185d',
+            activeBorder: '#be185d',
+            activeText: '#ffffff',
+            badgeBg: 'rgba(255,255,255,0.22)',
+            badgeText: '#ffffff',
+            idleIconColor: '#be185d'
+          },
+          {
+            id: 'UNCLASSIFIED',
+            label: UNCLASSIFIED_CATEGORY_LABEL,
+            count: categoryCounts.UNCLASSIFIED,
+            Icon: Tag,
+            activeBg: '#475569',
+            activeBorder: '#475569',
+            activeText: '#ffffff',
+            badgeBg: 'rgba(255,255,255,0.22)',
+            badgeText: '#ffffff',
+            idleIconColor: '#64748b'
+          }
+        ].map(tab => {
+          const isActive = selectedCategory === tab.id;
+          const TabIcon = tab.Icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSelectedCategory(tab.id)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '9px 14px',
+                borderRadius: 10,
+                border: `1.5px solid ${isActive ? tab.activeBorder : '#e2e8f0'}`,
+                background: isActive ? tab.activeBg : '#ffffff',
+                color: isActive ? tab.activeText : '#1e293b',
+                fontWeight: 700,
+                fontSize: '0.85rem',
+                cursor: 'pointer',
+                boxShadow: isActive ? '0 4px 10px rgba(15, 23, 42, 0.12)' : '0 1px 2px rgba(15, 23, 42, 0.04)',
+                transition: 'all 0.15s ease'
+              }}
+            >
+              <TabIcon size={16} color={isActive ? '#ffffff' : tab.idleIconColor} />
+              <span>{tab.label}</span>
+              <span style={{
+                padding: '1px 8px',
+                borderRadius: 999,
+                fontSize: '0.75rem',
+                fontWeight: 800,
+                background: isActive ? tab.badgeBg : '#f1f5f9',
+                color: isActive ? tab.badgeText : '#334155'
+              }}>
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Smart Filters Bar */}
@@ -857,6 +1009,24 @@ export default function AssetList({ setActiveTab }) {
             </select>
           </div>
 
+          {/* Asset Category Filter */}
+          <div>
+            <select
+              className="form-select"
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              title="Lọc theo phân loại quản lý tài sản"
+            >
+              <option value="ALL">-- Phân loại (Tất cả) --</option>
+              {ASSET_CATEGORIES.map(cat => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+              <option value="UNCLASSIFIED">
+                {UNCLASSIFIED_CATEGORY_LABEL}{categoryCounts.UNCLASSIFIED > 0 ? ` (${categoryCounts.UNCLASSIFIED})` : ''}
+              </option>
+            </select>
+          </div>
+
           {/* Type Filter */}
           <div>
             <select
@@ -964,7 +1134,8 @@ export default function AssetList({ setActiveTab }) {
             <tr>
               <th style={{ width: '40px', textAlign: 'center' }}>STT</th>
               <th>Mã tài sản</th>
-              <th>Tên tài sản & Phân loại</th>
+              <th>Tên tài sản & Loại TS</th>
+              <th style={{ textAlign: 'center' }}>Phân loại</th>
               <th style={{ textAlign: 'center', width: '90px' }}>Năm nhập</th>
               <th style={{ textAlign: 'center', width: '95px' }}>Số lượng</th>
               <th>Phòng ban & Vị trí</th>
@@ -978,7 +1149,7 @@ export default function AssetList({ setActiveTab }) {
           <tbody>
             {filteredAssets.length === 0 ? (
               <tr>
-                <td colSpan="11" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                <td colSpan="12" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                   {assets.length === 0
                     ? 'Chưa có tài sản nào. Hãy nhập tài sản mới để bắt đầu.'
                     : 'Không tìm thấy tài sản nào phù hợp với điều kiện tìm kiếm hiện tại.'}
@@ -1019,6 +1190,18 @@ export default function AssetList({ setActiveTab }) {
                       </div>
                       <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                         {asset.brand ? `${asset.brand} • ` : ''}{asset.type}
+                      </div>
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <div
+                        onClick={() => permissions?.canEditAsset && handleOpenEdit(asset)}
+                        style={{
+                          display: 'inline-block',
+                          cursor: permissions?.canEditAsset ? 'pointer' : 'default'
+                        }}
+                        title={permissions?.canEditAsset ? 'Nhấn để đổi phân loại tài sản' : ''}
+                      >
+                        <AssetCategoryBadge category={asset.assetCategory} />
                       </div>
                     </td>
                     <td style={{ textAlign: 'center' }}>
@@ -1150,15 +1333,15 @@ export default function AssetList({ setActiveTab }) {
                           </button>
                         )}
 
-                        {/* Biến động số lượng / Điều chuyển / Thu hồi / Thanh lý */}
+                        {/* Cập nhật biến động số lượng / Điều chuyển / Thu hồi / Thanh lý */}
                         {permissions?.canEditAsset && (
                           <button
                             className="btn-icon"
-                            title="Thay đổi số lượng / Điều chuyển / Thu hồi / Thanh lý (Đồng bộ Form C53-HD)"
+                            title="Cập nhật biến động & số lượng (Điều chuyển / Thu hồi / Thanh lý - Đồng bộ Form C53-HD)"
                             onClick={() => handleOpenChangeModal(asset)}
                             style={{ color: '#7c3aed' }}
                           >
-                            <ArrowLeftRight size={15} />
+                            <RefreshCw size={15} />
                           </button>
                         )}
 

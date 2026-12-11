@@ -2,7 +2,7 @@
 // Bộ tính toán Sổ Kiểm Kê Tài Sản Cố Định hằng năm & Kết xuất Biên bản Mẫu số: C53-HD
 // (Trường Cao Đẳng Bách Khoa Nam Sài Gòn)
 
-import { cleanText, canonicalStatus, isKhoaDepartment, removeVietnameseDiacritics, resolveValidYear } from './normalize.js';
+import { cleanText, canonicalStatus, canonicalAssetCategory, isKhoaDepartment, removeVietnameseDiacritics, resolveValidYear } from './normalize.js';
 import { formatShortLocation } from './inventorySlipHelper.js';
 
 const VI_COLLATOR = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
@@ -179,7 +179,9 @@ export function getActiveTransferOriginInfo(asset, referenceYear = new Date().ge
  *
  * Quy tắc nghiệp vụ cốt lõi:
  * - Cột `Chênh lệch` = `Theo kiểm kê` - `Theo sổ kế toán` (áp dụng chung cho mọi tài sản).
- * - Thêm tài sản mới (ADD) hoặc Nhận điều chuyển đến (TRANSFER_IN) trong năm Y:
+ * - Thêm tài sản mới (ADD) trong năm Y:
+ *     `Theo sổ kế toán = 0`, `Theo kiểm kê = SL nhập` -> `Chênh lệch = +SL nhập` (dương).
+ * - Nhận điều chuyển đến (TRANSFER_IN) trong năm Y:
  *     `Theo sổ kế toán` và `Theo kiểm kê` bằng nhau (Chênh lệch = 0).
  * - Thay đổi số lượng / Điều chuyển đi / Thanh lý / Thu hồi / Giảm trong năm Y:
  *     Cập nhật cột `Theo kiểm kê`; nếu chuyển hết 100% (VD: có 1 chuyển 1) thì `Theo sổ kế toán = 1`,
@@ -227,6 +229,9 @@ export function computeDepartmentC53Form({
         code: cleanText(asset.code),
         name: cleanText(asset.name),
         unit: cleanText(asset.unit) || 'Cái',
+        assetCategory: canonicalAssetCategory(asset.assetCategory),
+        currentUser: cleanText(asset.currentUser),
+        responsiblePerson: cleanText(asset.responsiblePerson),
         c53UseYear: resolveValidYear(asset.c53UseYear) ? String(resolveValidYear(asset.c53UseYear)) : '',
         importYear: asset.importYear || asset.purchaseYear || null,
         cost: Number(asset.cost) || 0,
@@ -255,6 +260,9 @@ export function computeDepartmentC53Form({
           code: cleanText(snap.code),
           name: cleanText(snap.name) || 'Tài sản',
           unit: cleanText(snap.unit) || 'Cái',
+          assetCategory: canonicalAssetCategory(snap.assetCategory),
+          currentUser: cleanText(snap.currentUser),
+          responsiblePerson: cleanText(snap.responsiblePerson),
           c53UseYear: resolveValidYear(snap.c53UseYear) ? String(resolveValidYear(snap.c53UseYear)) : '',
           importYear: snap.importYear || null,
           cost: Number(snap.cost) || 0,
@@ -309,10 +317,12 @@ export function computeDepartmentC53Form({
       return evYear === targetYear;
     });
 
-    // Số lượng thêm mới (ADD) hoặc nhận điều chuyển đến (TRANSFER_IN) trong năm `targetYear`
-    // được cộng vào cả Theo sổ kế toán để Sổ kế toán = Kiểm kê (Chênh lệch = 0) theo đúng nghiệp vụ yêu cầu
+    // Số lượng nhận điều chuyển đến (TRANSFER_IN) trong năm `targetYear`
+    // được cộng vào Theo sổ kế toán để Sổ kế toán = Kiểm kê (Chênh lệch = 0).
+    // Riêng tài sản nhập mới (ADD) giữ Theo sổ kế toán = 0 trong năm nhập để Chênh lệch = +SL nhập;
+    // sang năm Y + 1 sẽ tự động chuyển sang Theo sổ kế toán (Chênh lệch = 0).
     const additionsToBookInYear = eventsInYear
-      .filter(ev => ev.type === 'ADD' || ev.type === 'TRANSFER_IN')
+      .filter(ev => ev.type === 'TRANSFER_IN')
       .reduce((sum, ev) => sum + (Number(ev.deltaQty) || 0), 0);
 
     const bookQty = Math.max(0, endPrevYearQty + additionsToBookInYear);
@@ -372,10 +382,19 @@ export function computeDepartmentC53Form({
       ? cleanText(customUseYear[track.trackKey])
       : autoUseYear;
 
+    const rowAssetCategory = canonicalAssetCategory(
+      (historicalSnapshot && historicalSnapshot.assetCategory) ||
+      track.liveAsset?.assetCategory ||
+      track.snapshot.assetCategory
+    );
+
     computedRows.push({
       rowKey: track.trackKey,
       assetId: track.assetId,
       assetCode,
+      assetCategory: rowAssetCategory,
+      currentUser: cleanText(track.liveAsset?.currentUser || track.snapshot.currentUser),
+      responsiblePerson: cleanText(track.liveAsset?.responsiblePerson || track.snapshot.responsiblePerson),
       name: displayName,
       useYear: finalUseYear,
       autoUseYear,
@@ -404,37 +423,54 @@ export function computeDepartmentC53Form({
   computedRows.sort((a, b) => VI_COLLATOR.compare(a.name, b.name));
 
   // 3. Chia nhóm mục La Mã (I, II, III...):
-  // - Nếu chỉ có <= 1 phòng vị trí hoặc chọn chế độ 'single' -> gom chung vào "I. TRANG THIẾT BỊ:" (giống hình 1)
-  // - Nếu đơn vị có nhiều phòng / xưởng khác nhau -> tự động chia mục I, II, III... theo từng phòng (giống hình 2)
-  const distinctRooms = Array.from(new Set(computedRows.map(r => r.roomLabel)));
-  const shouldSplitByRoom =
-    groupMode === 'by_room' ||
-    (groupMode === 'auto' && distinctRooms.length > 1);
+  // - Các tài sản phân loại "Công cụ dụng cụ" của Phòng/Khoa được tách thành 1 mục riêng: "CÔNG CỤ DỤNG CỤ:"
+  // - Các tài sản còn lại:
+  //   + Nếu chỉ có <= 1 phòng vị trí hoặc chọn chế độ 'single' -> gom chung vào "I. TRANG THIẾT BỊ:"
+  //   + Nếu đơn vị có nhiều phòng / xưởng khác nhau -> tự động chia mục I, II, III... theo từng phòng
+  const ccdcRows = computedRows.filter(r => r.assetCategory === 'Công cụ dụng cụ');
+  const regularRows = computedRows.filter(r => r.assetCategory !== 'Công cụ dụng cụ');
 
   let sections = [];
-  if (!shouldSplitByRoom) {
-    sections = [
-      {
-        roman: 'I',
-        title: 'I. TRANG THIẾT BỊ:',
-        rows: computedRows.map((r, idx) => ({ ...r, stt: idx + 1 }))
-      }
-    ];
-  } else {
-    const roomMap = new Map();
-    computedRows.forEach(r => {
-      const rKey = r.roomLabel || 'TRANG THIẾT BỊ';
-      if (!roomMap.has(rKey)) roomMap.set(rKey, []);
-      roomMap.get(rKey).push(r);
-    });
-    const sortedRoomEntries = Array.from(roomMap.entries()).sort((a, b) => VI_COLLATOR.compare(a[0], b[0]));
-    sections = sortedRoomEntries.map(([roomTitle, items], sIdx) => {
-      const roman = toRoman(sIdx + 1);
-      return {
-        roman,
-        title: `${roman}. ${roomTitle}:`,
-        rows: items.map((r, idx) => ({ ...r, stt: idx + 1 }))
-      };
+  if (regularRows.length > 0) {
+    const distinctRooms = Array.from(new Set(regularRows.map(r => r.roomLabel)));
+    const shouldSplitByRoom =
+      groupMode === 'by_room' ||
+      (groupMode === 'auto' && distinctRooms.length > 1);
+
+    if (!shouldSplitByRoom) {
+      sections = [
+        {
+          roman: 'I',
+          title: 'I. TRANG THIẾT BỊ:',
+          rows: regularRows.map((r, idx) => ({ ...r, stt: idx + 1 }))
+        }
+      ];
+    } else {
+      const roomMap = new Map();
+      regularRows.forEach(r => {
+        const rKey = r.roomLabel || 'TRANG THIẾT BỊ';
+        if (!roomMap.has(rKey)) roomMap.set(rKey, []);
+        roomMap.get(rKey).push(r);
+      });
+      const sortedRoomEntries = Array.from(roomMap.entries()).sort((a, b) => VI_COLLATOR.compare(a[0], b[0]));
+      sections = sortedRoomEntries.map(([roomTitle, items], sIdx) => {
+        const roman = toRoman(sIdx + 1);
+        return {
+          roman,
+          title: `${roman}. ${roomTitle}:`,
+          rows: items.map((r, idx) => ({ ...r, stt: idx + 1 }))
+        };
+      });
+    }
+  }
+
+  if (ccdcRows.length > 0) {
+    const ccdcRoman = toRoman(sections.length + 1);
+    sections.push({
+      roman: ccdcRoman,
+      title: `${ccdcRoman}. CÔNG CỤ DỤNG CỤ:`,
+      isCcdcSection: true,
+      rows: ccdcRows.map((r, idx) => ({ ...r, stt: idx + 1 }))
     });
   }
 
@@ -486,11 +522,14 @@ export function buildC53PrintableHtml({
   timeText = '',
   repInfo = null,
   highlightChanges = false,
-  showCostValues = true
+  showCostValues = true,
+  reportTitle = 'BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH',
+  introSentence = ''
 }) {
   const deptName = cleanText(dept?.name) || 'Phòng / Khoa';
   const effectiveTimeText = cleanText(timeText) || defaultInspectionTimeText(year);
   const effectiveRep = repInfo || getDefaultRepresentative(dept);
+  const effectiveIntro = cleanText(introSentence) || `Đã tiến hành kiểm kê tài sản cố định ${deptName} và kết quả như sau:`;
 
   const committeeRowsHtml = (committee || []).map(m => `
     <tr>
@@ -550,7 +589,7 @@ export function buildC53PrintableHtml({
       </table>
 
       <div style="text-align: center; margin: 10px 0 8px;">
-        <div style="font-size: 14pt; font-weight: bold; text-transform: uppercase;">BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH</div>
+        <div style="font-size: 14pt; font-weight: bold; text-transform: uppercase;">${escapeHtml(reportTitle)}</div>
         <div style="font-size: 11pt; margin-top: 2px;">${escapeHtml(effectiveTimeText)}</div>
       </div>
 
@@ -568,7 +607,7 @@ export function buildC53PrintableHtml({
           </tr>
         </table>
         <div style="margin-left: 12px; margin-top: 3px;">
-          Đã tiến hành kiểm kê tài sản cố định ${escapeHtml(deptName)} và kết quả như sau:
+          ${escapeHtml(effectiveIntro)}
         </div>
       </div>
 
@@ -627,6 +666,7 @@ export function printC53Form(params) {
   const htmlBody = buildC53PrintableHtml(params);
   const deptName = cleanText(params?.dept?.name) || 'Don_Vi';
   const year = params?.year || new Date().getFullYear();
+  const titlePrefix = cleanText(params?.titlePrefix) || 'Biên bản kiểm kê C53-HD';
 
   const win = window.open('', '_blank');
   if (!win) {
@@ -639,7 +679,7 @@ export function printC53Form(params) {
     <html lang="vi">
       <head>
         <meta charset="utf-8" />
-        <title>Biên bản kiểm kê C53-HD - ${escapeHtml(deptName)} - Năm ${year}</title>
+        <title>${escapeHtml(titlePrefix)} - ${escapeHtml(deptName)} - Năm ${year}</title>
         <style>
           @page {
             size: A4 portrait;
@@ -693,11 +733,16 @@ export function exportC53ToExcel({
   timeText = '',
   repInfo = null,
   highlightChanges = false,
-  showCostValues = true
+  showCostValues = true,
+  reportTitle = 'BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH',
+  introSentence = '',
+  fileNamePrefix = 'Bien_Ban_Kiem_Ke_C53_HD',
+  sheetNamePrefix = 'C53-HD'
 }) {
   const deptName = cleanText(dept?.name) || 'Phòng / Khoa';
   const effectiveTimeText = cleanText(timeText) || defaultInspectionTimeText(year);
   const effectiveRep = repInfo || getDefaultRepresentative(dept);
+  const effectiveIntro = cleanText(introSentence) || `Đã tiến hành kiểm kê tài sản cố định ${deptName} và kết quả như sau:`;
 
   // Đếm chính xác số dòng Excel (1-indexed) để công thức =I{r}-F{r} và SUM() khớp tuyệt đối 100%
   let currentExcelRow = 0;
@@ -734,7 +779,7 @@ export function exportC53ToExcel({
   // Tiêu đề chính & Thời điểm kiểm kê
   pushTr(`
     <tr>
-      <td colspan="15" style="border:none; text-align:center; font-size:14pt; font-weight:bold;">BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH</td>
+      <td colspan="15" style="border:none; text-align:center; font-size:14pt; font-weight:bold;">${escapeHtml(reportTitle)}</td>
     </tr>
   `);
   pushTr(`
@@ -776,7 +821,7 @@ export function exportC53ToExcel({
   `);
   pushTr(`
     <tr>
-      <td colspan="15" style="border:none; font-size:11pt;">Đã tiến hành kiểm kê tài sản cố định ${escapeHtml(deptName)} và kết quả như sau:</td>
+      <td colspan="15" style="border:none; font-size:11pt;">${escapeHtml(effectiveIntro)}</td>
     </tr>
   `);
   pushTr(`<tr><td colspan="15" style="border:none; height:6px;"></td></tr>`);
@@ -870,7 +915,9 @@ export function exportC53ToExcel({
   `);
 
   const slug = removeVietnameseDiacritics(deptName).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  const fileName = `Bien_Ban_Kiem_Ke_C53_HD_${slug}_Nam_${year}.xls`;
+  const safePrefix = cleanText(fileNamePrefix) || 'Bien_Ban_Kiem_Ke_C53_HD';
+  const fileName = `${safePrefix}_${slug}_Nam_${year}.xls`;
+  const sheetTitle = `${cleanText(sheetNamePrefix) || 'C53-HD'} ${year}`.slice(0, 31);
 
   const fullExcelHtml = `
     <html xmlns:o="urn:schemas-microsoft-com:office:office"
@@ -883,7 +930,7 @@ export function exportC53ToExcel({
           <x:ExcelWorkbook>
             <x:ExcelWorksheets>
               <x:ExcelWorksheet>
-                <x:Name>C53-HD ${year}</x:Name>
+                <x:Name>${escapeHtml(sheetTitle)}</x:Name>
                 <x:WorksheetOptions>
                   <x:DisplayGridlines/>
                 </x:WorksheetOptions>
@@ -928,7 +975,8 @@ export function exportC53ToWord(params) {
   const deptName = cleanText(params?.dept?.name) || 'Don_Vi';
   const year = params?.year || new Date().getFullYear();
   const slug = removeVietnameseDiacritics(deptName).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  const fileName = `Bien_Ban_Kiem_Ke_C53_HD_${slug}_Nam_${year}.doc`;
+  const safePrefix = cleanText(params?.fileNamePrefix) || 'Bien_Ban_Kiem_Ke_C53_HD';
+  const fileName = `${safePrefix}_${slug}_Nam_${year}.doc`;
 
   const wordDoc = `
     <html xmlns:o="urn:schemas-microsoft-com:office:office"

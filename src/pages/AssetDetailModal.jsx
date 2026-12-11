@@ -1,7 +1,7 @@
 // src/pages/AssetDetailModal.jsx
 import React, { useState } from 'react';
 import Modal from '../components/common/Modal';
-import { ConditionBadge, StatusBadge } from '../components/common/Badge';
+import { ConditionBadge, StatusBadge, AssetCategoryBadge } from '../components/common/Badge';
 import { formatVND } from '../utils/formatters';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
@@ -103,7 +103,8 @@ export default function AssetDetailModal({ isOpen, onClose, asset, onOpenQR }) {
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <AssetCategoryBadge category={asset.assetCategory} />
           <ConditionBadge condition={asset.condition} />
           <StatusBadge status={asset.status} />
         </div>
@@ -166,6 +167,12 @@ export default function AssetDetailModal({ isOpen, onClose, asset, onOpenQR }) {
             <div>
               <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Loại tài sản</div>
               <div style={{ fontWeight: 600, color: '#0f172a' }}>{asset.type || '---'}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Phân loại quản lý</div>
+              <div style={{ marginTop: 4 }}>
+                <AssetCategoryBadge category={asset.assetCategory} />
+              </div>
             </div>
             <div>
               <div style={{ fontSize: '0.75rem', color: '#64748b' }}>Nhãn hiệu / Hãng SX</div>

@@ -10,9 +10,12 @@ import {
   Archive,
   HelpCircle,
   ShieldCheck,
-  Tag
+  Tag,
+  Wrench,
+  ArrowLeftRight,
+  User
 } from 'lucide-react';
-import { cleanText, removeVietnameseDiacritics } from '../../utils/normalize';
+import { cleanText, removeVietnameseDiacritics, canonicalAssetCategory, UNCLASSIFIED_CATEGORY_LABEL } from '../../utils/normalize';
 
 const CONDITION_PRESETS = {
   'Không sử dụng được': {
@@ -271,6 +274,71 @@ export const StatusBadge = React.memo(function StatusBadge({ status }) {
 
   return (
     <span className={`badge ${badgeClass}`} style={style}>
+      <Icon size={13} />
+      {label}
+    </span>
+  );
+});
+
+const ASSET_CATEGORY_PRESETS = {
+  'Công cụ dụng cụ': {
+    Icon: Wrench,
+    label: 'Công cụ dụng cụ',
+    style: {
+      background: '#ecfeff',
+      color: '#0e7490',
+      border: '1px solid #67e8f9',
+      fontWeight: 600,
+      whiteSpace: 'nowrap'
+    }
+  },
+  'Tài sản hay điều chuyển': {
+    Icon: ArrowLeftRight,
+    label: 'Tài sản hay điều chuyển',
+    style: {
+      background: '#f5f3ff',
+      color: '#6d28d9',
+      border: '1px solid #c4b5fd',
+      fontWeight: 600,
+      whiteSpace: 'nowrap'
+    }
+  },
+  'Tài sản cá nhân': {
+    Icon: User,
+    label: 'Tài sản cá nhân',
+    style: {
+      background: '#fdf2f8',
+      color: '#be185d',
+      border: '1px solid #f9a8d4',
+      fontWeight: 600,
+      whiteSpace: 'nowrap'
+    }
+  }
+};
+
+export function resolveAssetCategoryStyle(category) {
+  const canonical = canonicalAssetCategory(category);
+  if (canonical && ASSET_CATEGORY_PRESETS[canonical]) {
+    return ASSET_CATEGORY_PRESETS[canonical];
+  }
+  return {
+    Icon: Tag,
+    label: UNCLASSIFIED_CATEGORY_LABEL,
+    style: {
+      background: '#f8fafc',
+      color: '#64748b',
+      border: '1px dashed #cbd5e1',
+      fontWeight: 600,
+      whiteSpace: 'nowrap'
+    }
+  };
+}
+
+export const AssetCategoryBadge = React.memo(function AssetCategoryBadge({ category }) {
+  const { Icon, label, style } = resolveAssetCategoryStyle(category);
+
+  return (
+    <span className="badge" style={style}>
       <Icon size={13} />
       {label}
     </span>
