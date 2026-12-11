@@ -193,8 +193,9 @@ export default function AssetList({ setActiveTab }) {
     // 1. Sự kiện sổ kiểm kê C53-HD (nếu có)
     (c53Events || []).forEach(ev => {
       if (!ev) return;
-      const evYear = Number(ev.year) || extractYearFromDate(ev.date, activeLedgerYear);
-      if (evYear !== activeLedgerYear) return;
+      const evDateYear = extractYearFromDate(ev.date, activeLedgerYear);
+      const evLedgerYear = Number(ev.year) || evDateYear;
+      if (evDateYear !== activeLedgerYear && evLedgerYear !== activeLedgerYear) return;
 
       const matchedAsset =
         (ev.assetId && assetById.get(ev.assetId)) ||

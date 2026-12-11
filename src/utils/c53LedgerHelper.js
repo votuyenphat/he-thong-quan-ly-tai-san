@@ -323,6 +323,14 @@ export function computeDepartmentC53Form({
       return;
     }
 
+    // Bản chụp thông tin gốc trước khi có thay đổi ở các năm sau `targetYear`
+    // giúp Biên bản năm cũ (VD: 2026) giữ nguyên tên/ĐVT/nguyên giá/năm sử dụng/% còn lại
+    const firstLaterSnapEvent = sortedEvents.find(ev => {
+      const evYear = Number(ev.year) || extractYearFromDate(ev.date, targetYear);
+      return evYear > targetYear && ev.prevAssetSnapshot;
+    });
+    const historicalSnapshot = firstLaterSnapEvent?.prevAssetSnapshot || null;
+
     // Tổng hợp cột GHI CHÚ: mặc định để trống, chỉ hiển thị khi có chỉnh sửa / biến động trong năm `targetYear` hoặc ghi chú thủ công trên Form
     const reasonNotesInYear = eventsInYear
       .filter(ev => ev.type !== 'ADD' && cleanText(ev.noteText))
@@ -335,9 +343,9 @@ export function computeDepartmentC53Form({
 
     const remainingPct = customRemainingPct[track.trackKey] !== undefined
       ? customRemainingPct[track.trackKey]
-      : (track.snapshot.remainingPercent || '');
+      : (historicalSnapshot ? (historicalSnapshot.remainingPercent ?? '') : (track.snapshot.remainingPercent || ''));
 
-    const unitCost = Number(track.liveAsset?.cost ?? track.snapshot.cost) || 0;
+    const unitCost = Number(historicalSnapshot ? historicalSnapshot.cost : (track.liveAsset?.cost ?? track.snapshot.cost)) || 0;
     const bookValue = unitCost > 0 ? bookQty * unitCost : 0;
     const actualValue = unitCost > 0 ? actualQty * unitCost : 0;
     const diffValue = actualValue - bookValue;
@@ -350,13 +358,15 @@ export function computeDepartmentC53Form({
     const isHighlighted = diffQty !== 0 || hasNewOrMovementInYear;
 
     // Cột MÃ SỐ TSCĐ trên Biên bản kiểm kê C53-HD để trống theo mẫu
-    const displayName = cleanText(track.liveAsset?.name || track.snapshot.name) || '---';
-    const assetCode = cleanText(track.liveAsset?.code || track.snapshot.code) || '';
-    const displayUnit = cleanText(track.liveAsset?.unit || track.snapshot.unit) || 'Cái';
+    const displayName = cleanText(historicalSnapshot ? historicalSnapshot.name : (track.liveAsset?.name || track.snapshot.name)) || '---';
+    const assetCode = cleanText(historicalSnapshot ? historicalSnapshot.code : (track.liveAsset?.code || track.snapshot.code)) || '';
+    const displayUnit = cleanText(historicalSnapshot ? historicalSnapshot.unit : (track.liveAsset?.unit || track.snapshot.unit)) || 'Cái';
 
     // Cột NĂM SỬ DỤNG: mặc định để trống (không lấy đồng loạt năm nhập/xuất cũ);
     // chỉ hiển thị khi nhập tài sản mới có điền năm (c53UseYear) hoặc người dùng tự nhập trên Form
-    const autoUseYearVal = resolveValidYear(track.liveAsset?.c53UseYear ?? track.snapshot.c53UseYear);
+    const autoUseYearVal = resolveValidYear(
+      historicalSnapshot ? historicalSnapshot.c53UseYear : (track.liveAsset?.c53UseYear ?? track.snapshot.c53UseYear)
+    );
     const autoUseYear = autoUseYearVal ? String(autoUseYearVal) : '';
     const finalUseYear = customUseYear[track.trackKey] !== undefined
       ? cleanText(customUseYear[track.trackKey])

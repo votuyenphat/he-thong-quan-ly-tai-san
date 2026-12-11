@@ -54,6 +54,9 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
 
   const activeLedgerYear = Number(c53Config?.activeLedgerYear) || new Date().getFullYear();
+  const activeReportYear =
+    Number(c53Config?.activeReportYear) ||
+    (Math.max(activeLedgerYear, new Date().getFullYear()) + 1);
 
   // Tổng hợp danh sách tất cả Phòng/Khoa (cả từ cây phòng ban lẫn từ dữ liệu tài sản/sự kiện)
   const allDepartments = useMemo(() => {
@@ -116,7 +119,8 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   }, [allDepartments]);
 
   const [selectedDeptKey, setSelectedDeptKey] = useState('');
-  const [selectedYear, setSelectedYear] = useState(activeLedgerYear);
+  const [selectedYear, setSelectedYear] = useState(activeReportYear);
+  const [viewingSnapshot, setViewingSnapshot] = useState(null);
   const [groupMode, setGroupMode] = useState('auto'); // 'auto' | 'single' | 'by_room'
   const [highlightChanges, setHighlightChanges] = useState(false);
   const [showCostValues, setShowCostValues] = useState(false); // Mẫu C53-HD mặc định gọn như hình 1, có thể bật hiện Nguyên giá 1 chạm
@@ -130,15 +134,17 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       );
       if (found) {
         setSelectedDeptKey(found.id || found.name);
+        setViewingSnapshot(null);
       }
       setC53TargetDept('');
     }
   }, [c53TargetDept, allDepartments, setC53TargetDept]);
 
-  // Đồng bộ năm khi chốt sổ sang năm mới
+  // Đồng bộ năm biên bản hiện hành khi chốt sổ / mở lại kỳ
   useEffect(() => {
-    setSelectedYear(activeLedgerYear);
-  }, [activeLedgerYear]);
+    setSelectedYear(activeReportYear);
+    setViewingSnapshot(null);
+  }, [activeReportYear]);
 
   const activeDept = useMemo(() => {
     if (selectedDeptKey) {
@@ -150,13 +156,14 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     return allDepartments[0] || null;
   }, [allDepartments, selectedDeptKey]);
 
-  // Danh sách các năm kiểm kê (bao gồm các năm lịch sử trước đây, năm hiện hành, và năm kế tiếp để xem kết chuyển)
+  // Danh sách các năm kiểm kê (bao gồm các năm lịch sử trước đây, năm hiện hành, và năm kế tiếp)
   const yearOptions = useMemo(() => {
     const currentRealYear = new Date().getFullYear();
-    const minBase = Math.min(currentRealYear - 2, activeLedgerYear - 2);
-    const maxBase = Math.max(currentRealYear + 2, activeLedgerYear + 2);
+    const minBase = Math.min(currentRealYear - 2, activeLedgerYear - 2, activeReportYear - 2);
+    const maxBase = Math.max(currentRealYear + 2, activeLedgerYear + 2, activeReportYear + 2);
     const set = new Set();
     for (let y = minBase; y <= maxBase; y++) set.add(y);
+    set.add(selectedYear);
     (c53Events || []).forEach(ev => {
       if (ev?.year && !isNaN(Number(ev.year))) set.add(Number(ev.year));
     });
@@ -164,7 +171,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       if (sn?.year && !isNaN(Number(sn.year))) set.add(Number(sn.year));
     });
     return Array.from(set).sort((a, b) => a - b);
-  }, [c53Events, c53Config?.archivedSnapshots, activeLedgerYear]);
+  }, [c53Events, c53Config?.archivedSnapshots, activeLedgerYear, activeReportYear, selectedYear]);
 
   const deptLookupKey = useMemo(
     () => cleanText(activeDept?.id || activeDept?.name || 'default').toLowerCase(),
@@ -205,8 +212,8 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     };
   }, [activeDept, currentDeptMeta]);
 
-  // Tính toán dữ liệu bảng Form C53-HD của Phòng/Khoa tại Năm đang chọn
-  const formResult = useMemo(() => {
+  // Tính toán dữ liệu bảng Form C53-HD của Phòng/Khoa tại Năm Biên bản đang chọn
+  const liveFormResult = useMemo(() => {
     return computeDepartmentC53Form({
       dept: activeDept,
       year: selectedYear,
@@ -216,6 +223,32 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       groupMode
     });
   }, [activeDept, selectedYear, assets, c53Events, currentDeptMeta, groupMode]);
+
+  const isViewingSnapshot = Boolean(viewingSnapshot?.snapshotData);
+  const displayDept = isViewingSnapshot ? (viewingSnapshot.snapshotData.dept || activeDept) : activeDept;
+  const displaySaveYear = isViewingSnapshot
+    ? (Number(viewingSnapshot.snapshotData.saveYear || viewingSnapshot.year) || selectedYear)
+    : selectedYear;
+  const displayCommittee = isViewingSnapshot
+    ? (viewingSnapshot.snapshotData.committee || effectiveCommittee)
+    : effectiveCommittee;
+  const displayTimeText = isViewingSnapshot
+    ? (viewingSnapshot.snapshotData.timeText || effectiveTimeText)
+    : effectiveTimeText;
+  const displayRepInfo = isViewingSnapshot
+    ? (viewingSnapshot.snapshotData.repInfo || effectiveRepInfo)
+    : effectiveRepInfo;
+  const formResult = useMemo(() => {
+    if (!isViewingSnapshot) return liveFormResult;
+    const snapSections = viewingSnapshot.snapshotData.sections || [];
+    const snapFlatRows = snapSections.flatMap(s => s.rows || []);
+    return {
+      year: displaySaveYear,
+      sections: snapSections,
+      flatRows: snapFlatRows,
+      totals: viewingSnapshot.snapshotData.totals || liveFormResult.totals
+    };
+  }, [isViewingSnapshot, viewingSnapshot, liveFormResult, displaySaveYear]);
 
   // Modal cấu hình Ban kiểm kê & Đại diện đơn vị
   const [isConfigOpen, setIsConfigOpen] = useState(false);
@@ -234,6 +267,10 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const [pctInputVal, setPctInputVal] = useState('');
 
   const handleOpenConfig = () => {
+    if (isViewingSnapshot) {
+      showToast('Đang xem bản lưu lịch sử. Hãy quay lại chế độ trực tiếp để chỉnh sửa cấu hình.', 'info');
+      return;
+    }
     setDraftTimeText(effectiveTimeText);
     setDraftMembers(effectiveCommittee.map(m => ({ ...m })));
     setDraftRep({ ...effectiveRepInfo });
@@ -257,6 +294,10 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   };
 
   const handleOpenRowEdit = (row) => {
+    if (isViewingSnapshot) {
+      showToast('Đang xem bản lưu lịch sử. Hãy quay lại chế độ trực tiếp để chỉnh sửa dòng.', 'info');
+      return;
+    }
     setEditingNoteRow(row);
     setUseYearInputVal(row.useYear || '');
     setNoteInputVal(row.note || '');
@@ -281,7 +322,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
         [editingNoteRow.rowKey]: trimmedPct === '' ? null : trimmedPct
       }
     });
-    showToast('Đã cập nhật Năm sử dụng / Ghi chú / Giá trị còn lại trên Form C53-HD', 'success');
+    showToast(`Đã cập nhật lên Form Năm ${selectedYear}`, 'success');
     setEditingNoteRow(null);
   };
 
@@ -297,13 +338,13 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   };
 
   const exportPayload = {
-    dept: activeDept,
-    year: selectedYear,
+    dept: displayDept,
+    year: displaySaveYear,
     sections: formResult.sections,
     totals: formResult.totals,
-    committee: effectiveCommittee,
-    timeText: effectiveTimeText,
-    repInfo: effectiveRepInfo,
+    committee: displayCommittee,
+    timeText: displayTimeText,
+    repInfo: displayRepInfo,
     highlightChanges,
     showCostValues
   };
@@ -326,25 +367,50 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     });
   };
 
+  const buildCompactSnapshotData = () => ({
+    dept: {
+      id: activeDept?.id || '',
+      name: activeDept?.name || '',
+      manager: activeDept?.manager || ''
+    },
+    dataYear: selectedYear,
+    saveYear: selectedYear,
+    groupMode,
+    sections: (formResult.sections || []).map(sec => ({
+      roman: sec.roman,
+      title: sec.title,
+      rows: (sec.rows || []).map(({ eventsInYear: _dropEvents, ...restRow }) => restRow)
+    })),
+    totals: formResult.totals,
+    committee: effectiveCommittee,
+    timeText: effectiveTimeText,
+    repInfo: effectiveRepInfo
+  });
+
   const handleSaveHistoryOnly = () => {
-    if (!activeDept) return;
+    if (!activeDept || isViewingSnapshot) return;
     archiveAndRolloverC53Year({
       year: selectedYear,
+      dataYear: selectedYear,
       advanceToNextYear: false,
+      deptId: activeDept.id || '',
       deptName: activeDept.name,
       summary: {
         rowCount: formResult.flatRows.length,
         bookQty: formResult.totals.bookQty,
         actualQty: formResult.totals.actualQty,
         diffQty: formResult.totals.diffQty
-      }
+      },
+      snapshotData: buildCompactSnapshotData()
     });
   };
 
   const handleConfirmRollover = () => {
     archiveAndRolloverC53Year({
       year: selectedYear,
+      dataYear: selectedYear,
       advanceToNextYear: true,
+      deptId: '',
       deptName: 'Toàn trường',
       summary: {
         rowCount: formResult.flatRows.length,
@@ -354,6 +420,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       }
     });
     setIsRolloverConfirmOpen(false);
+    setViewingSnapshot(null);
     setSelectedYear(selectedYear + 1);
   };
 
@@ -365,13 +432,36 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   };
 
   const yearStatusBadge = (() => {
-    if (selectedYear < activeLedgerYear) {
-      return { text: `Lịch sử đã chốt (Năm ${selectedYear})`, bg: '#f1f5f9', color: '#334155', border: '#cbd5e1' };
+    if (isViewingSnapshot) {
+      return {
+        text: `Bản lưu lịch sử: Năm ${displaySaveYear}`,
+        bg: '#fef3c7',
+        color: '#92400e',
+        border: '#fcd34d'
+      };
     }
-    if (selectedYear === activeLedgerYear) {
-      return { text: `Kỳ kiểm kê hiện hành (Năm ${selectedYear})`, bg: '#dcfce7', color: '#15803d', border: '#86efac' };
+    if (selectedYear < activeReportYear) {
+      return {
+        text: `Lịch sử đã giữ nguyên (Năm ${selectedYear})`,
+        bg: '#f1f5f9',
+        color: '#334155',
+        border: '#cbd5e1'
+      };
     }
-    return { text: `Xem trước kết chuyển sang Năm ${selectedYear}`, bg: '#eff6ff', color: '#1d4ed8', border: '#93c5fd' };
+    if (selectedYear === activeReportYear) {
+      return {
+        text: `Biên bản hiện hành (Năm ${selectedYear}) • Cập nhật năm ${selectedYear - 1} tự động ghi vào năm ${selectedYear}`,
+        bg: '#dcfce7',
+        color: '#15803d',
+        border: '#86efac'
+      };
+    }
+    return {
+      text: `Xem trước kết chuyển sang Năm ${selectedYear}`,
+      bg: '#eff6ff',
+      color: '#1d4ed8',
+      border: '#93c5fd'
+    };
   })();
 
   return (
@@ -384,7 +474,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             Biên Bản Kiểm Kê Tài Sản Cố Định (Mẫu C53-HD)
           </h2>
           <p className="page-subtitle">
-            Mỗi Phòng/Khoa có 1 Form chuẩn C53-HD tự động cập nhật theo Danh mục tài sản, tính Chênh lệch = Kiểm kê - Sổ kế toán & lưu lịch sử từng năm
+            Cập nhật tài sản ở năm {activeReportYear - 1} tự động ghi nhận vào Biên bản Năm {activeReportYear}, giữ nguyên dữ liệu Biên bản Năm {activeReportYear - 1}
           </p>
         </div>
 
@@ -459,7 +549,10 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             <select
               className="form-select"
               value={activeDept ? (activeDept.id || activeDept.name) : ''}
-              onChange={(e) => setSelectedDeptKey(e.target.value)}
+              onChange={(e) => {
+                setSelectedDeptKey(e.target.value);
+                setViewingSnapshot(null);
+              }}
               disabled={!isSuperAdmin && allDepartments.length <= 1}
               style={{ fontWeight: 700 }}
             >
@@ -484,7 +577,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             </select>
           </div>
 
-          {/* Chọn Năm kiểm kê (xem hiện tại, quá khứ hoặc xem trước năm sau) */}
+          {/* Chọn Năm Biên bản kiểm kê */}
           <div>
             <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#1e3a8a', fontWeight: 700 }}>
               <Calendar size={15} />
@@ -493,12 +586,20 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             <select
               className="form-select"
               value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              onChange={(e) => {
+                setSelectedYear(Number(e.target.value));
+                setViewingSnapshot(null);
+              }}
               style={{ fontWeight: 700 }}
             >
               {yearOptions.map(y => (
                 <option key={y} value={y}>
-                  Năm {y} {y === activeLedgerYear ? '(Hiện hành)' : y < activeLedgerYear ? '(Lịch sử)' : '(Kết chuyển năm sau)'}
+                  Năm {y}{' '}
+                  {y === activeReportYear
+                    ? `(Hiện hành — Nhận cập nhật ${y - 1})`
+                    : y < activeReportYear
+                    ? '(Lịch sử — Giữ nguyên dữ liệu)'
+                    : '(Kết chuyển năm sau)'}
                 </option>
               ))}
             </select>
@@ -512,7 +613,10 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             <select
               className="form-select"
               value={groupMode}
-              onChange={(e) => setGroupMode(e.target.value)}
+              onChange={(e) => {
+                setGroupMode(e.target.value);
+                setViewingSnapshot(null);
+              }}
             >
               <option value="auto">Tự động (Chia theo Phòng nếu &gt; 1 phòng)</option>
               <option value="single">Gộp chung 1 mục "I. TRANG THIẾT BỊ:"</option>
@@ -526,14 +630,15 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               type="button"
               className="btn btn-secondary"
               onClick={handleSaveHistoryOnly}
-              title="Lưu bản ghi lịch sử Form hiện tại"
+              disabled={!activeDept || isViewingSnapshot}
+              title={`Lưu bản ghi lịch sử Biên bản Năm ${selectedYear}`}
               style={{ flex: 1, justifyContent: 'center' }}
             >
               <Archive size={15} />
               Lưu lịch sử
             </button>
 
-            {isSuperAdmin && selectedYear === activeLedgerYear && (
+            {isSuperAdmin && selectedYear === activeReportYear && !isViewingSnapshot && (
               <button
                 type="button"
                 className="btn"
@@ -552,7 +657,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               </button>
             )}
 
-            {isSuperAdmin && selectedYear < activeLedgerYear && (
+            {isSuperAdmin && selectedYear < activeReportYear && !isViewingSnapshot && (
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -566,6 +671,35 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             )}
           </div>
         </div>
+
+        {isViewingSnapshot && (
+          <div style={{
+            marginTop: 12,
+            padding: '10px 14px',
+            borderRadius: 8,
+            background: '#fffbeb',
+            border: '1px solid #fcd34d',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            fontSize: '0.84rem',
+            color: '#92400e'
+          }}>
+            <span>
+              Đang xem bản lưu lịch sử <strong>Năm {displaySaveYear}</strong> —{' '}
+              <strong>{displayDept?.name}</strong> (Lưu lúc {new Date(viewingSnapshot.savedAt).toLocaleString('vi-VN')})
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setViewingSnapshot(null)}
+            >
+              Quay lại chế độ trực tiếp
+            </button>
+          </div>
+        )}
 
         {/* Hàng tùy chọn hiển thị & Thống kê nhanh */}
         <div style={{
@@ -626,7 +760,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       </div>
 
       {/* Khung Xem Trước Tờ Giấy A4 Chuẩn Mẫu Số C53-HD */}
-      {!activeDept ? (
+      {!displayDept ? (
         <div className="card" style={{ textAlign: 'center', padding: 50, color: '#64748b' }}>
           Chưa có Phòng/Khoa nào trong hệ thống. Hãy thêm Phòng/Khoa hoặc nhập tài sản tại{' '}
           <button
@@ -674,7 +808,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                 BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH
               </div>
               <div style={{ fontSize: '11.5pt', marginTop: 2 }}>
-                {effectiveTimeText}
+                {displayTimeText}
               </div>
             </div>
 
@@ -683,7 +817,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               <div style={{ fontWeight: 'bold', paddingLeft: 14 }}>Ban kiểm kê gồm:</div>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <tbody>
-                  {effectiveCommittee.map((m, idx) => (
+                  {displayCommittee.map((m, idx) => (
                     <tr key={idx}>
                       <td style={{ padding: '1px 6px 1px 22px', width: '35%' }}>{m.prefix} {m.name}</td>
                       <td style={{ padding: '1px 6px', width: '12%' }}>{m.positionLabel || 'Chức vụ'}</td>
@@ -695,22 +829,22 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               </table>
 
               <div style={{ fontWeight: 'bold', paddingLeft: 14, marginTop: 4 }}>
-                Đại diện {activeDept.name}
+                Đại diện {displayDept.name}
               </div>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <tbody>
                   <tr>
                     <td style={{ padding: '1px 6px 1px 22px', width: '35%' }}>
-                      {effectiveRepInfo.repPrefix} {effectiveRepInfo.repName}
+                      {displayRepInfo.repPrefix} {displayRepInfo.repName}
                     </td>
                     <td style={{ padding: '1px 6px', width: '12%' }}>Chức vụ</td>
-                    <td style={{ padding: '1px 6px', width: '53%' }}>{effectiveRepInfo.repPosition}</td>
+                    <td style={{ padding: '1px 6px', width: '53%' }}>{displayRepInfo.repPosition}</td>
                   </tr>
                 </tbody>
               </table>
 
               <div style={{ paddingLeft: 14, marginTop: 3 }}>
-                Đã tiến hành kiểm kê tài sản cố định {activeDept.name} và kết quả như sau:
+                Đã tiến hành kiểm kê tài sản cố định {displayDept.name} và kết quả như sau:
               </div>
             </div>
 
@@ -751,7 +885,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                 {formResult.flatRows.length === 0 ? (
                   <tr>
                     <td colSpan={15} style={{ border: '1px solid #000', padding: '24px', textAlign: 'center', fontStyle: 'italic', color: '#475569' }}>
-                      Không có tài sản nào ghi nhận trên Biên bản năm {selectedYear} của {activeDept.name}.
+                      Không có tài sản nào ghi nhận trên Biên bản năm {displaySaveYear} của {displayDept.name}.
                     </td>
                   </tr>
                 ) : (
@@ -865,7 +999,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                   <td style={{ width: '25%', verticalAlign: 'top' }}>BAN KIỂM KÊ</td>
                   <td style={{ width: '25%', verticalAlign: 'top' }}>P.KH-TC</td>
                   <td style={{ width: '25%', verticalAlign: 'top' }}>P.QTTB - CSVC</td>
-                  <td style={{ width: '25%', verticalAlign: 'top' }}>{effectiveRepInfo.signatureTitle}</td>
+                  <td style={{ width: '25%', verticalAlign: 'top' }}>{displayRepInfo.signatureTitle}</td>
                 </tr>
                 <tr>
                   <td style={{ height: 76 }}></td>
@@ -1036,7 +1170,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       <Modal
         isOpen={Boolean(editingNoteRow)}
         onClose={() => setEditingNoteRow(null)}
-        title={`Cập Nhật Dòng Trên Form: ${editingNoteRow?.name || ''}`}
+        title={`Cập Nhật Dòng Trên Form (Năm ${selectedYear}): ${editingNoteRow?.name || ''}`}
         footer={
           <>
             <button type="button" className="btn btn-secondary" onClick={handleResetRowNoteToAuto}>
@@ -1177,6 +1311,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                   </div>
                   <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: 2 }}>
                     Người lưu: {sn.savedBy} • Thời gian: {new Date(sn.savedAt).toLocaleString('vi-VN')}
+                    {sn.summary?.rowCount !== undefined ? ` • ${sn.summary.rowCount} dòng (KT: ${sn.summary.actualQty ?? 0})` : ''}
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -1184,11 +1319,21 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                     type="button"
                     className="btn btn-primary btn-sm"
                     onClick={() => {
-                      setSelectedYear(Number(sn.year));
+                      const targetSaveYear = Number(sn.year);
+                      if (sn.deptId) {
+                        setSelectedDeptKey(sn.deptId);
+                      } else if (sn.deptName && sn.deptName !== 'Toàn trường') {
+                        const matchedDept = allDepartments.find(
+                          d => cleanText(d.name).toLowerCase() === cleanText(sn.deptName).toLowerCase()
+                        );
+                        if (matchedDept) setSelectedDeptKey(matchedDept.id || matchedDept.name);
+                      }
+                      setSelectedYear(targetSaveYear);
+                      setViewingSnapshot(sn.snapshotData ? sn : null);
                       setIsHistoryOpen(false);
                     }}
                   >
-                    Xem Năm {sn.year}
+                    {sn.snapshotData ? `Xem bản lưu ${sn.year}` : `Xem Năm ${sn.year}`}
                   </button>
                   <button
                     type="button"

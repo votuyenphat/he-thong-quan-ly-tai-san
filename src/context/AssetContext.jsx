@@ -84,11 +84,11 @@ export function AssetProvider({ children }) {
     const storedVersion = localStorage.getItem('qlts_data_version');
     if (storedVersion !== DATA_VERSION) {
       // Clear old data keys
-      ['qlts_assets','qlts_departments','qlts_locations','qlts_transfers',
-       'qlts_recalls','qlts_liquidations','qlts_inventory_sessions','qlts_audit_logs'].forEach(k => localStorage.removeItem(k));
+      ['qlts_assets', 'qlts_departments', 'qlts_locations', 'qlts_transfers',
+        'qlts_recalls', 'qlts_liquidations', 'qlts_inventory_sessions', 'qlts_audit_logs'].forEach(k => localStorage.removeItem(k));
       localStorage.setItem('qlts_data_version', DATA_VERSION);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Load from localStorage or defaults
@@ -145,22 +145,29 @@ export function AssetProvider({ children }) {
     }
   });
 
+  const getDefaultReportYear = (ledgerYear = new Date().getFullYear()) => {
+    const base = Math.max(Number(ledgerYear) || new Date().getFullYear(), new Date().getFullYear());
+    return base + 1;
+  };
+
+  const normalizeC53Config = (rawCfg) => {
+    const baseLedgerYear = Number(rawCfg?.activeLedgerYear) || new Date().getFullYear();
+    const defaultReportYear = getDefaultReportYear(baseLedgerYear);
+    return {
+      activeLedgerYear: baseLedgerYear,
+      activeReportYear: Number(rawCfg?.activeReportYear) || defaultReportYear,
+      committeeByYear: rawCfg?.committeeByYear || {},
+      deptMetaByYear: rawCfg?.deptMetaByYear || {},
+      archivedSnapshots: Array.isArray(rawCfg?.archivedSnapshots) ? rawCfg.archivedSnapshots : []
+    };
+  };
+
   const [c53Config, setC53Config] = useState(() => {
     try {
       const s = localStorage.getItem('qlts_c53_config');
-      return s ? JSON.parse(s) : {
-        activeLedgerYear: new Date().getFullYear(),
-        committeeByYear: {},
-        deptMetaByYear: {},
-        archivedSnapshots: []
-      };
+      return normalizeC53Config(s ? JSON.parse(s) : null);
     } catch {
-      return {
-        activeLedgerYear: new Date().getFullYear(),
-        committeeByYear: {},
-        deptMetaByYear: {},
-        archivedSnapshots: []
-      };
+      return normalizeC53Config(null);
     }
   });
 
@@ -239,7 +246,7 @@ export function AssetProvider({ children }) {
         localStorage.setItem('qlts_locations', JSON.stringify(deduplicated));
       }
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Sync back to localStorage
@@ -315,11 +322,7 @@ export function AssetProvider({ children }) {
       setC53Events(serverData.c53Events);
     }
     if (serverData.c53Config && typeof serverData.c53Config === 'object') {
-      setC53Config(prev => ({
-        activeLedgerYear: new Date().getFullYear(),
-        committeeByYear: {},
-        deptMetaByYear: {},
-        archivedSnapshots: [],
+      setC53Config(prev => normalizeC53Config({
         ...prev,
         ...serverData.c53Config
       }));
@@ -502,7 +505,7 @@ export function AssetProvider({ children }) {
     return () => {
       mounted = false;
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applyServerData, syncEngine, engineReloadKey]);
 
   // 2. Tự động đẩy thay đổi lên máy chủ / Supabase khi người dùng thao tác (Debounce 300ms)
@@ -879,7 +882,7 @@ export function AssetProvider({ children }) {
     const now = new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const timeStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-    
+
     const newLog = {
       id: `log-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       timestamp: timeStr,
@@ -908,6 +911,14 @@ export function AssetProvider({ children }) {
       remainingPercent: a?.remainingPercent ?? '',
       notes: cleanText(a?.notes)
     };
+  };
+
+  // Helper xác định Năm Biên bản C53-HD mà thao tác cập nhật sẽ ghi nhận vào
+  // VD: Cập nhật trong năm 2026 -> ghi nhận vào Biên bản năm 2027 (giữ nguyên dữ liệu Biên bản năm 2026)
+  const resolveC53EventYear = (dateStr, fallbackYear = null) => {
+    const dateYear = extractYearFromDate(dateStr, fallbackYear || new Date().getFullYear());
+    const reportYear = Number(c53Config?.activeReportYear) || getDefaultReportYear(c53Config?.activeLedgerYear);
+    return Math.max(dateYear, reportYear);
   };
 
   // =========== CẤU HÌNH & LƯU TRỮ LỊCH SỬ BIÊN BẢN KIỂM KÊ C53-HD ===========
@@ -961,22 +972,37 @@ export function AssetProvider({ children }) {
     });
   };
 
-  const archiveAndRolloverC53Year = ({ year, advanceToNextYear = false, deptName = 'Toàn trường', summary = {} }) => {
-    const yNum = Number(year) || new Date().getFullYear();
+  const archiveAndRolloverC53Year = ({
+    year,
+    dataYear = null,
+    advanceToNextYear = false,
+    deptId = '',
+    deptName = 'Toàn trường',
+    summary = {},
+    snapshotData = null
+  }) => {
+    const yNum = Number(year) || Number(c53Config?.activeReportYear) || getDefaultReportYear();
+    const dNum = Number(dataYear) || yNum;
     const snapEntry = {
       id: `snap-${Date.now()}`,
       year: yNum,
+      dataYear: dNum,
+      deptId: cleanText(deptId),
       deptName,
       savedAt: new Date().toISOString(),
       savedBy: currentUser ? currentUser.name : 'Hệ thống',
-      summary
+      summary,
+      ...(snapshotData ? { snapshotData } : {})
     };
 
     setC53Config(prev => ({
       ...prev,
       activeLedgerYear: advanceToNextYear
-        ? Math.max(Number(prev.activeLedgerYear) || yNum, yNum + 1)
-        : (prev.activeLedgerYear || yNum),
+        ? Math.max(Number(prev.activeLedgerYear) || yNum, yNum)
+        : (prev.activeLedgerYear || new Date().getFullYear()),
+      activeReportYear: advanceToNextYear
+        ? Math.max(Number(prev.activeReportYear) || yNum, yNum + 1)
+        : (prev.activeReportYear || yNum),
       archivedSnapshots: [snapEntry, ...(prev.archivedSnapshots || [])]
     }));
 
@@ -1002,9 +1028,13 @@ export function AssetProvider({ children }) {
         'success',
         { title: `Chốt sổ sang năm ${yNum + 1}` }
       );
-      addAuditLog('Chốt sổ kiểm kê năm', `Năm ${yNum} -> ${yNum + 1}`, `Lưu lịch sử C53-HD năm ${yNum} & chuyển giao sang năm ${yNum + 1}`);
+      addAuditLog(
+        'Chốt sổ kiểm kê năm',
+        `Năm ${yNum} -> ${yNum + 1}`,
+        `Lưu lịch sử C53-HD năm ${yNum} & chuyển giao sang năm ${yNum + 1}`
+      );
     } else {
-      showToast(`Đã lưu bản ghi lịch sử Biên bản C53-HD năm ${yNum} (${deptName})`, 'success', { title: 'Đã lưu lịch sử Form' });
+      showToast(`Đã lưu bản ghi lịch sử Biên bản C53-HD năm ${yNum} (${deptName})`, 'success', { title: `Đã lưu cho năm ${yNum}` });
       addAuditLog('Lưu lịch sử Form C53-HD', `${deptName} - Năm ${yNum}`, 'Lưu bản ghi lịch sử kiểm kê');
     }
   };
@@ -1014,7 +1044,8 @@ export function AssetProvider({ children }) {
     const yNum = Number(yearToReopen) || new Date().getFullYear();
     setC53Config(prev => ({
       ...prev,
-      activeLedgerYear: yNum
+      activeReportYear: yNum,
+      activeLedgerYear: Math.min(Number(prev.activeLedgerYear) || yNum, yNum)
     }));
     setAssets(prev => prev.map(a => {
       if (a?.transferOrigin && a.transferOrigin.settled) {
@@ -1072,7 +1103,7 @@ export function AssetProvider({ children }) {
     const newId = `as-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const dateStr = cleanText(newAssetData.updateDate) || getTodayISO();
     const dateVN = formatDateVN(dateStr);
-    const evYear = extractYearFromDate(dateStr);
+    const evYear = resolveC53EventYear(dateStr);
     const qty = Math.max(1, Number(newAssetData.quantity) || 1);
     const placementId = newAssetData.placementId || newId;
 
@@ -1139,7 +1170,7 @@ export function AssetProvider({ children }) {
   const importAssetsBatch = (importedList, updateDateOpt = '') => {
     const dateStr = cleanText(updateDateOpt) || getTodayISO();
     const dateVN = formatDateVN(dateStr);
-    const evYear = extractYearFromDate(dateStr);
+    const evYear = resolveC53EventYear(dateStr);
     const cleanedList = sanitizeAssetList(importedList);
 
     const existingDeptMap = new Map();
@@ -1182,7 +1213,7 @@ export function AssetProvider({ children }) {
 
     const userAssignedDept = !isSuperAdmin
       ? (existingDeptMap.get(cleanText(currentUser?.departmentId || '').toLowerCase()) ||
-         existingDeptMap.get(cleanText(currentUser?.departmentName || '').toLowerCase()))
+        existingDeptMap.get(cleanText(currentUser?.departmentName || '').toLowerCase()))
       : null;
 
     const newAssets = cleanedList.map((item, idx) => {
@@ -1237,7 +1268,7 @@ export function AssetProvider({ children }) {
     const addEvents = newAssets.map((na, idx) => {
       const q = Math.max(1, Number(na.quantity) || 1);
       const rowDateStr = cleanText(na.updateDate || na.lastUpdatedDate) || dateStr;
-      const rowEvYear = extractYearFromDate(rowDateStr);
+      const rowEvYear = resolveC53EventYear(rowDateStr);
       return {
         id: `ev-imp-${Date.now()}-${idx}`,
         date: rowDateStr,
@@ -1287,7 +1318,8 @@ export function AssetProvider({ children }) {
 
     const effDate = cleanText(updateDate) || getTodayISO();
     const dateVN = formatDateVN(effDate);
-    const evYear = extractYearFromDate(effDate);
+    const evDateYear = extractYearFromDate(effDate);
+    const evYear = resolveC53EventYear(effDate);
     const actor = actorName || (currentUser ? currentUser.name : 'Hệ thống');
 
     const targetDeptObj = departments.find(
@@ -1332,8 +1364,8 @@ export function AssetProvider({ children }) {
         fromDepartmentName: fromDeptName,
         fromLocation: fromLoc,
         transferDate: effDate,
-        transferYear: evYear,
-        settledYear: evYear + 1,
+        transferYear: evDateYear,
+        settledYear: evDateYear + 1,
         settled: false,
         quantity: moveQty,
         unit,
@@ -1382,6 +1414,7 @@ export function AssetProvider({ children }) {
             assetId: src.id,
             placementId: srcPlacementId,
             assetSnapshot: buildC53AssetSnapshot(src),
+            prevAssetSnapshot: meta.prevAssetSnapshot || buildC53AssetSnapshot(src),
             departmentId: src.departmentId,
             departmentName: src.departmentName,
             locationPath: src.locationPath,
@@ -1485,6 +1518,7 @@ export function AssetProvider({ children }) {
             assetId: src.id,
             placementId: srcPlacementId,
             assetSnapshot: buildC53AssetSnapshot(src),
+            prevAssetSnapshot: meta.prevAssetSnapshot || buildC53AssetSnapshot(src),
             departmentId: src.departmentId,
             departmentName: src.departmentName,
             locationPath: src.locationPath,
@@ -1535,10 +1569,10 @@ export function AssetProvider({ children }) {
   };
 
   const executeApprovedRecallBatch = (rawItems, meta, baseAssetsOpt = null) => {
-    const { refSlipId, code, reason, condition, updateDate, actorName } = meta;
+    const { refSlipId, code, reason, condition, updateDate, actorName, prevAssetSnapshot } = meta;
     const effDate = cleanText(updateDate) || getTodayISO();
     const dateVN = formatDateVN(effDate);
-    const evYear = extractYearFromDate(effDate);
+    const evYear = resolveC53EventYear(effDate);
     const actor = actorName || (currentUser ? currentUser.name : 'Hệ thống');
 
     let workingAssets = [...(baseAssetsOpt || assets)];
@@ -1616,6 +1650,7 @@ export function AssetProvider({ children }) {
         assetId: src.id,
         placementId: srcPlacementId,
         assetSnapshot: buildC53AssetSnapshot(src),
+        prevAssetSnapshot: prevAssetSnapshot || buildC53AssetSnapshot(src),
         departmentId: src.departmentId,
         departmentName: src.departmentName,
         locationPath: src.locationPath,
@@ -1638,10 +1673,10 @@ export function AssetProvider({ children }) {
   };
 
   const executeApprovedLiquidationBatch = (rawItems, meta, baseAssetsOpt = null) => {
-    const { refSlipId, code, reason, method, liquidationPrice, updateDate, actorName } = meta;
+    const { refSlipId, code, reason, method, liquidationPrice, updateDate, actorName, prevAssetSnapshot } = meta;
     const effDate = cleanText(updateDate) || getTodayISO();
     const dateVN = formatDateVN(effDate);
-    const evYear = extractYearFromDate(effDate);
+    const evYear = resolveC53EventYear(effDate);
     const actor = actorName || (currentUser ? currentUser.name : 'Hệ thống');
 
     let workingAssets = [...(baseAssetsOpt || assets)];
@@ -1717,6 +1752,7 @@ export function AssetProvider({ children }) {
         assetId: src.id,
         placementId: srcPlacementId,
         assetSnapshot: buildC53AssetSnapshot(src),
+        prevAssetSnapshot: prevAssetSnapshot || buildC53AssetSnapshot(src),
         departmentId: src.departmentId,
         departmentName: src.departmentName,
         locationPath: src.locationPath,
@@ -1763,7 +1799,7 @@ export function AssetProvider({ children }) {
 
     const effDate = cleanText(updateDate) || getTodayISO();
     const dateVN = formatDateVN(effDate);
-    const evYear = extractYearFromDate(effDate);
+    const evYear = resolveC53EventYear(effDate);
     const actor = currentUser ? currentUser.name : 'Người dùng';
 
     // Xóa tạm do nhập sai / xóa nhầm -> chuyển vào Thùng rác (giữ 30 ngày kèm biến động C53-HD để khôi phục)
@@ -1800,17 +1836,17 @@ export function AssetProvider({ children }) {
     // Nếu người dùng đồng thời sửa thông tin mô tả trong AssetFormModal thì áp dụng trước vào bản ghi gốc
     const baseAssets = updatedFields
       ? assets.map(a => {
-          if (a.id !== assetId) return a;
-          return sanitizeAsset({
-            ...existing,
-            ...updatedFields,
-            placementId: srcPlacementId,
-            quantity: oldQty,
-            departmentId: existing.departmentId,
-            departmentName: existing.departmentName,
-            locationPath: existing.locationPath
-          });
-        })
+        if (a.id !== assetId) return a;
+        return sanitizeAsset({
+          ...existing,
+          ...updatedFields,
+          placementId: srcPlacementId,
+          quantity: oldQty,
+          departmentId: existing.departmentId,
+          departmentName: existing.departmentName,
+          locationPath: existing.locationPath
+        });
+      })
       : assets;
 
     const currentSrc = baseAssets.find(a => a.id === assetId) || existing;
@@ -1872,7 +1908,8 @@ export function AssetProvider({ children }) {
         receiver: newTransfer.receiver,
         reason: cleanText(note),
         updateDate: effDate,
-        actorName: actor
+        actorName: actor,
+        prevAssetSnapshot: buildC53AssetSnapshot(existing)
       }, baseAssets);
 
       showToast(
@@ -1937,7 +1974,8 @@ export function AssetProvider({ children }) {
         method: newLq.method,
         liquidationPrice: newLq.liquidationPrice,
         updateDate: effDate,
-        actorName: actor
+        actorName: actor,
+        prevAssetSnapshot: buildC53AssetSnapshot(existing)
       }, baseAssets);
 
       showToast(`Đã thanh lý ${liqQty} ${unit} & cập nhật cột Theo kiểm kê trên Form C53-HD`, 'success', { title: 'Thanh lý thành công' });
@@ -1997,7 +2035,8 @@ export function AssetProvider({ children }) {
         reason: cleanText(note) || 'Thu hồi về kho',
         condition: currentSrc.condition,
         updateDate: effDate,
-        actorName: actor
+        actorName: actor,
+        prevAssetSnapshot: buildC53AssetSnapshot(existing)
       }, baseAssets);
 
       showToast(`Đã thu hồi ${recQty} ${unit} về kho & cập nhật Form C53-HD`, 'success', { title: 'Thu hồi thành công' });
@@ -2043,6 +2082,7 @@ export function AssetProvider({ children }) {
           assetId: existing.id,
           placementId: srcPlacementId,
           assetSnapshot: buildC53AssetSnapshot(existing),
+          prevAssetSnapshot: buildC53AssetSnapshot(existing),
           departmentId: existing.departmentId,
           departmentName: existing.departmentName,
           locationPath: existing.locationPath,
@@ -2125,6 +2165,7 @@ export function AssetProvider({ children }) {
           assetId: existing.id,
           placementId: srcPlacementId,
           assetSnapshot: buildC53AssetSnapshot(existing),
+          prevAssetSnapshot: buildC53AssetSnapshot(existing),
           departmentId: existing.departmentId,
           departmentName: existing.departmentName,
           locationPath: existing.locationPath,
@@ -2184,7 +2225,7 @@ export function AssetProvider({ children }) {
     const oldNotesClean = cleanText(existing.notes);
     const newNotesClean = assetPatchFields.notes !== undefined ? cleanText(assetPatchFields.notes) : oldNotesClean;
     const notesChanged = newNotesClean !== oldNotesClean && newNotesClean !== '';
-    const evYear = extractYearFromDate(effDate);
+    const evYear = resolveC53EventYear(effDate);
 
     const detailMsg = explicitReason
       ? `Cập nhật ngày ${dateVN}: ${explicitReason}`
@@ -2221,7 +2262,15 @@ export function AssetProvider({ children }) {
       ? `${explicitReason} (${dateVN})`
       : (notesChanged ? `${newNotesClean} (${dateVN})` : '');
 
-    if (editNoteForC53) {
+    const hasC53FieldChanged =
+      cleanText(nextAssetSnapshot.name) !== cleanText(existing.name) ||
+      cleanText(nextAssetSnapshot.unit) !== cleanText(existing.unit) ||
+      Number(nextAssetSnapshot.cost || 0) !== Number(existing.cost || 0) ||
+      cleanText(nextAssetSnapshot.c53UseYear) !== cleanText(existing.c53UseYear) ||
+      cleanText(nextAssetSnapshot.remainingPercent) !== cleanText(existing.remainingPercent) ||
+      notesChanged;
+
+    if (editNoteForC53 || hasC53FieldChanged) {
       setC53Events(prev => [
         ...prev,
         {
@@ -2232,6 +2281,7 @@ export function AssetProvider({ children }) {
           assetId: existing.id,
           placementId: existing.placementId || existing.id,
           assetSnapshot: buildC53AssetSnapshot(nextAssetSnapshot),
+          prevAssetSnapshot: buildC53AssetSnapshot(existing),
           departmentId: existing.departmentId,
           departmentName: existing.departmentName,
           locationPath: existing.locationPath,
@@ -2478,17 +2528,17 @@ export function AssetProvider({ children }) {
     const rawItems = recallData.items && recallData.items.length > 0 ? recallData.items : null;
     const items = rawItems
       ? rawItems.map(it => {
-          const matchedAsset = assets.find(a => a.id === (it.assetId || it.id) || a.code === (it.assetCode || it.code));
-          return {
-            ...it,
-            fromLocation: it.fromLocation || matchedAsset?.locationPath || 'Chưa phân vị trí',
-            fromDepartmentId: it.fromDepartmentId || it.departmentId || matchedAsset?.departmentId || '',
-            fromDepartmentName: it.fromDepartmentName || it.departmentName || matchedAsset?.departmentName || '',
-            fromUser: it.fromUser || matchedAsset?.currentUser || matchedAsset?.responsiblePerson || '',
-            fromStatus: it.fromStatus || matchedAsset?.status || 'Đang sử dụng',
-            fromCondition: it.fromCondition || matchedAsset?.condition || 'Tốt'
-          };
-        })
+        const matchedAsset = assets.find(a => a.id === (it.assetId || it.id) || a.code === (it.assetCode || it.code));
+        return {
+          ...it,
+          fromLocation: it.fromLocation || matchedAsset?.locationPath || 'Chưa phân vị trí',
+          fromDepartmentId: it.fromDepartmentId || it.departmentId || matchedAsset?.departmentId || '',
+          fromDepartmentName: it.fromDepartmentName || it.departmentName || matchedAsset?.departmentName || '',
+          fromUser: it.fromUser || matchedAsset?.currentUser || matchedAsset?.responsiblePerson || '',
+          fromStatus: it.fromStatus || matchedAsset?.status || 'Đang sử dụng',
+          fromCondition: it.fromCondition || matchedAsset?.condition || 'Tốt'
+        };
+      })
       : null;
     const targetAsset = items ? null : assets.find(a => a.id === recallData.assetId || a.code === recallData.assetCode);
     const newId = `rc-${Date.now()}`;
@@ -2560,17 +2610,17 @@ export function AssetProvider({ children }) {
 
     const updatedItems = items
       ? items.map(it => {
-          const curAsset = assets.find(a => a.id === (it.assetId || it.id) || a.code === (it.assetCode || it.code));
-          return {
-            ...it,
-            fromLocation: curAsset?.locationPath || it.fromLocation || 'Chưa phân vị trí',
-            fromDepartmentId: curAsset?.departmentId || it.fromDepartmentId || it.departmentId || '',
-            fromDepartmentName: curAsset?.departmentName || it.fromDepartmentName || it.departmentName || '',
-            fromUser: curAsset?.currentUser || it.fromUser || '',
-            fromStatus: curAsset?.status || it.fromStatus || 'Đang sử dụng',
-            fromCondition: curAsset?.condition || it.fromCondition || 'Tốt'
-          };
-        })
+        const curAsset = assets.find(a => a.id === (it.assetId || it.id) || a.code === (it.assetCode || it.code));
+        return {
+          ...it,
+          fromLocation: curAsset?.locationPath || it.fromLocation || 'Chưa phân vị trí',
+          fromDepartmentId: curAsset?.departmentId || it.fromDepartmentId || it.departmentId || '',
+          fromDepartmentName: curAsset?.departmentName || it.fromDepartmentName || it.departmentName || '',
+          fromUser: curAsset?.currentUser || it.fromUser || '',
+          fromStatus: curAsset?.status || it.fromStatus || 'Đang sử dụng',
+          fromCondition: curAsset?.condition || it.fromCondition || 'Tốt'
+        };
+      })
       : null;
 
     setRecalls(prev => prev.map(r => {
@@ -2676,13 +2726,13 @@ export function AssetProvider({ children }) {
     const rawItems = lqData.items && lqData.items.length > 0 ? lqData.items : null;
     const items = rawItems
       ? rawItems.map(it => {
-          const matchedAsset = assets.find(a => a.id === (it.assetId || it.id) || a.code === (it.assetCode || it.code));
-          return {
-            ...it,
-            fromStatus: it.fromStatus || (matchedAsset?.status && matchedAsset.status !== 'Chờ thanh lý' ? matchedAsset.status : 'Đang sử dụng'),
-            fromCondition: it.fromCondition || matchedAsset?.condition || 'Khá'
-          };
-        })
+        const matchedAsset = assets.find(a => a.id === (it.assetId || it.id) || a.code === (it.assetCode || it.code));
+        return {
+          ...it,
+          fromStatus: it.fromStatus || (matchedAsset?.status && matchedAsset.status !== 'Chờ thanh lý' ? matchedAsset.status : 'Đang sử dụng'),
+          fromCondition: it.fromCondition || matchedAsset?.condition || 'Khá'
+        };
+      })
       : null;
     const primaryAsset = assets.find(a => a.id === lqData.assetId || a.code === lqData.assetCode);
     const defaultFromStatus = lqData.fromStatus || (primaryAsset?.status && primaryAsset.status !== 'Chờ thanh lý' ? primaryAsset.status : 'Đang sử dụng');
@@ -3144,6 +3194,7 @@ export function AssetProvider({ children }) {
       c53Events: [],
       c53Config: {
         activeLedgerYear: new Date().getFullYear(),
+        activeReportYear: getDefaultReportYear(),
         committeeByYear: {},
         deptMetaByYear: {},
         archivedSnapshots: []
@@ -3166,6 +3217,7 @@ export function AssetProvider({ children }) {
     setC53Events([]);
     setC53Config({
       activeLedgerYear: new Date().getFullYear(),
+      activeReportYear: getDefaultReportYear(),
       committeeByYear: {},
       deptMetaByYear: {},
       archivedSnapshots: []
@@ -3315,14 +3367,14 @@ export function AssetProvider({ children }) {
           let itemsChanged = false;
           const nextItems = Array.isArray(tf?.items)
             ? tf.items.map(it => {
-                if (!it?.fromLocation) return it;
-                const nextItFrom = replaceLocationPathPrefix(it.fromLocation, matchedOldFullPath, computedNewFullPath);
-                if (nextItFrom !== it.fromLocation) {
-                  itemsChanged = true;
-                  return { ...it, fromLocation: nextItFrom };
-                }
-                return it;
-              })
+              if (!it?.fromLocation) return it;
+              const nextItFrom = replaceLocationPathPrefix(it.fromLocation, matchedOldFullPath, computedNewFullPath);
+              if (nextItFrom !== it.fromLocation) {
+                itemsChanged = true;
+                return { ...it, fromLocation: nextItFrom };
+              }
+              return it;
+            })
             : tf?.items;
 
           return nextFrom !== tf?.fromLocation || nextTo !== tf?.toLocation || itemsChanged
@@ -3339,14 +3391,14 @@ export function AssetProvider({ children }) {
           let itemsChanged = false;
           const nextItems = Array.isArray(rc?.items)
             ? rc.items.map(it => {
-                if (!it?.fromLocation) return it;
-                const nextItFrom = replaceLocationPathPrefix(it.fromLocation, matchedOldFullPath, computedNewFullPath);
-                if (nextItFrom !== it.fromLocation) {
-                  itemsChanged = true;
-                  return { ...it, fromLocation: nextItFrom };
-                }
-                return it;
-              })
+              if (!it?.fromLocation) return it;
+              const nextItFrom = replaceLocationPathPrefix(it.fromLocation, matchedOldFullPath, computedNewFullPath);
+              if (nextItFrom !== it.fromLocation) {
+                itemsChanged = true;
+                return { ...it, fromLocation: nextItFrom };
+              }
+              return it;
+            })
             : rc?.items;
 
           return nextFrom !== rc?.fromLocation || itemsChanged
