@@ -11,7 +11,8 @@ import QRModal from '../components/common/QRModal';
 import {
   cleanText,
   canonicalStatus,
-  canonicalCondition
+  canonicalCondition,
+  isFrequentlyTransferredCategory
 } from '../utils/normalize';
 import { isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 
@@ -357,7 +358,13 @@ const AssetLocationTableRow = React.memo(function AssetLocationTableRow({
         </div>
       </td>
       <td style={{ fontSize: '0.8rem', color: '#2563eb', maxWidth: 180 }}>
-        {asset.locationPath || <span style={{ color: '#dc2626' }}>Chưa phân vị trí</span>}
+        {isFrequentlyTransferredCategory(asset) ? (
+          <span style={{ color: '#6d28d9', fontWeight: 600 }}>
+            {asset.departmentName || 'Theo phòng ban'}
+          </span>
+        ) : (
+          asset.locationPath || <span style={{ color: '#dc2626' }}>Chưa phân vị trí</span>
+        )}
       </td>
       <td style={{ fontSize: '0.825rem' }}>{asset.departmentName}</td>
       <td style={{ fontSize: '0.825rem', fontWeight: 600 }}>{asset.currentUser}</td>
@@ -1174,7 +1181,9 @@ export default function LocationTree() {
       'Đơn vị tính': a.unit || 'Cái',
       'Đơn giá (VNĐ)': a.cost || 0,
       'Tổng giá trị (VNĐ)': (Number(a.cost) || 0) * (Number(a.quantity) || 1),
-      'Vị trí cụ thể': a.locationPath || 'Chưa phân vị trí',
+      'Vị trí cụ thể': isFrequentlyTransferredCategory(a)
+        ? (a.departmentName || 'Theo phòng ban')
+        : (a.locationPath || 'Chưa phân vị trí'),
       'Phòng ban quản lý': a.departmentName || '',
       'Người sử dụng': a.currentUser || '',
       'Tình trạng': a.condition || '',

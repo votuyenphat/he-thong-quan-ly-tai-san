@@ -14,7 +14,7 @@ import {
   Sliders,
   Shield
 } from 'lucide-react';
-import { cleanText, resolveValidYear } from '../utils/normalize';
+import { cleanText, resolveValidYear, canonicalAssetCategory } from '../utils/normalize';
 import { buildEffectiveLocationTree } from '../utils/locationTreeHelper';
 import { getTodayISO } from '../utils/c53LedgerHelper';
 import {
@@ -148,7 +148,8 @@ export default function AssetInbound({ setActiveTab }) {
 
     // Tự động kiểm tra toàn bộ các trường có required: true trong inboundSchema
     const missingRequired = inboundSchema.allFormFields.some(field => {
-      if (!field.required || field.inputType === 'computed') return false;
+      const isReq = field.isRequiredWhen ? field.isRequiredWhen(formData) : field.required;
+      if (!isReq || field.inputType === 'computed') return false;
       if (field.visibleWhen && !field.visibleWhen(formData)) return false;
       const val = formData[field.key];
       if (field.dataKind === 'positiveInt') {
@@ -179,7 +180,10 @@ export default function AssetInbound({ setActiveTab }) {
       importDate: impYear ? `${impYear}-01-01` : '',
       updateDate: formData.updateDate || getTodayISO(),
       qrValue: newCode,
-      locationPath: String(formData.locationPath ?? '').trim(),
+      locationPath:
+        canonicalAssetCategory(formData.assetCategory) === 'Tài sản hay điều chuyển'
+          ? ''
+          : String(formData.locationPath ?? '').trim(),
       responsiblePerson: String(formData.responsiblePerson ?? '').trim() || currentUser?.name || '',
       currentUser: String(formData.currentUser ?? '').trim() || String(formData.responsiblePerson ?? '').trim() || currentUser?.name || ''
     };
@@ -258,6 +262,32 @@ export default function AssetInbound({ setActiveTab }) {
     }
 
     if (field.inputType === 'locationTree') {
+      if (canonicalAssetCategory(formData.assetCategory) === 'Tài sản hay điều chuyển') {
+        return (
+          <div key={field.key} className="form-group">
+            <label className="form-label">{field.label}</label>
+            <div style={{
+              minHeight: 38,
+              padding: '8px 12px',
+              borderRadius: 6,
+              background: '#f5f3ff',
+              border: '1px solid #ddd6fe',
+              color: '#5b21b6',
+              fontWeight: 600,
+              fontSize: '0.875rem',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8
+            }}>
+              <span>{formData.departmentName || 'Theo Phòng/Ban tiếp nhận'}</span>
+              <span style={{ fontSize: '0.72rem', fontWeight: 500, color: '#7c3aed' }}>
+                Không cố định vị trí
+              </span>
+            </div>
+          </div>
+        );
+      }
       return (
         <div key={field.key} className="form-group">
           <LocationTreeSelector
@@ -280,7 +310,16 @@ export default function AssetInbound({ setActiveTab }) {
             className="form-textarea"
             placeholder={field.placeholder}
             value={formData[field.key] ?? ''}
-            onChange={(e) => setFormData(prev => ({ ...prev, [field.key]: e.target.value }))}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setFormData(prev => ({
+                ...prev,
+                [field.key]: nextVal,
+                ...(field.key === 'assetCategory' && canonicalAssetCategory(nextVal) === 'Tài sản hay điều chuyển'
+                  ? { locationPath: '' }
+                  : {})
+              }));
+            }}
             required={Boolean(field.required)}
           />
         </div>
@@ -379,7 +418,16 @@ export default function AssetInbound({ setActiveTab }) {
           <select
             className="form-select"
             value={formData[field.key] ?? ''}
-            onChange={(e) => setFormData(prev => ({ ...prev, [field.key]: e.target.value }))}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setFormData(prev => ({
+                ...prev,
+                [field.key]: nextVal,
+                ...(field.key === 'assetCategory' && canonicalAssetCategory(nextVal) === 'Tài sản hay điều chuyển'
+                  ? { locationPath: '' }
+                  : {})
+              }));
+            }}
             required={Boolean(field.required)}
           >
             {field.allowEmptyOption && (
@@ -404,7 +452,16 @@ export default function AssetInbound({ setActiveTab }) {
             placeholder={field.placeholder}
             style={field.dangerStyle ? { borderColor: '#fca5a5', background: '#fff5f5' } : undefined}
             value={formData[field.key] ?? ''}
-            onChange={(e) => setFormData(prev => ({ ...prev, [field.key]: e.target.value }))}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setFormData(prev => ({
+                ...prev,
+                [field.key]: nextVal,
+                ...(field.key === 'assetCategory' && canonicalAssetCategory(nextVal) === 'Tài sản hay điều chuyển'
+                  ? { locationPath: '' }
+                  : {})
+              }));
+            }}
             required={Boolean(field.required)}
           />
         )}

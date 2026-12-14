@@ -434,6 +434,7 @@ export function buildInboundSchema({
           key: 'locationPath',
           label: 'Vị trí cụ thể',
           required: true,
+          isRequiredWhen: (fd) => canonicalAssetCategory(fd?.assetCategory) !== 'Tài sản hay điều chuyển',
           inputType: 'locationTree',
           dataKind: 'text',
           placeholder: 'VD: Cơ sở 1 > Khu C > Tầng 4 > Lab C4.02',
@@ -444,7 +445,7 @@ export function buildInboundSchema({
           refValues: leafLocationPaths,
           excelDataType: 'Cơ sở > Khu/Tòa > Tầng > Phòng',
           excelGuide:
-            'Đường dẫn vị trí phân cấp 4 cấp ngăn cách bởi dấu ">" (tham khảo cột "Vị trí cụ thể - Cây 4 Cấp" tại sheet DanhMuc_ThamChieu). Hệ thống tự động đồng bộ vào Cây Vị Trí (4 Cấp) và tách Cơ sở + Mã phòng để in Tem Kiểm Kê.'
+            'Đường dẫn vị trí phân cấp 4 cấp ngăn cách bởi dấu ">" (tham khảo cột "Vị trí cụ thể - Cây 4 Cấp" tại sheet DanhMuc_ThamChieu). Riêng nhóm "Tài sản hay điều chuyển" có thể bỏ trống (chỉ gắn theo Phòng/Ban tiếp nhận).'
         },
         {
           key: 'responsiblePerson',
@@ -949,6 +950,13 @@ export function parseAndValidateExcelRowsWithSchema({
 
         default: {
           const cleaned = cleanText(rawStr);
+          if (
+            field.key === 'locationPath' &&
+            canonicalAssetCategory(parsedValues.assetCategory) === 'Tài sản hay điều chuyển'
+          ) {
+            parsedValues[field.key] = '';
+            break;
+          }
           if (!cleaned) {
             if (field.required) {
               missingOrInvalid.push(colLabel);
@@ -1059,7 +1067,10 @@ export function parseAndValidateExcelRowsWithSchema({
       fundingSource: cleanText(vals.fundingSource),
       departmentId: cleanText(vals.departmentId),
       departmentName: cleanText(vals.departmentName),
-      locationPath: cleanText(vals.locationPath),
+      locationPath:
+        canonicalAssetCategory(vals.assetCategory) === 'Tài sản hay điều chuyển'
+          ? ''
+          : cleanText(vals.locationPath),
       responsiblePerson: cleanText(vals.responsiblePerson),
       currentUser: cleanText(vals.currentUser),
       condition,

@@ -73,6 +73,8 @@ import {
   canonicalStatus,
   canonicalCondition,
   canonicalAssetCategory,
+  isFrequentlyTransferredCategory,
+  getAssetDisplayLocation,
   ASSET_CATEGORIES,
   UNCLASSIFIED_CATEGORY_LABEL,
   sortDepartments
@@ -325,6 +327,9 @@ export default function AssetList({ setActiveTab }) {
     let unassignedCount = 0;
 
     deptScopedAssetsForRooms.forEach(a => {
+      if (isFrequentlyTransferredCategory(a)) {
+        return;
+      }
       if (isUnassignedLocationPath(a.locationPath)) {
         unassignedCount += 1;
         return;
@@ -483,9 +488,9 @@ export default function AssetList({ setActiveTab }) {
 
       // Location Filter (Cây 4 cấp)
       if (selectedLocation === 'UNASSIGNED') {
-        if (!isUnassignedLocationPath(a.locationPath)) return false;
+        if (isFrequentlyTransferredCategory(a) || !isUnassignedLocationPath(a.locationPath)) return false;
       } else if (selectedLocation !== 'ALL') {
-        if (!isAssetAtLocation(a.locationPath, selectedLocation)) return false;
+        if (isFrequentlyTransferredCategory(a) || !isAssetAtLocation(a.locationPath, selectedLocation)) return false;
       }
 
       // Movement / Biến động Filter
@@ -601,7 +606,7 @@ export default function AssetList({ setActiveTab }) {
         'Số lượng': rowQty,
         'Đơn vị tính': a.unit || 'Cái',
         'Đơn vị quản lý': a.departmentName,
-        'Vị trí cụ thể': a.locationPath,
+        'Vị trí cụ thể': getAssetDisplayLocation(a),
         'Người chịu trách nhiệm': a.responsiblePerson,
         'Người sử dụng': a.currentUser,
         'Đơn giá (VNĐ)': a.cost,
@@ -674,7 +679,7 @@ export default function AssetList({ setActiveTab }) {
         setDeleteError('Vui lòng chọn Phòng/Khoa nhận điều chuyển!');
         return;
       }
-      if (!cleanText(deleteToLocation)) {
+      if (!isFrequentlyTransferredCategory(deleteConfirm) && !cleanText(deleteToLocation)) {
         setDeleteError('Vui lòng chọn nhánh vị trí điều chuyển đến!');
         return;
       }
@@ -687,7 +692,7 @@ export default function AssetList({ setActiveTab }) {
       updateDate: deleteDate,
       toDepartmentId: deleteToDeptId,
       toDepartmentName: toDeptObj?.name || '',
-      toLocation: cleanText(deleteToLocation),
+      toLocation: isFrequentlyTransferredCategory(deleteConfirm) ? '' : cleanText(deleteToLocation),
       receiver: toDeptObj?.manager || '',
       note: cleanText(deleteNote)
     });
@@ -1238,10 +1243,12 @@ export default function AssetList({ setActiveTab }) {
                         <Building size={13} />
                         {asset.departmentName}
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                        <MapPin size={12} />
-                        {asset.locationPath}
-                      </div>
+                      {!isFrequentlyTransferredCategory(asset) && asset.locationPath && (
+                        <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                          <MapPin size={12} />
+                          {asset.locationPath}
+                        </div>
+                      )}
                       {(() => {
                         const tfOrigin = getActiveTransferOriginInfo(asset, c53Config?.activeLedgerYear);
                         if (tfOrigin) {
@@ -1650,14 +1657,28 @@ export default function AssetList({ setActiveTab }) {
                   ))}
                 </select>
               </div>
-              <LocationTreeSelector
-                label="Chọn nhánh vị trí điều chuyển đến (*)"
-                value={deleteToLocation}
-                onChange={(val) => setDeleteToLocation(val)}
-                placeholder="Chọn Cơ sở > Khu > Tầng > Phòng đến..."
-                required
-                marginBottom={0}
-              />
+              {isFrequentlyTransferredCategory(deleteConfirm) ? (
+                <div style={{
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  background: '#f5f3ff',
+                  border: '1px solid #ddd6fe',
+                  fontSize: '0.82rem',
+                  color: '#5b21b6',
+                  fontWeight: 600
+                }}>
+                  Vị trí tiếp nhận: {departments.find(d => d.id === deleteToDeptId)?.name || 'Theo Phòng/Khoa nhận'} (Tài sản hay điều chuyển không cố định vị trí phòng)
+                </div>
+              ) : (
+                <LocationTreeSelector
+                  label="Chọn nhánh vị trí điều chuyển đến (*)"
+                  value={deleteToLocation}
+                  onChange={(val) => setDeleteToLocation(val)}
+                  placeholder="Chọn Cơ sở > Khu > Tầng > Phòng đến..."
+                  required
+                  marginBottom={0}
+                />
+              )}
             </div>
           )}
 

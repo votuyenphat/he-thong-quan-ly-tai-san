@@ -774,6 +774,45 @@ export function evaluateSlipExclusion(asset, rawConfig = DEFAULT_SLIP_EXCLUSION_
   return { excluded: false, reason: '', groupId: null };
 }
 
+function resolveCampusInfoForAssets(assets = []) {
+  const deptPrimaryCampusMap = new Map();
+  const campusCounts = new Map();
+
+  (assets || []).forEach(asset => {
+    if (!asset) return;
+    const rawLoc = cleanText(asset.locationPath);
+    if (!rawLoc || /chưa phân/i.test(rawLoc)) return;
+    const campus = extractCampusFromLocation(rawLoc);
+    if (!campus || /chưa phân/i.test(campus)) return;
+
+    campusCounts.set(campus, (campusCounts.get(campus) || 0) + 1);
+    const normDept = cleanText(asset.departmentName).toLowerCase();
+    if (normDept && !deptPrimaryCampusMap.has(normDept)) {
+      deptPrimaryCampusMap.set(normDept, campus);
+    }
+  });
+
+  const existingCampuses = Array.from(campusCounts.keys());
+  const defaultCampus =
+    existingCampuses.find(c => /cơ sở chính|co so chinh|cơ sở 1/i.test(c)) ||
+    existingCampuses[0] ||
+    'Cơ sở chính';
+
+  const getEffectiveCampus = (asset) => {
+    const rawLoc = cleanText(asset?.locationPath);
+    if (rawLoc && !/chưa phân/i.test(rawLoc)) {
+      return extractCampusFromLocation(rawLoc);
+    }
+    if (isFrequentlyTransferredAsset(asset)) {
+      const normDept = cleanText(asset?.departmentName).toLowerCase();
+      return (normDept && deptPrimaryCampusMap.get(normDept)) || defaultCampus;
+    }
+    return extractCampusFromLocation(rawLoc);
+  };
+
+  return { deptPrimaryCampusMap, defaultCampus, getEffectiveCampus };
+}
+
 /**
  * Tổng hợp danh sách lựa chọn theo cấu trúc: "Vị trí cơ sở - Phòng/Khoa"
  * tự động từ dữ liệu tài sản & danh mục phòng ban (tính số phiếu thực in sau khi áp dụng bộ lọc loại trừ).
@@ -786,6 +825,7 @@ export function buildCampusDepartmentOptions(assets = [], departments = [], excl
     }
   });
 
+  const { defaultCampus: fallbackCampus, getEffectiveCampus } = resolveCampusInfoForAssets(assets);
   const pairMap = new Map();
   const deptSeenInAssets = new Set();
 
@@ -797,7 +837,7 @@ export function buildCampusDepartmentOptions(assets = [], departments = [], excl
     const deptName = cleanText(asset.departmentName);
     if (!deptName) return;
 
-    const campus = extractCampusFromLocation(asset.locationPath);
+    const campus = getEffectiveCampus(asset);
     const normCampus = campus.toLowerCase();
     const normDept = deptName.toLowerCase();
     const pairKey = `${campus}|||${deptName}`;
@@ -832,11 +872,7 @@ export function buildCampusDepartmentOptions(assets = [], departments = [], excl
   });
 
   // Xác định cơ sở mặc định cho các phòng ban mới tạo chưa có tài sản
-  const existingCampuses = Array.from(new Set(Array.from(pairMap.values()).map(p => p.campus)));
-  const defaultCampus =
-    existingCampuses.find(c => /cơ sở chính|co so chinh|cơ sở 1/i.test(c)) ||
-    existingCampuses[0] ||
-    'Cơ sở chính';
+  const defaultCampus = fallbackCampus;
 
   (departments || []).forEach(d => {
     const deptName = cleanText(d?.name);
@@ -956,6 +992,7 @@ export function filterAndSortAssetsByScope({
 
   const normTargetCampus = cleanText(scope.campus).toLowerCase();
   const normTargetDept = cleanText(scope.deptName).toLowerCase();
+  const { getEffectiveCampus } = resolveCampusInfoForAssets(assets);
 
   const scopedAssets = (assets || []).filter(asset => {
     if (!asset) return false;
@@ -964,7 +1001,7 @@ export function filterAndSortAssetsByScope({
     if (status === 'Đã thanh lý' || status === 'Mất') return false;
 
     if (normTargetCampus && normTargetCampus !== 'all') {
-      const assetCampus = extractCampusFromLocation(asset.locationPath).toLowerCase();
+      const assetCampus = getEffectiveCampus(asset).toLowerCase();
       if (assetCampus !== normTargetCampus) return false;
     }
 
@@ -1092,13 +1129,15 @@ export function generateInventorySlips({
 
   // 3. Nhân bản mỗi tài sản có số lượng SL thành đúng SL phiếu kiểm kê kèm Mã QR bên phải
   const slips = [];
+  const { getEffectiveCampus } = resolveCampusInfoForAssets(assets);
+
   sortedAssets.forEach(asset => {
     const qty = Math.max(1, Math.round(Number(asset.quantity) || 1));
     const deptObj =
       deptById.get(cleanText(asset.departmentId).toLowerCase()) ||
       deptByName.get(cleanText(asset.departmentName).toLowerCase());
 
-    const campusLabel = extractCampusFromLocation(asset.locationPath);
+    const campusLabel = getEffectiveCampus(asset);
     const deptLabel = formatShortDepartment(
       asset.departmentName || deptObj?.name || '',
       deptObj?.code || ''
@@ -1179,13 +1218,17 @@ export function buildSingleAssetSlips({
       (aDeptName && cleanText(d?.name).toLowerCase() === aDeptName)
   );
 
-  const campusLabel = extractCampusFromLocation(asset.locationPath);
+  const hideLocation = isFrequentlyTransferredAsset(asset);
+  const rawLoc = cleanText(asset.locationPath);
+  const campusLabel =
+    hideLocation && (!rawLoc || /chưa phân/i.test(rawLoc))
+      ? 'Cơ sở chính'
+      : extractCampusFromLocation(asset.locationPath);
   const deptLabel = formatShortDepartment(
     asset.departmentName || deptObj?.name || '',
     deptObj?.code || ''
   );
   const locLabel = formatShortLocation(asset.locationPath);
-  const hideLocation = isFrequentlyTransferredAsset(asset);
   const assetName = cleanText(asset.name) || '---';
   const totalQuantity = Math.max(1, Math.round(Number(asset.quantity) || 1));
   const copies =

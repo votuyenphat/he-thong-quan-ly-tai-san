@@ -10,7 +10,7 @@ import { useAuth } from '../context/AuthContext';
 import { getTodayISO, formatDateVN } from '../utils/c53LedgerHelper';
 import { formatShortLocation } from '../utils/inventorySlipHelper';
 import { generateAssetCode, formatVND } from '../utils/formatters';
-import { cleanText, resolveValidYear, canonicalAssetCategory, ASSET_CATEGORIES } from '../utils/normalize';
+import { cleanText, resolveValidYear, canonicalAssetCategory, isFrequentlyTransferredCategory, ASSET_CATEGORIES } from '../utils/normalize';
 import {
   ArrowLeftRight,
   RotateCcw,
@@ -54,6 +54,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
   const canCreateNewAsset = permissions?.canCreateAsset !== false;
 
   const [reasonType, setReasonType] = useState(initialReason);
+  const [subReason, setSubReason] = useState('');
   const [changeQty, setChangeQty] = useState('1');
   const [targetTotalDraft, setTargetTotalDraft] = useState(String(maxQty + 1));
   const [updateDate, setUpdateDate] = useState(getTodayISO());
@@ -104,6 +105,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
       const initQty = Math.max(1, Number(asset.quantity) || 1);
       const meta = initMetaRef.current;
       setReasonType(initialReason || 'Điều chuyển');
+      setSubReason('');
       setChangeQty('1');
       setTargetTotalDraft(String(initQty + 1));
       setUpdateDate(getTodayISO());
@@ -178,8 +180,10 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
   if (!asset) return null;
 
   const isIncrease = reasonType === 'Tăng bổ sung';
+  const isReduce = reasonType === 'Hủy / Giảm';
   const isNewAsset = reasonType === 'Bổ sung tài sản mới';
   const isUnlimitedQty = isIncrease || isNewAsset;
+  const isDuplicateAdjust = (isIncrease || isReduce) && subReason === 'Trùng/lặp lại';
   const newUnit = cleanText(newAssetForm.unit) || 'Cái';
   const activeUnit = isNewAsset ? newUnit : unit;
 
@@ -269,10 +273,18 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
       return `Thu hồi ${safeQty} ${unit} về kho (${dateVN})${extra}`;
     }
     if (reasonType === 'Tăng bổ sung') {
+      if (subReason === 'Trùng/lặp lại') return '(Không ghi chú vào Form C53-HD)';
       return `Tăng +${safeQty} ${unit} (${dateVN})${extra}`;
     }
     if (reasonType === 'Bổ sung tài sản mới') {
       return `Nhập bổ sung mới ${safeQty} ${newUnit} (${dateVN})${extra}`;
+    }
+    if (reasonType === 'Hủy / Giảm') {
+      if (subReason === 'Trùng/lặp lại') return '(Không ghi chú vào Form C53-HD)';
+      if (subReason === 'Hư') {
+        const extraDash = cleanText(note) ? ` - ${cleanText(note)}` : '';
+        return `Giảm ${safeQty} ${unit} (${dateVN}): Hư${extraDash}`;
+      }
     }
     return `Giảm ${safeQty} ${unit} (${dateVN})${extra}`;
   })();
@@ -318,7 +330,8 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
         setErrorMsg('Vui lòng chọn Phòng/Khoa tiếp nhận tài sản mới!');
         return;
       }
-      if (!cleanText(newAssetForm.locationPath)) {
+      const isNewAssetFreqTransfer = isFrequentlyTransferredCategory(newAssetForm.assetCategory);
+      if (!isNewAssetFreqTransfer && !cleanText(newAssetForm.locationPath)) {
         setErrorMsg('Vui lòng chọn vị trí cụ thể cho tài sản mới!');
         return;
       }
@@ -362,7 +375,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
         updateDate,
         departmentId: resolvedDeptId,
         departmentName: resolvedDeptName,
-        locationPath: cleanText(newAssetForm.locationPath),
+        locationPath: isNewAssetFreqTransfer ? '' : cleanText(newAssetForm.locationPath),
         responsiblePerson: resolvedResp,
         currentUser: resolvedUser,
         condition: cleanText(newAssetForm.condition) || conditionOptions[0] || 'Tốt',
@@ -382,7 +395,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
         setErrorMsg('Vui lòng chọn Phòng/Khoa tiếp nhận tài sản điều chuyển!');
         return;
       }
-      if (!cleanText(toLocation)) {
+      if (!isFrequentlyTransferredCategory(asset) && !cleanText(toLocation)) {
         setErrorMsg('Vui lòng chọn nhánh vị trí điều chuyển đến trên cây vị trí!');
         return;
       }
@@ -391,11 +404,12 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
     applyAssetMovement({
       assetId: asset.id,
       reasonType,
+      subReason: (isIncrease || isReduce) ? subReason : '',
       changeQty: safeQty,
       updateDate,
       toDepartmentId: toDeptId,
       toDepartmentName: selectedToDept?.name || '',
-      toLocation: cleanText(toLocation),
+      toLocation: isFrequentlyTransferredCategory(asset) ? '' : cleanText(toLocation),
       receiver: cleanText(receiver),
       liquidationMethod,
       note: cleanText(note)
@@ -578,6 +592,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                   onClick={() => {
                     if (isDisabledOption) return;
                     setReasonType(opt.id);
+                    setSubReason('');
                     setErrorMsg('');
                     if (opt.direction === 'down' && Number(changeQty) > maxQty) {
                       setChangeQty(String(maxQty));
@@ -680,7 +695,14 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                 <select
                   className="form-select"
                   value={newAssetForm.assetCategory}
-                  onChange={(e) => setNewAssetForm(prev => ({ ...prev, assetCategory: e.target.value }))}
+                  onChange={(e) => {
+                    const nextCat = e.target.value;
+                    setNewAssetForm(prev => ({
+                      ...prev,
+                      assetCategory: nextCat,
+                      ...(isFrequentlyTransferredCategory(nextCat) ? { locationPath: '' } : {})
+                    }));
+                  }}
                 >
                   <option value="">-- Không phân loại (Để trống) --</option>
                   {ASSET_CATEGORIES.map(cat => (
@@ -794,17 +816,42 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
               </div>
             </div>
 
-            <LocationTreeSelector
-              label="Vị trí cụ thể (*)"
-              value={newAssetForm.locationPath}
-              onChange={(val) => {
-                setNewAssetForm(prev => ({ ...prev, locationPath: val }));
-                setErrorMsg('');
-              }}
-              placeholder="Nhấn mở sơ đồ cây 4 cấp để chọn Cơ sở > Khu > Tầng > Phòng..."
-              required
-              marginBottom={12}
-            />
+            {isFrequentlyTransferredCategory(newAssetForm.assetCategory) ? (
+              <div style={{ marginBottom: 12 }}>
+                <label className="form-label">Vị trí cụ thể</label>
+                <div style={{
+                  minHeight: 38,
+                  padding: '8px 12px',
+                  borderRadius: 6,
+                  background: '#f5f3ff',
+                  border: '1px solid #ddd6fe',
+                  color: '#5b21b6',
+                  fontWeight: 600,
+                  fontSize: '0.86rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8
+                }}>
+                  <span>{selectedNewDept?.name || asset.departmentName || 'Theo Phòng/Khoa tiếp nhận'}</span>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 500, color: '#7c3aed' }}>
+                    Tài sản hay điều chuyển — không gắn vị trí cố định
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <LocationTreeSelector
+                label="Vị trí cụ thể (*)"
+                value={newAssetForm.locationPath}
+                onChange={(val) => {
+                  setNewAssetForm(prev => ({ ...prev, locationPath: val }));
+                  setErrorMsg('');
+                }}
+                placeholder="Nhấn mở sơ đồ cây 4 cấp để chọn Cơ sở > Khu > Tầng > Phòng..."
+                required
+                marginBottom={12}
+              />
+            )}
 
             <div className="form-grid-2">
               <div>
@@ -939,6 +986,90 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                 </span>
               </div>
             </div>
+
+            {/* Lý do tăng số lượng (tùy chọn) */}
+            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #6ee7b7' }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#065f46', marginBottom: 6 }}>
+                Lý do tăng số lượng (tùy chọn — không chọn sẽ xử lý như bình thường):
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {[
+                  { id: '', label: 'Mặc định (Không nhập lý do)' },
+                  { id: 'Trùng/lặp lại', label: 'Trùng/lặp lại (Chỉ tăng SL, không ghi chú C53, Sổ KT = Kiểm kê)' }
+                ].map(opt => {
+                  const active = subReason === opt.id;
+                  return (
+                    <button
+                      key={opt.id || 'default'}
+                      type="button"
+                      onClick={() => setSubReason(opt.id)}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: 8,
+                        border: active ? '2px solid #059669' : '1px solid #a7f3d0',
+                        background: active ? '#059669' : '#ffffff',
+                        color: active ? '#ffffff' : '#065f46',
+                        fontWeight: active ? 700 : 500,
+                        fontSize: '0.8rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Nếu là GHI GIẢM KHÁC -> chọn lý do tùy chọn (Hư / Trùng/lặp lại / mặc định) */}
+        {isReduce && (
+          <div style={{
+            background: '#f8fafc',
+            border: '1px solid #cbd5e1',
+            borderRadius: 10,
+            padding: 14,
+            marginBottom: 16
+          }}>
+            <div style={{ fontWeight: 700, color: '#334155', fontSize: '0.86rem', marginBottom: 8 }}>
+              Lý do ghi giảm khác (tùy chọn — không chọn sẽ xử lý như bình thường):
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {[
+                { id: '', label: 'Mặc định (Không nhập lý do)', activeColor: '#475569' },
+                { id: 'Hư', label: 'Hư (Nhập vào C53-HD)', activeColor: '#d97706' },
+                { id: 'Trùng/lặp lại', label: 'Trùng/lặp lại (Xóa khỏi DS, Sổ KT = Kiểm kê)', activeColor: '#dc2626' }
+              ].map(opt => {
+                const active = subReason === opt.id;
+                return (
+                  <button
+                    key={opt.id || 'default'}
+                    type="button"
+                    onClick={() => setSubReason(opt.id)}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 8,
+                      border: active ? `2px solid ${opt.activeColor}` : '1px solid #cbd5e1',
+                      background: active ? opt.activeColor : '#ffffff',
+                      color: active ? '#ffffff' : '#334155',
+                      fontWeight: active ? 700 : 500,
+                      fontSize: '0.8rem',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            {subReason === 'Trùng/lặp lại' && (
+              <div style={{ marginTop: 8, fontSize: '0.78rem', color: '#991b1b', fontWeight: 600 }}>
+                {resultingActualQty <= 0
+                  ? `➜ Giảm hết ${safeQty}/${maxQty} ${unit}: Tài sản này sẽ bị xóa khỏi danh sách và không tạo chênh lệch trên Form C53-HD.`
+                  : `➜ Giảm còn ${resultingActualQty} ${unit}: Cột Theo sổ kế toán và Theo kiểm kê đều bằng ${resultingActualQty} ${unit} (Chênh lệch = 0).`}
+              </div>
+            )}
           </div>
         )}
 
@@ -981,14 +1112,28 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
               </div>
             </div>
 
-            <LocationTreeSelector
-              label="Chọn nhánh vị trí điều chuyển đến (*)"
-              value={toLocation}
-              onChange={(val) => setToLocation(val)}
-              placeholder="Nhấn mở sơ đồ cây 4 cấp để chọn Cơ sở > Khu > Tầng > Phòng nhận..."
-              required
-              marginBottom={0}
-            />
+            {isFrequentlyTransferredCategory(asset) ? (
+              <div style={{
+                padding: '9px 12px',
+                borderRadius: 6,
+                background: '#f5f3ff',
+                border: '1px solid #ddd6fe',
+                color: '#5b21b6',
+                fontWeight: 600,
+                fontSize: '0.84rem'
+              }}>
+                Vị trí tiếp nhận: {selectedToDept?.name || 'Theo Phòng/Khoa tiếp nhận'} (Tài sản hay điều chuyển không cố định vị trí phòng)
+              </div>
+            ) : (
+              <LocationTreeSelector
+                label="Chọn nhánh vị trí điều chuyển đến (*)"
+                value={toLocation}
+                onChange={(val) => setToLocation(val)}
+                placeholder="Nhấn mở sơ đồ cây 4 cấp để chọn Cơ sở > Khu > Tầng > Phòng nhận..."
+                required
+                marginBottom={0}
+              />
+            )}
           </div>
         )}
 
@@ -1059,6 +1204,24 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
               <div style={{ marginTop: 6 }}>
                 • Đơn vị / Vị trí: <strong>{selectedNewDept?.name || asset.departmentName || '---'}</strong> —{' '}
                 <em>{cleanText(newAssetForm.locationPath) || 'Chưa chọn vị trí'}</em>
+              </div>
+            </>
+          ) : isReduce && isDuplicateAdjust && resultingActualQty <= 0 ? (
+            <div style={{ fontSize: '0.82rem', color: '#991b1b', fontWeight: 600 }}>
+              • Tài sản này sẽ bị <strong>xóa khỏi danh sách</strong> (do Trùng/lặp lại) và không ghi nhận chênh lệch trên Form C53-HD.
+            </div>
+          ) : isDuplicateAdjust ? (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+                <div>
+                  • Cột <strong>Theo sổ KT & Theo kiểm kê</strong> (mới): <strong>{resultingActualQty} {unit}</strong>
+                </div>
+                <div>
+                  • Biến động <strong>Chênh lệch</strong>: <strong style={{ color: '#334155' }}>0 {unit}</strong>
+                </div>
+              </div>
+              <div style={{ marginTop: 6 }}>
+                • Nội dung cột <strong>GHI CHÚ</strong> trên C53-HD: <em>{previewNoteText}</em>
               </div>
             </>
           ) : (

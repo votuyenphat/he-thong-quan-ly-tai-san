@@ -203,6 +203,30 @@ export function canonicalAssetCategory(raw) {
 }
 
 /**
+ * Kiểm tra tài sản (hoặc tên phân loại) có thuộc nhóm "Tài sản hay điều chuyển" hay không
+ */
+export function isFrequentlyTransferredCategory(assetOrCategory) {
+  const raw =
+    assetOrCategory && typeof assetOrCategory === 'object'
+      ? assetOrCategory.assetCategory
+      : assetOrCategory;
+  return canonicalAssetCategory(raw) === 'Tài sản hay điều chuyển';
+}
+
+/**
+ * Lấy vị trí hiển thị hiệu lực của tài sản:
+ * - Nhóm "Tài sản hay điều chuyển": chỉ hiển thị theo Phòng/Ban quản lý (không gắn vị trí phòng cụ thể)
+ * - Các nhóm khác: hiển thị đường dẫn vị trí cụ thể
+ */
+export function getAssetDisplayLocation(asset) {
+  if (!asset || typeof asset !== 'object') return '';
+  if (isFrequentlyTransferredCategory(asset)) {
+    return cleanText(asset.departmentName);
+  }
+  return cleanText(asset.locationPath);
+}
+
+/**
  * Trích xuất năm hợp lệ (4 chữ số từ 1900 đến 2100), trả về null nếu trống hoặc "Chưa xuất"
  */
 export function resolveValidYear(val) {
@@ -233,12 +257,18 @@ export function sanitizeAsset(asset) {
   const resolvedExportYear = explicitExportYear || resolvedImportYear || null;
   const resolvedC53UseYear = resolveValidYear(asset.c53UseYear);
 
+  const resolvedAssetCategory = canonicalAssetCategory(asset.assetCategory);
+  const resolvedLocationPath =
+    resolvedAssetCategory === 'Tài sản hay điều chuyển'
+      ? ''
+      : cleanText(asset.locationPath);
+
   const sanitized = {
     ...asset,
     code: cleanText(asset.code),
     name: cleanText(asset.name),
     type: cleanText(asset.type),
-    assetCategory: canonicalAssetCategory(asset.assetCategory),
+    assetCategory: resolvedAssetCategory,
     brand: cleanText(asset.brand),
     unit: cleanText(asset.unit) || 'Cái',
     ...(resolvedImportYear ? { importYear: resolvedImportYear } : {}),
@@ -246,7 +276,7 @@ export function sanitizeAsset(asset) {
     ...('c53UseYear' in asset ? { c53UseYear: resolvedC53UseYear ? String(resolvedC53UseYear) : '' } : {}),
     departmentName: cleanText(asset.departmentName),
     departmentId: cleanText(asset.departmentId),
-    locationPath: cleanText(asset.locationPath),
+    locationPath: resolvedLocationPath,
     responsiblePerson: cleanText(asset.responsiblePerson),
     currentUser: cleanText(asset.currentUser),
     condition: canonicalCondition(asset.condition) || cleanText(asset.condition) || 'Tốt',

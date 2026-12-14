@@ -224,6 +224,7 @@ export function AssetProvider({ children }) {
         clean.status !== a.status ||
         clean.condition !== a.condition ||
         clean.departmentName !== a.departmentName ||
+        clean.locationPath !== a.locationPath ||
         clean.type !== a.type ||
         clean.assetCategory !== a.assetCategory ||
         clean.name !== a.name
@@ -1788,6 +1789,7 @@ export function AssetProvider({ children }) {
     const {
       assetId,
       reasonType, // 'Điều chuyển' | 'Thanh lý' | 'Thu hồi' | 'Tăng bổ sung' | 'Hủy / Giảm' | 'Xóa nhầm'
+      subReason = '',
       changeQty = 1,
       updateDate,
       toDepartmentId = '',
@@ -2053,7 +2055,11 @@ export function AssetProvider({ children }) {
     if (reasonType === 'Tăng bổ sung') {
       const addQty = Math.max(1, reqQty);
       const nextQty = oldQty + addQty;
-      const incNote = `Tăng +${addQty} ${unit} (${dateVN})${cleanText(note) ? `: ${cleanText(note)}` : ''}`;
+      const cleanSubReason = cleanText(subReason);
+      const isDuplicateAdjust = cleanSubReason === 'Trùng/lặp lại';
+      const incNote = isDuplicateAdjust
+        ? `Tăng +${addQty} ${unit} (${dateVN}) - Trùng/lặp lại${cleanText(note) ? `: ${cleanText(note)}` : ''}`
+        : `Tăng +${addQty} ${unit} (${dateVN})${cleanText(note) ? `: ${cleanText(note)}` : ''}`;
 
       setAssets(prev => prev.map(a => {
         if (a.id === assetId) {
@@ -2067,7 +2073,9 @@ export function AssetProvider({ children }) {
               {
                 id: `h-${Date.now()}-inc`,
                 date: effDate,
-                action: `Tăng số lượng (+${addQty} ${unit})`,
+                action: isDuplicateAdjust
+                  ? `Tăng số lượng (+${addQty} ${unit}) - Trùng/lặp lại`
+                  : `Tăng số lượng (+${addQty} ${unit})`,
                 actor,
                 detail: incNote
               },
@@ -2096,22 +2104,54 @@ export function AssetProvider({ children }) {
           prevQty: oldQty,
           newQty: nextQty,
           reasonType: 'Tăng bổ sung',
-          noteText: incNote,
+          subReason: cleanSubReason,
+          syncBookQty: isDuplicateAdjust,
+          suppressC53Note: isDuplicateAdjust,
+          noteText: isDuplicateAdjust ? '' : incNote,
           actor,
           createdAt: Date.now()
         }
       ]);
 
       flashAssetHighlight([assetId]);
-      showToast(`Đã tăng số lượng lên ${nextQty} ${unit} (Chênh lệch +${addQty} trên Form C53-HD)`, 'success', { title: 'Cập nhật số lượng' });
+      showToast(
+        isDuplicateAdjust
+          ? `Đã tăng số lượng lên ${nextQty} ${unit} (Trùng/lặp lại — Sổ KT = Kiểm kê, không ghi chú C53)`
+          : `Đã tăng số lượng lên ${nextQty} ${unit} (Chênh lệch +${addQty} trên Form C53-HD)`,
+        'success',
+        { title: 'Cập nhật số lượng' }
+      );
       addAuditLog('Tăng số lượng tài sản', `${existing.name} (${existing.code})`, incNote);
-      return { reasonType };
+      return { reasonType, subReason: cleanSubReason };
     }
 
     if (reasonType === 'Hủy / Giảm') {
       const redQty = Math.min(reqQty, oldQty);
       const remainQty = oldQty - redQty;
-      const redNote = `Giảm ${redQty} ${unit} (${dateVN})${cleanText(note) ? `: ${cleanText(note)}` : ''}`;
+      const cleanSubReason = cleanText(subReason);
+      const isDuplicateReduce = cleanSubReason === 'Trùng/lặp lại';
+
+      if (isDuplicateReduce && remainQty <= 0) {
+        setAssets(prev => prev.filter(a => a.id !== assetId));
+        setC53Events(prev => prev.filter(ev => ev.assetId !== assetId && (!srcPlacementId || ev.placementId !== srcPlacementId)));
+        showToast(
+          `Đã xóa "${existing.name}" (${existing.code}) khỏi danh sách (Lý do: Trùng/lặp lại)`,
+          'success',
+          { title: 'Đã xóa tài sản trùng' }
+        );
+        addAuditLog(
+          'Xóa tài sản (Trùng/lặp lại)',
+          `${existing.name} (${existing.code})`,
+          `Xóa toàn bộ ${oldQty} ${unit} khỏi danh sách (${dateVN})${cleanText(note) ? ` • ${cleanText(note)}` : ''}`
+        );
+        return { reasonType, subReason: cleanSubReason, deleted: true };
+      }
+
+      const redNote = isDuplicateReduce
+        ? `Giảm ${redQty} ${unit} (${dateVN}) - Trùng/lặp lại${cleanText(note) ? `: ${cleanText(note)}` : ''}`
+        : cleanSubReason === 'Hư'
+          ? `Giảm ${redQty} ${unit} (${dateVN}): Hư${cleanText(note) ? ` - ${cleanText(note)}` : ''}`
+          : `Giảm ${redQty} ${unit} (${dateVN})${cleanText(note) ? `: ${cleanText(note)}` : ''}`;
 
       if (remainQty <= 0) {
         setAssets(prev => prev.map(a => {
@@ -2126,7 +2166,7 @@ export function AssetProvider({ children }) {
                 {
                   id: `h-${Date.now()}-red`,
                   date: effDate,
-                  action: 'Ghi giảm tài sản',
+                  action: cleanSubReason === 'Hư' ? 'Ghi giảm tài sản (Hư)' : 'Ghi giảm tài sản',
                   actor,
                   detail: redNote
                 },
@@ -2149,7 +2189,9 @@ export function AssetProvider({ children }) {
                 {
                   id: `h-${Date.now()}-red`,
                   date: effDate,
-                  action: `Giảm số lượng (${redQty}/${oldQty} ${unit})`,
+                  action: isDuplicateReduce
+                    ? `Giảm số lượng (${redQty}/${oldQty} ${unit}) - Trùng/lặp lại`
+                    : `Giảm số lượng (${redQty}/${oldQty} ${unit})`,
                   actor,
                   detail: `${redNote}. Còn lại: ${remainQty} ${unit}.`
                 },
@@ -2179,16 +2221,25 @@ export function AssetProvider({ children }) {
           prevQty: oldQty,
           newQty: remainQty,
           reasonType: 'Hủy / Giảm',
-          noteText: redNote,
+          subReason: cleanSubReason,
+          syncBookQty: isDuplicateReduce,
+          suppressC53Note: isDuplicateReduce,
+          noteText: isDuplicateReduce ? '' : redNote,
           actor,
           createdAt: Date.now()
         }
       ]);
 
       flashAssetHighlight([assetId]);
-      showToast(`Đã ghi giảm ${redQty} ${unit} & lưu lý do vào cột Ghi chú trên Form C53-HD`, 'success', { title: 'Đã ghi giảm tài sản' });
+      showToast(
+        isDuplicateReduce
+          ? `Đã giảm ${redQty} ${unit} do Trùng/lặp lại (Sổ KT = Kiểm kê = ${remainQty} ${unit})`
+          : `Đã ghi giảm ${redQty} ${unit} & lưu lý do vào cột Ghi chú trên Form C53-HD`,
+        'success',
+        { title: 'Đã ghi giảm tài sản' }
+      );
       addAuditLog('Ghi giảm tài sản', `${existing.name} (${existing.code})`, redNote);
-      return { reasonType };
+      return { reasonType, subReason: cleanSubReason };
     }
 
     return null;
@@ -2206,7 +2257,12 @@ export function AssetProvider({ children }) {
     const deptChanged =
       updatedFields.departmentId !== undefined &&
       cleanText(updatedFields.departmentId).toLowerCase() !== cleanText(existing.departmentId).toLowerCase();
+    const nextCategory = canonicalAssetCategory(
+      updatedFields.assetCategory !== undefined ? updatedFields.assetCategory : existing.assetCategory
+    );
+    const isNextFreqTransfer = nextCategory === 'Tài sản hay điều chuyển';
     const locChanged =
+      !isNextFreqTransfer &&
       updatedFields.locationPath !== undefined &&
       cleanText(updatedFields.locationPath).toLowerCase() !== cleanText(existing.locationPath).toLowerCase();
 

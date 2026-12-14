@@ -5,7 +5,7 @@ import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { formatVND } from '../utils/formatters';
 import { ConditionBadge, StatusBadge } from '../components/common/Badge';
-import { cleanText, sortDepartments, getDepartmentAssetCount, isKhoaDepartment } from '../utils/normalize';
+import { cleanText, sortDepartments, getDepartmentAssetCount, isKhoaDepartment, getAssetDisplayLocation } from '../utils/normalize';
 import { isAssetActiveInCatalog, matchesDepartment } from '../utils/c53LedgerHelper';
 import {
   FolderTree, Building2, Users, MapPin, Phone, Boxes,
@@ -612,7 +612,7 @@ export default function DepartmentTree({ setActiveTab }) {
                               <div style={{ fontWeight: 600, color: '#0f172a' }}>{asset.name}</div>
                               <div style={{ fontSize: '0.725rem', color: '#64748b' }}>{asset.brand ? `${asset.brand} • ` : ''}{asset.type}</div>
                             </td>
-                            <td style={{ fontSize: '0.8rem', color: '#475569' }}>{asset.locationPath}</td>
+                            <td style={{ fontSize: '0.8rem', color: '#475569' }}>{getAssetDisplayLocation(asset) || '---'}</td>
                             <td><div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{asset.currentUser}</div></td>
                             <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatVND(asset.cost)}</td>
                             <td style={{ textAlign: 'center' }}><ConditionBadge condition={asset.condition} /></td>

@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import Modal from '../components/common/Modal';
 import { ConditionBadge, StatusBadge, AssetCategoryBadge } from '../components/common/Badge';
 import { formatVND } from '../utils/formatters';
+import { getAssetDisplayLocation } from '../utils/normalize';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -242,7 +243,7 @@ export default function AssetDetailModal({ isOpen, onClose, asset, onOpenQR }) {
               </div>
               <div>
                 <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Vị trí vật lý cụ thể:</span>
-                <div style={{ fontWeight: 600, color: '#2563eb' }}>{asset.locationPath}</div>
+                <div style={{ fontWeight: 600, color: '#2563eb' }}>{getAssetDisplayLocation(asset) || '---'}</div>
               </div>
               <div>
                 <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Người chịu trách nhiệm:</span>

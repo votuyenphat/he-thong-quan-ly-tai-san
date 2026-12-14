@@ -4,7 +4,7 @@ import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { generateTransferCode, formatDate } from '../utils/formatters';
 import { printElement } from '../utils/printHelpers';
-import { cleanText, canonicalStatus } from '../utils/normalize';
+import { cleanText, canonicalStatus, isFrequentlyTransferredCategory, getAssetDisplayLocation } from '../utils/normalize';
 import { getTodayISO, isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 import Modal from '../components/common/Modal';
 import LocationTreeSelector from '../components/common/LocationTreeSelector';
@@ -91,7 +91,8 @@ export default function AssetTransfer() {
           unit: asset.unit || 'cái',
           departmentId: asset.departmentId,
           departmentName: asset.departmentName,
-          fromLocation: asset.locationPath || 'Chưa phân vị trí',
+          assetCategory: asset.assetCategory || '',
+          fromLocation: getAssetDisplayLocation(asset) || 'Chưa phân vị trí',
           fromUser: asset.currentUser || asset.responsiblePerson || '',
           condition: asset.condition || 'Tốt',
           brand: asset.brand || ''
@@ -152,7 +153,10 @@ export default function AssetTransfer() {
       alert('Vui lòng tìm kiếm và chọn ít nhất 1 tài sản cần điều chuyển!');
       return;
     }
-    if (!toLocation.trim()) {
+    const allSelectedAreFreqTransfer =
+      selectedItems.length > 0 &&
+      selectedItems.every(i => isFrequentlyTransferredCategory(i.assetCategory));
+    if (!allSelectedAreFreqTransfer && !toLocation.trim()) {
       alert('Vui lòng chọn hoặc nhập vị trí phòng ốc mới chi tiết!');
       return;
     }
@@ -562,7 +566,9 @@ export default function AssetTransfer() {
                               </span>
                               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: '0.75rem', color: '#64748b' }}>
                                 <span>🏢 {a.departmentName || 'Chưa gán đơn vị'}</span>
-                                <span>📍 {a.locationPath || 'Chưa xếp'}</span>
+                                {!isFrequentlyTransferredCategory(a) && (
+                                  <span>📍 {a.locationPath || 'Chưa xếp'}</span>
+                                )}
                                 <span>👤 {a.currentUser || a.responsiblePerson || 'N/A'}</span>
                               </div>
                             </div>
@@ -777,13 +783,30 @@ export default function AssetTransfer() {
               </div>
             </div>
 
-            <LocationTreeSelector
-              value={toLocation}
-              onChange={setToLocation}
-              required
-              label="Vị trí phòng ốc mới chi tiết (*)"
-              placeholder="VD: Cơ sở 1 > Khu B > Tầng 2 > Giảng đường B2.01"
-            />
+            {selectedItems.length > 0 && selectedItems.every(i => isFrequentlyTransferredCategory(i.assetCategory)) ? (
+              <div className="form-group">
+                <label className="form-label">Vị trí phòng ốc mới</label>
+                <div style={{
+                  padding: '9px 12px',
+                  borderRadius: 6,
+                  background: '#f5f3ff',
+                  border: '1px solid #ddd6fe',
+                  color: '#5b21b6',
+                  fontWeight: 600,
+                  fontSize: '0.85rem'
+                }}>
+                  {targetToDept?.name || 'Theo Phòng/Ban tiếp nhận'} (Tài sản hay điều chuyển không cố định vị trí phòng)
+                </div>
+              </div>
+            ) : (
+              <LocationTreeSelector
+                value={toLocation}
+                onChange={setToLocation}
+                required
+                label="Vị trí phòng ốc mới chi tiết (*)"
+                placeholder="VD: Cơ sở 1 > Khu B > Tầng 2 > Giảng đường B2.01"
+              />
+            )}
 
             <div className="form-grid-2">
               <div className="form-group">

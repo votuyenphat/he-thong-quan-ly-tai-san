@@ -4,7 +4,7 @@
 
 import schoolLogoUrl from '../assets/logo.png';
 import { formatVND } from './formatters.js';
-import { cleanText, canonicalCondition, canonicalStatus, canonicalAssetCategory, UNCLASSIFIED_CATEGORY_LABEL } from './normalize.js';
+import { cleanText, canonicalCondition, canonicalStatus, canonicalAssetCategory, getAssetDisplayLocation, UNCLASSIFIED_CATEGORY_LABEL } from './normalize.js';
 import { getActiveTransferOriginInfo, formatDateVN } from './c53LedgerHelper.js';
 
 let cachedLogoPromise = null;
@@ -117,7 +117,7 @@ export async function generateAssetCardImageDataUrl(asset, options = {}) {
   const lifespanText = asset.lifespanYears ? `${asset.lifespanYears} năm` : 'Vô hạn (Không giới hạn)';
   const fundingSource = cleanText(asset.fundingSource) || '---';
   const deptName = cleanText(asset.departmentName) || '---';
-  const locationPath = cleanText(asset.locationPath) || '---';
+  const locationPath = getAssetDisplayLocation(asset) || '---';
   const responsiblePerson = cleanText(asset.responsiblePerson) || '---';
   const currentUser = cleanText(asset.currentUser) || '---';
   const condition = canonicalCondition(asset.condition) || cleanText(asset.condition) || 'Tốt';

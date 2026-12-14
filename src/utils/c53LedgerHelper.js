@@ -317,12 +317,12 @@ export function computeDepartmentC53Form({
       return evYear === targetYear;
     });
 
-    // Số lượng nhận điều chuyển đến (TRANSFER_IN) trong năm `targetYear`
-    // được cộng vào Theo sổ kế toán để Sổ kế toán = Kiểm kê (Chênh lệch = 0).
+    // Số lượng nhận điều chuyển đến (TRANSFER_IN) hoặc điều chỉnh cân bằng sổ sách (syncBookQty, VD: Trùng/lặp lại)
+    // trong năm `targetYear` được cộng/trừ vào Theo sổ kế toán để Sổ kế toán = Kiểm kê (Chênh lệch = 0).
     // Riêng tài sản nhập mới (ADD) giữ Theo sổ kế toán = 0 trong năm nhập để Chênh lệch = +SL nhập;
     // sang năm Y + 1 sẽ tự động chuyển sang Theo sổ kế toán (Chênh lệch = 0).
     const additionsToBookInYear = eventsInYear
-      .filter(ev => ev.type === 'TRANSFER_IN')
+      .filter(ev => ev.type === 'TRANSFER_IN' || ev.syncBookQty === true)
       .reduce((sum, ev) => sum + (Number(ev.deltaQty) || 0), 0);
 
     const bookQty = Math.max(0, endPrevYearQty + additionsToBookInYear);
@@ -343,7 +343,7 @@ export function computeDepartmentC53Form({
 
     // Tổng hợp cột GHI CHÚ: mặc định để trống, chỉ hiển thị khi có chỉnh sửa / biến động trong năm `targetYear` hoặc ghi chú thủ công trên Form
     const reasonNotesInYear = eventsInYear
-      .filter(ev => ev.type !== 'ADD' && cleanText(ev.noteText))
+      .filter(ev => ev.type !== 'ADD' && !ev.suppressC53Note && cleanText(ev.noteText))
       .map(ev => cleanText(ev.noteText));
 
     const autoCombinedNote = reasonNotesInYear.join('; ');
@@ -364,7 +364,7 @@ export function computeDepartmentC53Form({
     // - Tài sản mới trong năm (ADD)
     // - Hoặc có biến động / chỉnh sửa trong năm (điều chuyển, thanh lý, thu hồi, tăng/giảm SL, chỉnh sửa thông tin)
     // - Hoặc có chênh lệch != 0
-    const hasNewOrMovementInYear = eventsInYear.length > 0;
+    const hasNewOrMovementInYear = eventsInYear.some(ev => !ev.suppressC53Note);
     const isHighlighted = diffQty !== 0 || hasNewOrMovementInYear;
 
     // Cột MÃ SỐ TSCĐ trên Biên bản kiểm kê C53-HD để trống theo mẫu

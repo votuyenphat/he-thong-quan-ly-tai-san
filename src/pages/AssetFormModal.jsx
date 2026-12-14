@@ -8,7 +8,7 @@ import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { Save, Calendar, AlertCircle } from 'lucide-react';
 import { formatVND } from '../utils/formatters';
-import { canonicalStatus, canonicalCondition, canonicalAssetCategory, ASSET_CATEGORIES, cleanText, resolveValidYear } from '../utils/normalize';
+import { canonicalStatus, canonicalCondition, canonicalAssetCategory, isFrequentlyTransferredCategory, ASSET_CATEGORIES, cleanText, resolveValidYear } from '../utils/normalize';
 import { getTodayISO } from '../utils/c53LedgerHelper';
 
 export default function AssetFormModal({ isOpen, onClose, asset }) {
@@ -143,8 +143,10 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
     const expYear = resolveValidYear(formData.exportYear) || impYear || null;
     const c53UseYearVal = resolveValidYear(formData.c53UseYear);
 
+    const isFreqTransfer = isFrequentlyTransferredCategory(formData.assetCategory);
     const normalizedFields = {
       ...formData,
+      locationPath: isFreqTransfer ? '' : cleanText(formData.locationPath),
       unit: formData.unit?.trim() || 'Cái',
       cost: Number(formData.cost) || 0,
       lifespanYears: lifespanVal,
@@ -163,7 +165,7 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
           setErrorMsg('Vui lòng chọn Phòng/Khoa tiếp nhận khi điều chuyển!');
           return;
         }
-        if (!cleanText(toLocation)) {
+        if (!isFreqTransfer && !cleanText(toLocation)) {
           setErrorMsg('Vui lòng chọn nhánh vị trí điều chuyển đến!');
           return;
         }
@@ -176,7 +178,7 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
         updateDate,
         toDepartmentId: toDeptId,
         toDepartmentName: targetToDept?.name || '',
-        toLocation: cleanText(toLocation),
+        toLocation: isFreqTransfer ? '' : cleanText(toLocation),
         receiver: cleanText(receiver),
         note: cleanText(changeReasonNote),
         updatedFields: normalizedFields
@@ -331,7 +333,14 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
             <select
               className="form-select"
               value={formData.assetCategory}
-              onChange={e => setFormData(p => ({ ...p, assetCategory: e.target.value }))}
+              onChange={e => {
+                const nextCat = e.target.value;
+                setFormData(p => ({
+                  ...p,
+                  assetCategory: nextCat,
+                  ...(isFrequentlyTransferredCategory(nextCat) ? { locationPath: '' } : {})
+                }));
+              }}
             >
               <option value="">-- Không phân loại (Để trống) --</option>
               {ASSET_CATEGORIES.map(cat => (
@@ -450,14 +459,28 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
                     />
                   </div>
                 </div>
-                <LocationTreeSelector
-                  label="Chọn nhánh vị trí điều chuyển đến (*)"
-                  value={toLocation}
-                  onChange={val => setToLocation(val)}
-                  placeholder="Chọn Cơ sở > Khu > Tầng > Phòng điều chuyển đến..."
-                  required
-                  marginBottom={0}
-                />
+                {isFrequentlyTransferredCategory(formData.assetCategory) ? (
+                  <div style={{
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    background: '#f5f3ff',
+                    border: '1px solid #ddd6fe',
+                    fontSize: '0.82rem',
+                    color: '#5b21b6',
+                    fontWeight: 600
+                  }}>
+                    Vị trí tiếp nhận: {departments.find(d => d.id === toDeptId)?.name || 'Theo Phòng/Khoa tiếp nhận'} (Tài sản hay điều chuyển không gắn vị trí cố định)
+                  </div>
+                ) : (
+                  <LocationTreeSelector
+                    label="Chọn nhánh vị trí điều chuyển đến (*)"
+                    value={toLocation}
+                    onChange={val => setToLocation(val)}
+                    placeholder="Chọn Cơ sở > Khu > Tầng > Phòng điều chuyển đến..."
+                    required
+                    marginBottom={0}
+                  />
+                )}
               </div>
             )}
 
@@ -559,13 +582,38 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
               </select>
             </div>
             <div>
-              <LocationTreeSelector
-                label="Vị trí cụ thể"
-                value={formData.locationPath}
-                onChange={(val) => setFormData(p => ({ ...p, locationPath: val }))}
-                placeholder="VD: Cơ sở 1 > Khu A > Tầng 1 > Phòng 101"
-                marginBottom={0}
-              />
+              {isFrequentlyTransferredCategory(formData.assetCategory) ? (
+                <div>
+                  <label className="form-label">Vị trí cụ thể</label>
+                  <div style={{
+                    minHeight: 38,
+                    padding: '8px 12px',
+                    borderRadius: 6,
+                    background: '#f5f3ff',
+                    border: '1px solid #ddd6fe',
+                    color: '#5b21b6',
+                    fontWeight: 600,
+                    fontSize: '0.86rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8
+                  }}>
+                    <span>{formData.departmentName || 'Theo Phòng/Ban quản lý'}</span>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 500, color: '#7c3aed' }}>
+                      Không cố định vị trí
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <LocationTreeSelector
+                  label="Vị trí cụ thể"
+                  value={formData.locationPath}
+                  onChange={(val) => setFormData(p => ({ ...p, locationPath: val }))}
+                  placeholder="VD: Cơ sở 1 > Khu A > Tầng 1 > Phòng 101"
+                  marginBottom={0}
+                />
+              )}
             </div>
           </div>
         )}

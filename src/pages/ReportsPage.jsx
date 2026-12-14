@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { exportToExcel } from '../utils/exportExcel';
 import { printElement } from '../utils/printHelpers';
 import { formatVND, formatDate } from '../utils/formatters';
-import { cleanText } from '../utils/normalize';
+import { cleanText, getAssetDisplayLocation } from '../utils/normalize';
 import {
   FileSpreadsheet,
   Printer,
@@ -211,7 +211,7 @@ export default function ReportsPage() {
           c1: a.code || '---',
           c2: a.quantity && a.quantity > 1 ? `${a.name} (SL: ${a.quantity} ${a.unit || 'Cái'})` : (a.name || '---'),
           c3: a.departmentName || '---',
-          c4: a.locationPath || '---',
+          c4: getAssetDisplayLocation(a) || '---',
           c5: a.currentUser || 'Chưa bàn giao',
           c6: a.condition || 'Tốt',
           c7: a.status || 'Đang sử dụng',
@@ -263,7 +263,7 @@ export default function ReportsPage() {
           c2: a.name || '---',
           c3: a.code || '---',
           c4: a.departmentName || '---',
-          c5: a.locationPath || '---',
+          c5: getAssetDisplayLocation(a) || '---',
           c6: a.condition || 'Tốt',
           c7: a.status || 'Đang sử dụng',
           num: Number(a.cost) || 0
@@ -272,7 +272,7 @@ export default function ReportsPage() {
       case '4': // Theo vị trí
         return filteredAssets.map((a, i) => ({
           stt: i + 1,
-          c1: a.locationPath || 'Chưa phân vị trí',
+          c1: getAssetDisplayLocation(a) || 'Chưa phân vị trí',
           c2: a.name || '---',
           c3: a.code || '---',
           c4: a.departmentName || '---',
@@ -369,7 +369,7 @@ export default function ReportsPage() {
           c1: a.code || '---',
           c2: a.name || '---',
           c3: a.brand || '---',
-          c4: a.locationPath || 'Kho Tổng',
+          c4: getAssetDisplayLocation(a) || 'Kho Tổng',
           c5: a.currentUser || 'Thủ kho quản lý',
           c6: a.condition || 'Tốt',
           c7: a.status || 'Lưu kho',
@@ -387,7 +387,7 @@ export default function ReportsPage() {
           c1: a.code || '---',
           c2: a.name || '---',
           c3: a.departmentName || '---',
-          c4: a.locationPath || '---',
+          c4: getAssetDisplayLocation(a) || '---',
           c5: a.currentUser || '---',
           c6: a.condition || 'Cần kiểm tra',
           c7: a.status || 'Sự cố',
@@ -463,7 +463,7 @@ export default function ReportsPage() {
           c1: a.code || '---',
           c2: a.name || '---',
           c3: a.departmentName || '---',
-          c4: a.locationPath || '---',
+          c4: getAssetDisplayLocation(a) || '---',
           c5: a.technicalSpecs || 'Cấu hình cũ, không rõ thông số',
           c6: a.condition || '---',
           c7: a.obsoleteReason || (a.trainingSuitability || 'Lạc hậu / Không phù hợp đào tạo'),
