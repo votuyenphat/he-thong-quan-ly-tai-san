@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { generateTransferCode, formatDate } from '../utils/formatters';
 import { printElement } from '../utils/printHelpers';
 import { cleanText, canonicalStatus, isFrequentlyTransferredCategory, getAssetDisplayLocation } from '../utils/normalize';
+import { inferDepartmentLocationPath } from '../utils/locationTreeHelper';
 import { getTodayISO, isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 import Modal from '../components/common/Modal';
 import LocationTreeSelector from '../components/common/LocationTreeSelector';
@@ -27,7 +28,7 @@ import {
 } from 'lucide-react';
 
 export default function AssetTransfer() {
-  const { assets, departments, transfers, createTransfer, approveTransfer, deleteTransfer } = useAssets();
+  const { assets, locations, departments, transfers, createTransfer, approveTransfer, deleteTransfer } = useAssets();
   const { permissions, currentUser } = useAuth();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -171,6 +172,10 @@ export default function AssetTransfer() {
       ? primary.assetCode 
       : `${primary.assetCode} (+${selectedItems.length - 1})`;
 
+    const resolvedToLocation = allSelectedAreFreqTransfer
+      ? (cleanText(toLocation) || inferDepartmentLocationPath(targetToDept?.name || '', assets, locations))
+      : cleanText(toLocation);
+
     const newTransfer = {
       code,
       assetId: primary.assetId,
@@ -184,7 +189,7 @@ export default function AssetTransfer() {
       fromLocation: primary.fromLocation,
       toDepartmentId: targetToDept?.id || '',
       toDepartmentName: targetToDept?.name || '',
-      toLocation: cleanText(toLocation),
+      toLocation: resolvedToLocation,
       sender: primary.fromUser || currentUser?.name || 'Cán bộ bàn giao',
       receiver: receiver.trim() || 'Cán bộ tiếp nhận',
       reason: reason.trim() || 'Điều chuyển vị trí công tác phục vụ đào tạo',

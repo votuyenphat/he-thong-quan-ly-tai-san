@@ -15,7 +15,7 @@ import {
   Shield
 } from 'lucide-react';
 import { cleanText, resolveValidYear, canonicalAssetCategory } from '../utils/normalize';
-import { buildEffectiveLocationTree } from '../utils/locationTreeHelper';
+import { buildEffectiveLocationTree, inferDepartmentLocationPath } from '../utils/locationTreeHelper';
 import { getTodayISO } from '../utils/c53LedgerHelper';
 import {
   buildInboundSchema,
@@ -182,7 +182,7 @@ export default function AssetInbound({ setActiveTab }) {
       qrValue: newCode,
       locationPath:
         canonicalAssetCategory(formData.assetCategory) === 'Tài sản hay điều chuyển'
-          ? ''
+          ? (String(formData.locationPath ?? '').trim() || inferDepartmentLocationPath(formData.departmentName, assets, locations))
           : String(formData.locationPath ?? '').trim(),
       responsiblePerson: String(formData.responsiblePerson ?? '').trim() || currentUser?.name || '',
       currentUser: String(formData.currentUser ?? '').trim() || String(formData.responsiblePerson ?? '').trim() || currentUser?.name || ''
@@ -314,10 +314,7 @@ export default function AssetInbound({ setActiveTab }) {
               const nextVal = e.target.value;
               setFormData(prev => ({
                 ...prev,
-                [field.key]: nextVal,
-                ...(field.key === 'assetCategory' && canonicalAssetCategory(nextVal) === 'Tài sản hay điều chuyển'
-                  ? { locationPath: '' }
-                  : {})
+                [field.key]: nextVal
               }));
             }}
             required={Boolean(field.required)}
@@ -422,10 +419,7 @@ export default function AssetInbound({ setActiveTab }) {
               const nextVal = e.target.value;
               setFormData(prev => ({
                 ...prev,
-                [field.key]: nextVal,
-                ...(field.key === 'assetCategory' && canonicalAssetCategory(nextVal) === 'Tài sản hay điều chuyển'
-                  ? { locationPath: '' }
-                  : {})
+                [field.key]: nextVal
               }));
             }}
             required={Boolean(field.required)}
@@ -456,10 +450,7 @@ export default function AssetInbound({ setActiveTab }) {
               const nextVal = e.target.value;
               setFormData(prev => ({
                 ...prev,
-                [field.key]: nextVal,
-                ...(field.key === 'assetCategory' && canonicalAssetCategory(nextVal) === 'Tài sản hay điều chuyển'
-                  ? { locationPath: '' }
-                  : {})
+                [field.key]: nextVal
               }));
             }}
             required={Boolean(field.required)}

@@ -21,7 +21,8 @@ import {
 import {
   isAssetAtLocation,
   isUnassignedLocationPath,
-  parseLocationParts
+  parseLocationParts,
+  inferDepartmentLocationPath
 } from '../utils/locationTreeHelper';
 import {
   Search,
@@ -83,6 +84,7 @@ import {
 export default function AssetList({ setActiveTab }) {
   const {
     assets = [],
+    locations = [],
     highlightedAssetIds = [],
     departments = [],
     transfers = [],
@@ -686,13 +688,16 @@ export default function AssetList({ setActiveTab }) {
     }
 
     const toDeptObj = departments.find(d => d.id === deleteToDeptId);
+    const resolvedDeleteToLoc = isFrequentlyTransferredCategory(deleteConfirm)
+      ? (cleanText(deleteToLocation) || inferDepartmentLocationPath(toDeptObj?.name || '', assets, locations))
+      : cleanText(deleteToLocation);
     deleteAsset(deleteConfirm.id, {
       reasonType: deleteReasonType,
       changeQty: Math.max(1, Number(deleteConfirm.quantity) || 1),
       updateDate: deleteDate,
       toDepartmentId: deleteToDeptId,
       toDepartmentName: toDeptObj?.name || '',
-      toLocation: isFrequentlyTransferredCategory(deleteConfirm) ? '' : cleanText(deleteToLocation),
+      toLocation: resolvedDeleteToLoc,
       receiver: toDeptObj?.manager || '',
       note: cleanText(deleteNote)
     });

@@ -11,6 +11,7 @@ import { getTodayISO, formatDateVN } from '../utils/c53LedgerHelper';
 import { formatShortLocation } from '../utils/inventorySlipHelper';
 import { generateAssetCode, formatVND } from '../utils/formatters';
 import { cleanText, resolveValidYear, canonicalAssetCategory, isFrequentlyTransferredCategory, ASSET_CATEGORIES } from '../utils/normalize';
+import { inferDepartmentLocationPath } from '../utils/locationTreeHelper';
 import {
   ArrowLeftRight,
   RotateCcw,
@@ -40,6 +41,7 @@ const REASON_OPTIONS = [
 export default function AssetChangeModal({ isOpen, onClose, asset, initialReason = 'Điều chuyển' }) {
   const {
     assets,
+    locations,
     departments,
     applyAssetMovement,
     addAsset,
@@ -375,7 +377,9 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
         updateDate,
         departmentId: resolvedDeptId,
         departmentName: resolvedDeptName,
-        locationPath: isNewAssetFreqTransfer ? '' : cleanText(newAssetForm.locationPath),
+        locationPath: isNewAssetFreqTransfer
+          ? (cleanText(newAssetForm.locationPath) || inferDepartmentLocationPath(resolvedDeptName, assets, locations))
+          : cleanText(newAssetForm.locationPath),
         responsiblePerson: resolvedResp,
         currentUser: resolvedUser,
         condition: cleanText(newAssetForm.condition) || conditionOptions[0] || 'Tốt',
@@ -401,6 +405,10 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
       }
     }
 
+    const resolvedMoveLocation = isFrequentlyTransferredCategory(asset)
+      ? (cleanText(toLocation) || inferDepartmentLocationPath(selectedToDept?.name || '', assets, locations))
+      : cleanText(toLocation);
+
     applyAssetMovement({
       assetId: asset.id,
       reasonType,
@@ -409,7 +417,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
       updateDate,
       toDepartmentId: toDeptId,
       toDepartmentName: selectedToDept?.name || '',
-      toLocation: isFrequentlyTransferredCategory(asset) ? '' : cleanText(toLocation),
+      toLocation: resolvedMoveLocation,
       receiver: cleanText(receiver),
       liquidationMethod,
       note: cleanText(note)
@@ -699,8 +707,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                     const nextCat = e.target.value;
                     setNewAssetForm(prev => ({
                       ...prev,
-                      assetCategory: nextCat,
-                      ...(isFrequentlyTransferredCategory(nextCat) ? { locationPath: '' } : {})
+                      assetCategory: nextCat
                     }));
                   }}
                 >

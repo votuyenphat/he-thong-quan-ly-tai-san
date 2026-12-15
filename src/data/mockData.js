@@ -196,7 +196,7 @@ export const INITIAL_ASSETS = [
     lifespanYears: 5,
     departmentId: 'dept-hcqt',
     departmentName: 'Phòng Quản trị - Thiết bị',
-    locationPath: '',
+    locationPath: 'Cơ sở 1 (Trụ sở chính) > Tòa nhà A - Khu Giảng đường > Tầng 1 > Phòng A101 - Giảng đường đa năng',
     responsiblePerson: 'Võ Tuyền Phát',
     currentUser: 'Giảng viên phụ trách phòng A101',
     condition: 'Hỏng nhẹ',

@@ -3,6 +3,7 @@ import {
   removeVietnameseDiacritics,
   canonicalCondition,
   canonicalStatus,
+  isFrequentlyTransferredCategory,
   getFloorSortKey,
   sortLocationNodes,
   deduplicateAndMergeLocationTree
@@ -202,6 +203,79 @@ export function buildEffectiveLocationTree(locations, assets) {
 }
 
 /**
+ * Suy luận đường dẫn vị trí đại diện cho 1 Phòng/Khoa từ danh sách tài sản hiện có hoặc cây vị trí
+ * (Dùng để gắn vị trí phòng/khoa cho "Tài sản hay điều chuyển" mà không đẩy vào "Chưa phân vị trí")
+ */
+export function inferDepartmentLocationPath(departmentName, assets = [], locations = []) {
+  const deptClean = cleanText(departmentName);
+  if (!deptClean) return '';
+  const deptLower = deptClean.toLowerCase();
+  const deptNoDau = removeVietnameseDiacritics(deptLower);
+
+  const pathCounts = new Map();
+  let exactRoomMatch = '';
+
+  const list = Array.isArray(assets) ? assets : [];
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    if (!a || !isAssetActiveInCatalog(a)) continue;
+    const aDept = cleanText(a.departmentName).toLowerCase();
+    if (aDept !== deptLower) continue;
+    if (isUnassignedLocationPath(a.locationPath)) continue;
+    const parts = parseLocationParts(a.locationPath);
+    if (parts.length === 0) continue;
+    const full = parts.join(' > ');
+    pathCounts.set(full, (pathCounts.get(full) || 0) + 1);
+
+    if (!exactRoomMatch) {
+      const leafLower = parts[parts.length - 1].toLowerCase();
+      const leafNoDau = removeVietnameseDiacritics(leafLower);
+      if (leafLower === deptLower || leafNoDau === deptNoDau || leafLower.includes(deptLower) || deptLower.includes(leafLower)) {
+        exactRoomMatch = full;
+      }
+    }
+  }
+
+  if (exactRoomMatch) return exactRoomMatch;
+
+  if (pathCounts.size > 0) {
+    let bestPath = '';
+    let bestCount = -1;
+    for (const [p, cnt] of pathCounts.entries()) {
+      if (cnt > bestCount) {
+        bestCount = cnt;
+        bestPath = p;
+      }
+    }
+    if (bestPath) return bestPath;
+  }
+
+  // Dự phòng: tìm node trên cây vị trí có tên trùng với tên Phòng/Khoa
+  let matchedTreePath = '';
+  const walkTree = (nodes, parentPath = '') => {
+    if (!Array.isArray(nodes) || matchedTreePath) return;
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (!node?.name) continue;
+      const fullPath = parentPath ? `${parentPath} > ${node.name}` : node.name;
+      const nLower = cleanText(node.name).toLowerCase();
+      const nNoDau = removeVietnameseDiacritics(nLower);
+      if (nLower === deptLower || nNoDau === deptNoDau) {
+        matchedTreePath = fullPath;
+        return;
+      }
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        walkTree(node.children, fullPath);
+        if (matchedTreePath) return;
+      }
+    }
+  };
+  walkTree(locations);
+
+  return matchedTreePath;
+}
+
+/**
  * Xây dựng chỉ mục vị trí & tìm kiếm cho toàn bộ tài sản trong 1 lần duyệt duy nhất O(N).
  * Giúp việc đếm số lượng tài sản trên từng node và lọc danh sách tài sản tại mọi cấp đạt tốc độ O(1).
  */
@@ -211,7 +285,18 @@ export function buildLocationAssetIndex(assets) {
   const unassignedAssets = [];
   const searchMeta = new WeakMap();
   const list = Array.isArray(assets) ? assets : [];
+  const deptInferredPathCache = new Map();
   let assignedCount = 0;
+
+  const getFreqTransferFallbackParts = (asset) => {
+    const deptKey = cleanText(asset.departmentName).toLowerCase();
+    if (!deptKey) return [];
+    if (!deptInferredPathCache.has(deptKey)) {
+      deptInferredPathCache.set(deptKey, inferDepartmentLocationPath(asset.departmentName, list));
+    }
+    const inferred = deptInferredPathCache.get(deptKey);
+    return inferred ? parseLocationParts(inferred) : [];
+  };
 
   for (let i = 0; i < list.length; i++) {
     const asset = list[i];
@@ -226,15 +311,20 @@ export function buildLocationAssetIndex(assets) {
       deptNameLower: cleanText(asset.departmentName).toLowerCase()
     });
 
-    if (isUnassignedLocationPath(asset.locationPath)) {
-      unassignedAssets.push(asset);
-      continue;
-    }
+    const isFreqTransfer = isFrequentlyTransferredCategory(asset);
+    let parts = isUnassignedLocationPath(asset.locationPath) ? [] : parseLocationParts(asset.locationPath);
 
-    const parts = parseLocationParts(asset.locationPath);
     if (parts.length === 0) {
-      unassignedAssets.push(asset);
-      continue;
+      if (isFreqTransfer) {
+        parts = getFreqTransferFallbackParts(asset);
+        if (parts.length === 0) {
+          // Tài sản hay điều chuyển gắn theo Phòng/Ban nên không đưa vào "Chưa phân vị trí"
+          continue;
+        }
+      } else {
+        unassignedAssets.push(asset);
+        continue;
+      }
     }
 
     assignedCount++;

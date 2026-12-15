@@ -258,10 +258,7 @@ export function sanitizeAsset(asset) {
   const resolvedC53UseYear = resolveValidYear(asset.c53UseYear);
 
   const resolvedAssetCategory = canonicalAssetCategory(asset.assetCategory);
-  const resolvedLocationPath =
-    resolvedAssetCategory === 'Tài sản hay điều chuyển'
-      ? ''
-      : cleanText(asset.locationPath);
+  const resolvedLocationPath = cleanText(asset.locationPath);
 
   const sanitized = {
     ...asset,

@@ -16,6 +16,7 @@ import {
   resolveValidYear
 } from './normalize.js';
 import { formatDateVN, getTodayISO } from './c53LedgerHelper.js';
+import { inferDepartmentLocationPath } from './locationTreeHelper.js';
 
 export const DEFAULT_FUNDING_SOURCES = [
   'Ngân sách Nhà nước cấp',
@@ -1069,7 +1070,7 @@ export function parseAndValidateExcelRowsWithSchema({
       departmentName: cleanText(vals.departmentName),
       locationPath:
         canonicalAssetCategory(vals.assetCategory) === 'Tài sản hay điều chuyển'
-          ? ''
+          ? (cleanText(vals.locationPath) || inferDepartmentLocationPath(vals.departmentName, assets))
           : cleanText(vals.locationPath),
       responsiblePerson: cleanText(vals.responsiblePerson),
       currentUser: cleanText(vals.currentUser),

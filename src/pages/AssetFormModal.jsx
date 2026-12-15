@@ -10,9 +10,12 @@ import { Save, Calendar, AlertCircle } from 'lucide-react';
 import { formatVND } from '../utils/formatters';
 import { canonicalStatus, canonicalCondition, canonicalAssetCategory, isFrequentlyTransferredCategory, ASSET_CATEGORIES, cleanText, resolveValidYear } from '../utils/normalize';
 import { getTodayISO } from '../utils/c53LedgerHelper';
+import { inferDepartmentLocationPath } from '../utils/locationTreeHelper';
 
 export default function AssetFormModal({ isOpen, onClose, asset }) {
   const {
+    assets,
+    locations,
     updateAsset,
     applyAssetMovement,
     departments,
@@ -144,9 +147,12 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
     const c53UseYearVal = resolveValidYear(formData.c53UseYear);
 
     const isFreqTransfer = isFrequentlyTransferredCategory(formData.assetCategory);
+    const resolvedLocation = isFreqTransfer
+      ? (cleanText(formData.locationPath) || inferDepartmentLocationPath(formData.departmentName, assets, locations))
+      : cleanText(formData.locationPath);
     const normalizedFields = {
       ...formData,
-      locationPath: isFreqTransfer ? '' : cleanText(formData.locationPath),
+      locationPath: resolvedLocation,
       unit: formData.unit?.trim() || 'Cái',
       cost: Number(formData.cost) || 0,
       lifespanYears: lifespanVal,
@@ -171,6 +177,9 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
         }
       }
       const targetToDept = departments.find(d => d.id === toDeptId);
+      const resolvedToLocation = isFreqTransfer
+        ? (cleanText(toLocation) || inferDepartmentLocationPath(targetToDept?.name || '', assets, locations))
+        : cleanText(toLocation);
       applyAssetMovement({
         assetId: asset.id,
         reasonType: qtyReasonType,
@@ -178,7 +187,7 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
         updateDate,
         toDepartmentId: toDeptId,
         toDepartmentName: targetToDept?.name || '',
-        toLocation: isFreqTransfer ? '' : cleanText(toLocation),
+        toLocation: resolvedToLocation,
         receiver: cleanText(receiver),
         note: cleanText(changeReasonNote),
         updatedFields: normalizedFields
@@ -337,8 +346,7 @@ export default function AssetFormModal({ isOpen, onClose, asset }) {
                 const nextCat = e.target.value;
                 setFormData(p => ({
                   ...p,
-                  assetCategory: nextCat,
-                  ...(isFrequentlyTransferredCategory(nextCat) ? { locationPath: '' } : {})
+                  assetCategory: nextCat
                 }));
               }}
             >

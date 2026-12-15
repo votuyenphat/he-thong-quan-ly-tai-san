@@ -16,6 +16,7 @@ import {
   canonicalStatus,
   canonicalCondition,
   canonicalAssetCategory,
+  isFrequentlyTransferredCategory,
   ASSET_CATEGORIES,
   sanitizeAsset,
   sanitizeAssetList,
@@ -28,7 +29,9 @@ import {
   normalizeLocationPath,
   parseLocationParts,
   inferTargetLocationChange,
-  moveOrRenameNodeInTree
+  moveOrRenameNodeInTree,
+  inferDepartmentLocationPath,
+  isUnassignedLocationPath
 } from '../utils/locationTreeHelper';
 import {
   fetchServerVersion,
@@ -213,11 +216,31 @@ export function AssetProvider({ children }) {
     return Array.from(new Set((raw || []).map(canonicalStatus).filter(Boolean)));
   });
 
-  // Tự động kiểm tra và chuẩn hóa (auto-heal) toàn bộ dữ liệu tài sản (bao gồm điền Năm xuất kho = Năm nhập kho nếu trống)
+  // Tự động kiểm tra và chuẩn hóa (auto-heal) toàn bộ dữ liệu tài sản (bao gồm điền Năm xuất kho = Năm nhập kho nếu trống
+  // và khôi phục vị trí Phòng/Khoa cho "Tài sản hay điều chuyển" nếu bị trống)
   useEffect(() => {
     let hasDirtyData = false;
+    const eventLocByAssetId = new Map();
+    if (Array.isArray(c53Events)) {
+      for (let i = c53Events.length - 1; i >= 0; i--) {
+        const ev = c53Events[i];
+        if (!ev?.assetId || eventLocByAssetId.has(ev.assetId)) continue;
+        if (!isUnassignedLocationPath(ev.locationPath)) {
+          eventLocByAssetId.set(ev.assetId, cleanText(ev.locationPath));
+        }
+      }
+    }
+
     const healed = assets.map(a => {
-      const clean = sanitizeAsset(a);
+      let clean = sanitizeAsset(a);
+      if (isFrequentlyTransferredCategory(clean) && isUnassignedLocationPath(clean.locationPath)) {
+        const recovered =
+          eventLocByAssetId.get(clean.id) ||
+          inferDepartmentLocationPath(clean.departmentName, assets, locations);
+        if (recovered) {
+          clean = { ...clean, locationPath: recovered };
+        }
+      }
       if (
         clean.exportYear !== a.exportYear ||
         clean.importYear !== a.importYear ||
@@ -239,7 +262,7 @@ export function AssetProvider({ children }) {
       setAssets(healed);
       localStorage.setItem('qlts_assets', JSON.stringify(healed));
     }
-  }, [assets]);
+  }, [assets, c53Events, locations]);
 
   useEffect(() => {
     // Auto-heal duplicate locations in localStorage
@@ -2268,17 +2291,26 @@ export function AssetProvider({ children }) {
 
     // Nếu người dùng đổi Phòng/Ban hoặc Vị trí trực tiếp trong khung sửa tài sản -> tự động đồng bộ như Điều chuyển
     if (deptChanged || locChanged) {
+      const resolvedDestDeptName = updatedFields.departmentName ?? existing.departmentName;
+      const rawDestLoc = updatedFields.locationPath ?? existing.locationPath;
+      const resolvedDestLoc =
+        isNextFreqTransfer && isUnassignedLocationPath(rawDestLoc)
+          ? inferDepartmentLocationPath(resolvedDestDeptName, assets, locations)
+          : rawDestLoc;
       return applyAssetMovement({
         assetId: id,
         reasonType: 'Điều chuyển',
         changeQty: Math.max(1, Number(existing.quantity) || 1),
         updateDate: effDate,
         toDepartmentId: updatedFields.departmentId ?? existing.departmentId,
-        toDepartmentName: updatedFields.departmentName ?? existing.departmentName,
-        toLocation: updatedFields.locationPath ?? existing.locationPath,
+        toDepartmentName: resolvedDestDeptName,
+        toLocation: resolvedDestLoc,
         receiver: updatedFields.currentUser ?? existing.currentUser,
         note: cleanText(updatedFields.changeReasonNote) || 'Chuyển vị trí từ Danh mục tài sản',
-        updatedFields
+        updatedFields: {
+          ...updatedFields,
+          locationPath: resolvedDestLoc
+        }
       });
     }
 
