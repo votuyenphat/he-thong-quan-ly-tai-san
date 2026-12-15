@@ -12,9 +12,12 @@ import {
   cleanText,
   canonicalStatus,
   canonicalCondition,
-  isFrequentlyTransferredCategory
+  isFrequentlyTransferredCategory,
+  sortAssetsAlphabetically
 } from '../utils/normalize';
 import { isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
+import SharedFilterBar from '../components/common/SharedFilterBar';
+import { matchesSharedAssetFilter } from '../utils/sharedFilterHelper';
 
 import {
   MapPin, Building,
@@ -691,6 +694,10 @@ export default function LocationTree() {
     locations,
     setLocations,
     assets,
+    departments = [],
+    sharedFilters,
+    updateSharedFilter,
+    movementFlagsByAssetId,
     addLocation,
     updateLocation,
     deleteLocation,
@@ -730,21 +737,109 @@ export default function LocationTree() {
     );
   }, [permissions?.isSuperAdmin, userDeptLower, locationIndex]);
 
-  // Selected location state
-  const [selectedLocation, setSelectedLocation] = useState({
-    type: 'ALL',
-    name: 'Toàn bộ địa bàn đơn vị',
-    fullPath: 'Tất cả vị trí',
-    label: 'Toàn đơn vị'
+  // Selected location synced from sharedFilters (giữ nguyên khi chuyển trang)
+  const selectedLocation = useMemo(() => {
+    const sharedLoc = sharedFilters?.location || 'ALL';
+    const sharedCampus = sharedFilters?.campus || 'ALL';
+
+    if (sharedLoc === 'UNASSIGNED') {
+      return {
+        type: 'UNASSIGNED',
+        name: 'Chưa phân bổ vị trí cụ thể',
+        fullPath: 'Chưa phân vị trí',
+        label: 'Chưa phân bổ'
+      };
+    }
+
+    const targetRaw = sharedLoc !== 'ALL' ? sharedLoc : (sharedCampus !== 'ALL' ? sharedCampus : '');
+    if (targetRaw) {
+      const targetNorm = normalizeLocationPath(targetRaw);
+      const findNodeInTree = (nodes, parentPath = '', depth = 0) => {
+        for (const n of nodes || []) {
+          const fp = parentPath ? `${parentPath} > ${n.name}` : n.name;
+          if (normalizeLocationPath(fp) === targetNorm) {
+            return { node: n, fullPath: fp, depth };
+          }
+          if (n.children && n.children.length > 0) {
+            const sub = findNodeInTree(n.children, fp, depth + 1);
+            if (sub) return sub;
+          }
+        }
+        return null;
+      };
+      const found = findNodeInTree(effectiveTree);
+      if (found) {
+        const levelInfo = LEVEL_TYPES[found.depth] || LEVEL_TYPES[3];
+        return {
+          type: 'NODE',
+          id: found.node.id,
+          name: found.node.name,
+          fullPath: found.fullPath,
+          depth: found.depth,
+          label: levelInfo.label
+        };
+      }
+      const parts = parseLocationParts(targetRaw);
+      const depth = Math.max(0, parts.length - 1);
+      const levelInfo = LEVEL_TYPES[depth] || LEVEL_TYPES[3];
+      return {
+        type: 'NODE',
+        id: null,
+        name: parts[parts.length - 1] || targetRaw,
+        fullPath: parts.join(' > ') || targetRaw,
+        depth,
+        label: levelInfo.label
+      };
+    }
+
+    return {
+      type: 'ALL',
+      name: 'Toàn bộ địa bàn đơn vị',
+      fullPath: 'Tất cả vị trí',
+      label: 'Toàn đơn vị'
+    };
+  }, [sharedFilters?.location, sharedFilters?.campus, effectiveTree]);
+
+  const setSelectedLocation = useCallback((nextOrUpdater) => {
+    const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(selectedLocation) : nextOrUpdater;
+    if (!next || next.type === 'ALL') {
+      updateSharedFilter({ location: 'ALL', campus: 'ALL' });
+    } else if (next.type === 'UNASSIGNED') {
+      updateSharedFilter({ location: 'UNASSIGNED', campus: 'ALL' });
+    } else if (next.type === 'NODE' && next.fullPath) {
+      const norm = normalizeLocationPath(next.fullPath);
+      if (next.depth === 0) {
+        updateSharedFilter({ location: norm, campus: next.name });
+      } else {
+        updateSharedFilter({ location: norm, campus: 'ALL' });
+      }
+    }
+  }, [selectedLocation, updateSharedFilter]);
+
+  const [expanded, setExpanded] = useState(() => {
+    const initial = {};
+    const target = sharedFilters?.location !== 'ALL' && sharedFilters?.location !== 'UNASSIGNED'
+      ? sharedFilters?.location
+      : (sharedFilters?.campus !== 'ALL' ? sharedFilters?.campus : '');
+    if (target) {
+      const parts = normalizeLocationPath(target).split(' > ').filter(Boolean);
+      let cur = '';
+      for (let i = 0; i < parts.length; i++) {
+        cur = cur ? `${cur} > ${parts[i]}` : parts[i];
+        initial[cur] = true;
+      }
+    }
+    return initial;
   });
 
-  const [expanded, setExpanded] = useState({});
-
-  // Search & Filter state for assets within selected location
-  const [searchQuery, setSearchQuery] = useState('');
+  // Search & Filter state synced with sharedFilters
+  const searchQuery = sharedFilters?.searchTerm || '';
+  const setSearchQuery = useCallback((val) => updateSharedFilter({ searchTerm: val }), [updateSharedFilter]);
   const deferredSearchQuery = useDeferredValue(searchQuery);
-  const [filterCondition, setFilterCondition] = useState('ALL');
-  const [filterStatus, setFilterStatus] = useState('ALL');
+  const filterCondition = sharedFilters?.condition || 'ALL';
+  const setFilterCondition = useCallback((val) => updateSharedFilter({ condition: val }), [updateSharedFilter]);
+  const filterStatus = sharedFilters?.status || 'ALL';
+  const setFilterStatus = useCallback((val) => updateSharedFilter({ status: val }), [updateSharedFilter]);
 
   // Phân trang danh mục tài sản vị trí (mặc định 50 tài sản/trang)
   const [currentPage, setCurrentPage] = useState(1);
@@ -806,7 +901,7 @@ export default function LocationTree() {
       }
       return nextExpanded;
     });
-  }, []);
+  }, [setSelectedLocation]);
 
   // Statistics: Unassigned vs Assigned assets (O(1) từ index)
   const unassignedCount = locationIndex.unassignedCount;
@@ -830,11 +925,7 @@ export default function LocationTree() {
     const condTarget = filterCondition !== 'ALL' ? canonicalCondition(filterCondition).toLowerCase() : '';
     const statusTarget = filterStatus !== 'ALL' ? canonicalStatus(filterStatus).toLowerCase() : '';
 
-    if (!q && !condTarget && !statusTarget) {
-      return list;
-    }
-
-    return list.filter(a => {
+    const matched = list.filter(a => {
       const meta = locationIndex.searchMeta.get(a);
       if (q) {
         const matchedText = meta
@@ -860,9 +951,18 @@ export default function LocationTree() {
         if (s !== statusTarget) return false;
       }
 
-      return true;
+      // Áp dụng thêm các bộ lọc đồng bộ khác từ toàn hệ thống (Phòng/Khoa, Phân loại, Loại TS, Năm nhập, Mức giá, Biến động, Lọc nhanh)
+      return matchesSharedAssetFilter(a, sharedFilters, {
+        skipDept: !permissions?.isSuperAdmin,
+        skipLocation: true,
+        skipSearch: true,
+        skipCatalogCheck: true,
+        departments,
+        movementFlagsByAssetId
+      });
     });
-  }, [activeCatalogAssets, locationIndex, selectedLocation, deferredSearchQuery, filterCondition, filterStatus]);
+    return sortAssetsAlphabetically(matched, 'asc');
+  }, [activeCatalogAssets, locationIndex, selectedLocation, deferredSearchQuery, filterCondition, filterStatus, sharedFilters, permissions?.isSuperAdmin, departments, movementFlagsByAssetId]);
 
   const selectedLocationAssets = useMemo(() => {
     if (!selectedLocation) return EMPTY_ASSETS;
@@ -937,9 +1037,9 @@ export default function LocationTree() {
   };
 
   // Giữ tham chiếu state/action mới nhất cho các callback ổn định tuyệt đối truyền xuống LocationTreeDiagram
-  const crudRef = useRef({ canEditLocations, editingNode, addingTo, updateLocation, addLocation });
+  const crudRef = useRef({ canEditLocations, editingNode, addingTo, updateLocation, addLocation, setSelectedLocation });
   useEffect(() => {
-    crudRef.current = { canEditLocations, editingNode, addingTo, updateLocation, addLocation };
+    crudRef.current = { canEditLocations, editingNode, addingTo, updateLocation, addLocation, setSelectedLocation };
   });
 
   // Node CRUD handlers
@@ -952,7 +1052,7 @@ export default function LocationTree() {
   }, []);
 
   const handleSaveEditNode = useCallback((rawName, rawCode, targetParentPath) => {
-    const { canEditLocations: canEdit, editingNode: curEditing, updateLocation: doUpdate } = crudRef.current;
+    const { canEditLocations: canEdit, editingNode: curEditing, updateLocation: doUpdate, setSelectedLocation: updateSelLoc } = crudRef.current;
     if (!canEdit || !curEditing) return;
     const newName = cleanText(rawName);
     if (!newName) return;
@@ -1008,7 +1108,7 @@ export default function LocationTree() {
     }
 
     // Cập nhật ngay thông tin vị trí đang được chọn ở khung bên phải (và chọn luôn vị trí mới nếu vừa di chuyển)
-    setSelectedLocation(prev => {
+    updateSelLoc(prev => {
       if (result.moved) {
         const levelInfo = LEVEL_TYPES[curEditing.depth] || LEVEL_TYPES[3];
         return {
@@ -1276,6 +1376,8 @@ export default function LocationTree() {
           <span style={{ fontWeight: 600 }}>{notification}</span>
         </div>
       )}
+
+      <SharedFilterBar onAfterClear={() => setCurrentPage(1)} />
 
       {/* Main Grid: Tree Left | Details Right */}
       <div className="location-layout-grid">

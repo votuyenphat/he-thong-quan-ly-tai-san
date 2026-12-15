@@ -33,6 +33,11 @@ import {
   canonicalStatus,
   canonicalCondition
 } from '../utils/normalize';
+import SharedFilterBar from '../components/common/SharedFilterBar';
+import {
+  hasActiveSharedAssetFilters,
+  matchesSharedAssetFilter
+} from '../utils/sharedFilterHelper';
 
 ChartJS.register(
   CategoryScale,
@@ -48,24 +53,33 @@ ChartJS.register(
 );
 
 export default function Dashboard({ setActiveTab }) {
-  const { assets, departments } = useAssets();
+  const { assets, departments, sharedFilters, movementFlagsByAssetId } = useAssets();
   const { currentUser, permissions } = useAuth();
 
   // Chế độ lọc và hiển thị biểu đồ phòng ban
   const [deptFilter, setDeptFilter] = useState('hasAssets'); // 'hasAssets' | 'top10' | 'all'
   const [deptChartType, setDeptChartType] = useState('horizontal'); // 'horizontal' | 'vertical'
 
-  // Dữ liệu tài sản theo phạm vi tài khoản (Super Admin: toàn trường, QL phòng: phòng mình)
+  // Dữ liệu tài sản theo phạm vi tài khoản & bộ lọc đồng bộ toàn hệ thống
+  const hasSharedFilter = hasActiveSharedAssetFilters(sharedFilters);
   const scopedAssets = useMemo(() => {
-    if (permissions?.isSuperAdmin) return assets;
-    const userDeptId = currentUser?.departmentId;
-    const userDeptName = currentUser?.departmentName || currentUser?.department;
-    return assets.filter(a => {
-      const matchDeptId = userDeptId && a.departmentId && cleanText(a.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
-      const matchDeptName = userDeptName && a.departmentName && cleanText(a.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
-      return matchDeptId || matchDeptName;
+    return (assets || []).filter(a => {
+      if (!permissions?.isSuperAdmin) {
+        const userDeptId = currentUser?.departmentId;
+        const userDeptName = currentUser?.departmentName || currentUser?.department;
+        const matchDeptId = userDeptId && a.departmentId && cleanText(a.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
+        const matchDeptName = userDeptName && a.departmentName && cleanText(a.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
+        if (!matchDeptId && !matchDeptName) return false;
+      }
+      if (!hasSharedFilter) return true;
+      return matchesSharedAssetFilter(a, sharedFilters, {
+        skipDept: !permissions?.isSuperAdmin,
+        skipCatalogCheck: true,
+        departments,
+        movementFlagsByAssetId
+      });
     });
-  }, [assets, permissions?.isSuperAdmin, currentUser]);
+  }, [assets, departments, permissions?.isSuperAdmin, currentUser, hasSharedFilter, sharedFilters, movementFlagsByAssetId]);
 
   // 1. KPI Counts (chuẩn hóa trạng thái và tình trạng theo scopedAssets)
   const totalAssetCodes = scopedAssets.length;
@@ -368,6 +382,9 @@ export default function Dashboard({ setActiveTab }) {
           </div>
         </div>
       </div>
+
+      {/* Thanh hiển thị bộ lọc đồng bộ */}
+      <SharedFilterBar />
 
       {/* 1. TỔNG QUAN TÀI SẢN (5 Chỉ số KPI) */}
       <div className="dashboard-grid-kpi">

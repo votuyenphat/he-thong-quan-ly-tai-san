@@ -5,8 +5,13 @@ import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { formatVND } from '../utils/formatters';
 import { ConditionBadge, StatusBadge } from '../components/common/Badge';
-import { cleanText, sortDepartments, getDepartmentAssetCount, isKhoaDepartment, getAssetDisplayLocation } from '../utils/normalize';
+import { cleanText, sortDepartments, sortAssetsAlphabetically, getDepartmentAssetCount, isKhoaDepartment, getAssetDisplayLocation } from '../utils/normalize';
 import { isAssetActiveInCatalog, matchesDepartment } from '../utils/c53LedgerHelper';
+import SharedFilterBar from '../components/common/SharedFilterBar';
+import {
+  findMatchingDepartment,
+  matchesSharedAssetFilter
+} from '../utils/sharedFilterHelper';
 import {
   FolderTree, Building2, Users, MapPin, Phone, Boxes,
   ChevronRight, Shield, UserCheck, Plus, Edit2, Trash2,
@@ -38,7 +43,19 @@ const EMPTY_DEPT = {
 };
 
 export default function DepartmentTree({ setActiveTab }) {
-  const { departments, assets, addDepartment, updateDepartment, deleteDepartment, deleteAsset, deleteAssetsBatch, setC53TargetDept } = useAssets();
+  const {
+    departments,
+    assets,
+    addDepartment,
+    updateDepartment,
+    deleteDepartment,
+    deleteAsset,
+    deleteAssetsBatch,
+    setC53TargetDept,
+    sharedFilters,
+    updateSharedFilter,
+    movementFlagsByAssetId
+  } = useAssets();
   const { currentUser, permissions } = useAuth();
   const canEditDepartments = Boolean(permissions?.canManageDepartments);
 
@@ -61,10 +78,19 @@ export default function DepartmentTree({ setActiveTab }) {
     return { phongDepartments: phong, khoaDepartments: khoa };
   }, [sortedDepartments]);
 
-  const [selectedDeptId, setSelectedDeptId] = useState('');
+  const [fallbackDeptId, setFallbackDeptId] = useState('');
   const activeDept = useMemo(() => {
-    if (selectedDeptId) {
-      const found = sortedDepartments.find(d => d.id === selectedDeptId);
+    if (permissions?.isSuperAdmin && sharedFilters?.dept && sharedFilters.dept !== 'ALL') {
+      const matched = findMatchingDepartment(sharedFilters.dept, sortedDepartments, assets);
+      if (matched) {
+        const found = sortedDepartments.find(
+          d => d.id === matched.id || cleanText(d.name).toLowerCase() === cleanText(matched.name).toLowerCase()
+        );
+        if (found) return found;
+      }
+    }
+    if (fallbackDeptId) {
+      const found = sortedDepartments.find(d => d.id === fallbackDeptId);
       if (found) return found;
     }
     if (!permissions?.isSuperAdmin && currentUser) {
@@ -78,37 +104,54 @@ export default function DepartmentTree({ setActiveTab }) {
       if (ownDept) return ownDept;
     }
     return sortedDepartments[0] || null;
-  }, [sortedDepartments, selectedDeptId, permissions?.isSuperAdmin, currentUser]);
+  }, [sortedDepartments, fallbackDeptId, permissions?.isSuperAdmin, sharedFilters?.dept, assets, currentUser]);
+
+  const selectedDeptId = activeDept?.id || '';
+  const setSelectedDeptId = (nextId) => {
+    setFallbackDeptId(nextId);
+    if (permissions?.isSuperAdmin) {
+      const found = sortedDepartments.find(d => d.id === nextId);
+      if (found) {
+        updateSharedFilter({ dept: found.name, location: 'ALL', campus: 'ALL', slipScope: '' });
+      }
+    }
+  };
 
   const deptAssets = useMemo(() => {
-    return assets.filter(a =>
-      isAssetActiveInCatalog(a) && (
+    const list = assets.filter(a => {
+      const matchDept =
         (activeDept?.id && cleanText(a.departmentId).toLowerCase() === cleanText(activeDept.id).toLowerCase()) ||
-        (activeDept?.name && cleanText(a.departmentName).toLowerCase() === cleanText(activeDept.name).toLowerCase())
-      )
-    );
-  }, [assets, activeDept]);
+        (activeDept?.name && cleanText(a.departmentName).toLowerCase() === cleanText(activeDept.name).toLowerCase());
+      if (!matchDept) return false;
+      return matchesSharedAssetFilter(a, sharedFilters, {
+        skipDept: true,
+        skipSearch: true,
+        departments,
+        movementFlagsByAssetId
+      });
+    });
+    return sortAssetsAlphabetically(list, 'asc');
+  }, [assets, activeDept, sharedFilters, departments, movementFlagsByAssetId]);
   const deptTotalValue = useMemo(() => {
-    return deptAssets.reduce((sum, a) => sum + (Number(a.cost) || 0), 0);
+    return deptAssets.reduce((sum, a) => sum + ((Number(a.cost) || 0) * (Number(a.quantity) || 1)), 0);
   }, [deptAssets]);
 
   // Tìm kiếm & phân trang danh mục tài sản phòng ban (mặc định 50 tài sản/trang)
-  const [searchQuery, setSearchQuery] = useState('');
+  const searchQuery = sharedFilters?.searchTerm || '';
+  const setSearchQuery = (val) => updateSharedFilter({ searchTerm: val });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
 
   const filteredDeptAssets = useMemo(() => {
     if (!searchQuery.trim()) return deptAssets;
-    const q = cleanText(searchQuery).toLowerCase().trim();
     return deptAssets.filter(a =>
-      a.code?.toLowerCase().includes(q) ||
-      a.name?.toLowerCase().includes(q) ||
-      a.currentUser?.toLowerCase().includes(q) ||
-      a.brand?.toLowerCase().includes(q) ||
-      a.locationPath?.toLowerCase().includes(q) ||
-      a.type?.toLowerCase().includes(q)
+      matchesSharedAssetFilter(a, sharedFilters, {
+        skipDept: true,
+        departments,
+        movementFlagsByAssetId
+      })
     );
-  }, [deptAssets, searchQuery]);
+  }, [deptAssets, searchQuery, sharedFilters, departments, movementFlagsByAssetId]);
 
   // Tự động chuyển về trang 1 khi thay đổi phòng ban, từ khóa tìm kiếm hoặc pageSize
   React.useEffect(() => {
@@ -313,6 +356,8 @@ export default function DepartmentTree({ setActiveTab }) {
           </span>
         )}
       </div>
+
+      <SharedFilterBar />
 
       <div className="tree-layout-grid">
         {/* Left: List of departments */}

@@ -299,6 +299,20 @@ export function sanitizeAssetList(assets) {
 }
 
 /**
+ * Sắp xếp danh sách tài sản theo Tên tài sản dạng A-Z (hoặc Z-A) chuẩn tiếng Việt tự nhiên.
+ * Cùng tên tài sản thì sắp xếp tiếp theo Mã tài sản.
+ */
+export function sortAssetsAlphabetically(list = [], direction = 'asc') {
+  if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? [...list] : [];
+  const factor = direction === 'desc' ? -1 : 1;
+  return [...list].sort((a, b) => {
+    const nameCmp = VI_COLLATOR_NUMERIC.compare(cleanText(a?.name), cleanText(b?.name));
+    if (nameCmp !== 0) return nameCmp * factor;
+    return VI_COLLATOR_NUMERIC.compare(cleanText(a?.code), cleanText(b?.code)) * factor;
+  });
+}
+
+/**
  * Đếm số lượng vật tư / tài sản trực thuộc phòng ban (so khớp cả id và name đã chuẩn hóa)
  */
 export function getDepartmentAssetCount(dept, assets = []) {

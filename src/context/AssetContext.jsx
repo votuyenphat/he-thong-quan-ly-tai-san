@@ -64,6 +64,10 @@ import {
   pruneExpiredTrash,
   mergeRestoredLocationNode
 } from '../utils/trashHelper';
+import {
+  DEFAULT_SHARED_FILTERS,
+  buildMovementFlagsByAssetId
+} from '../utils/sharedFilterHelper';
 
 const AssetContext = createContext();
 
@@ -177,6 +181,54 @@ export function AssetProvider({ children }) {
   });
 
   const [c53TargetDept, setC53TargetDept] = useState('');
+
+  // Bộ lọc đồng bộ toàn hệ thống (giữ nguyên khi chuyển qua lại giữa Danh mục, C53, Tạo phiếu và các phần khác)
+  const [sharedFilters, setSharedFilters] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem('qlts_shared_filters');
+      if (saved) {
+        return { ...DEFAULT_SHARED_FILTERS, ...JSON.parse(saved) };
+      }
+    } catch {
+      // ignore sessionStorage errors
+    }
+    return { ...DEFAULT_SHARED_FILTERS };
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('qlts_shared_filters', JSON.stringify(sharedFilters));
+    } catch {
+      // ignore sessionStorage errors
+    }
+  }, [sharedFilters]);
+
+  const prevUserKeyRef = useRef(currentUser?.id || currentUser?.username || null);
+  useEffect(() => {
+    const nextUserKey = currentUser?.id || currentUser?.username || null;
+    if (prevUserKeyRef.current && nextUserKey && prevUserKeyRef.current !== nextUserKey) {
+      setSharedFilters({ ...DEFAULT_SHARED_FILTERS });
+    }
+    prevUserKeyRef.current = nextUserKey;
+  }, [currentUser]);
+
+  const updateSharedFilter = useCallback((patchOrFn) => {
+    setSharedFilters(prev => {
+      const patch = typeof patchOrFn === 'function' ? patchOrFn(prev) : patchOrFn;
+      if (!patch || typeof patch !== 'object') return prev;
+      return { ...prev, ...patch };
+    });
+  }, []);
+
+  const resetSharedFilters = useCallback(() => {
+    setSharedFilters(prev => ({
+      ...DEFAULT_SHARED_FILTERS,
+      inventoryYear: prev.inventoryYear,
+      c53Year: prev.c53Year,
+      c53GroupMode: prev.c53GroupMode,
+      reportType: prev.reportType
+    }));
+  }, []);
 
   // Thùng rác (lưu tạm tài sản / phòng ban / vị trí đã xóa trong 30 ngày)
   const [trash, setTrash] = useState(() => {
@@ -3842,6 +3894,19 @@ export function AssetProvider({ children }) {
     addAuditLog('Dọn sạch Thùng rác', `${count} mục`, 'Super Admin xóa vĩnh viễn toàn bộ Thùng rác');
   };
 
+  const activeLedgerYear = Number(c53Config?.activeLedgerYear) || new Date().getFullYear();
+
+  const movementFlagsByAssetId = useMemo(() => {
+    return buildMovementFlagsByAssetId({
+      assets,
+      c53Events,
+      transfers,
+      recalls,
+      liquidations,
+      activeLedgerYear
+    });
+  }, [assets, c53Events, transfers, recalls, liquidations, activeLedgerYear]);
+
   return (
     <AssetContext.Provider value={{
       assets,
@@ -3859,6 +3924,11 @@ export function AssetProvider({ children }) {
       c53Config,
       c53TargetDept,
       setC53TargetDept,
+      sharedFilters,
+      setSharedFilters,
+      updateSharedFilter,
+      resetSharedFilters,
+      movementFlagsByAssetId,
       updateC53CommitteeForYear,
       updateC53DeptMeta,
       archiveAndRolloverC53Year,

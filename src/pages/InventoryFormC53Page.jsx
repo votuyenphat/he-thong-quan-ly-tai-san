@@ -2,11 +2,29 @@
 // Trang Quản Lý, Xem Trực Tiếp, Lưu Lịch Sử Hằng Năm & Xuất "BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH" (Mẫu số: C53-HD)
 // Tự động đồng bộ theo thời gian thực với mọi thao tác thêm, xóa, sửa số lượng, điều chuyển, thu hồi, thanh lý tại Danh mục tài sản
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import Modal from '../components/common/Modal';
-import { cleanText, sortDepartments, isKhoaDepartment, removeVietnameseDiacritics } from '../utils/normalize';
+import SharedFilterBar from '../components/common/SharedFilterBar';
+import {
+  cleanText,
+  sortDepartments,
+  isKhoaDepartment,
+  removeVietnameseDiacritics,
+  ASSET_CATEGORIES,
+  UNCLASSIFIED_CATEGORY_LABEL
+} from '../utils/normalize';
+import {
+  hasActiveSharedAssetFilters,
+  matchesC53RowFilter,
+  findMatchingDepartment
+} from '../utils/sharedFilterHelper';
+import {
+  parseLocationParts,
+  normalizeLocationPath,
+  isUnassignedLocationPath
+} from '../utils/locationTreeHelper';
 import { exportToExcel } from '../utils/exportExcel';
 import {
   DEFAULT_C53_COMMITTEE,
@@ -36,7 +54,8 @@ import {
   Edit3,
   User,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Search
 } from 'lucide-react';
 
 export default function InventoryFormC53Page({ setActiveTab }) {
@@ -47,6 +66,9 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     c53Config = {},
     c53TargetDept,
     setC53TargetDept,
+    sharedFilters,
+    updateSharedFilter,
+    movementFlagsByAssetId,
     updateC53CommitteeForYear,
     updateC53DeptMeta,
     archiveAndRolloverC53Year,
@@ -122,43 +144,64 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     return { phongList: phong, khoaList: khoa };
   }, [allDepartments]);
 
-  const [selectedDeptKey, setSelectedDeptKey] = useState('');
-  const [selectedYear, setSelectedYear] = useState(activeReportYear);
+  const [localFallbackDeptKey, setLocalFallbackDeptKey] = useState('');
+  const selectedYear = Number(sharedFilters?.c53Year) || activeReportYear;
+  const setSelectedYear = (yr) => updateSharedFilter({ c53Year: Number(yr) });
+  const groupMode = sharedFilters?.c53GroupMode || 'auto'; // 'auto' | 'single' | 'by_room'
+  const setGroupMode = (gm) => updateSharedFilter({ c53GroupMode: gm });
   const [viewingSnapshot, setViewingSnapshot] = useState(null);
-  const [groupMode, setGroupMode] = useState('auto'); // 'auto' | 'single' | 'by_room'
   const [highlightChanges, setHighlightChanges] = useState(false);
   const [showCostValues, setShowCostValues] = useState(false); // Mẫu C53-HD mặc định gọn như hình 1, có thể bật hiện Nguyên giá 1 chạm
 
   // Nhận chuyển hướng mở nhanh đúng Phòng/Khoa từ Danh mục tài sản hoặc Cây Phòng/Ban
   useEffect(() => {
     if (c53TargetDept && allDepartments.length > 0) {
-      const norm = cleanText(c53TargetDept).toLowerCase();
-      const found = allDepartments.find(
-        d => cleanText(d.id).toLowerCase() === norm || cleanText(d.name).toLowerCase() === norm
-      );
+      const found = findMatchingDepartment(c53TargetDept, allDepartments, assets);
       if (found) {
-        setSelectedDeptKey(found.id || found.name);
+        updateSharedFilter({ dept: found.name, location: 'ALL', campus: 'ALL', slipScope: '' });
+        setLocalFallbackDeptKey(found.id || found.name);
         setViewingSnapshot(null);
       }
       setC53TargetDept('');
     }
-  }, [c53TargetDept, allDepartments, setC53TargetDept]);
+  }, [c53TargetDept, allDepartments, assets, setC53TargetDept, updateSharedFilter]);
 
-  // Đồng bộ năm biên bản hiện hành khi chốt sổ / mở lại kỳ
+  // Đồng bộ năm biên bản hiện hành chỉ khi activeReportYear thực sự thay đổi (không ghi đè khi chuyển tab)
+  const prevActiveReportYearRef = useRef(activeReportYear);
   useEffect(() => {
-    setSelectedYear(activeReportYear);
-    setViewingSnapshot(null);
-  }, [activeReportYear]);
+    if (prevActiveReportYearRef.current !== activeReportYear) {
+      prevActiveReportYearRef.current = activeReportYear;
+      updateSharedFilter({ c53Year: activeReportYear });
+      setViewingSnapshot(null);
+    }
+  }, [activeReportYear, updateSharedFilter]);
 
   const activeDept = useMemo(() => {
-    if (selectedDeptKey) {
+    const sharedDept = sharedFilters?.dept;
+    if (isSuperAdmin && sharedDept && sharedDept !== 'ALL') {
+      const matched = findMatchingDepartment(sharedDept, allDepartments, assets);
+      if (matched) return matched;
+    }
+    if (localFallbackDeptKey) {
       const found = allDepartments.find(
-        d => d.id === selectedDeptKey || cleanText(d.name).toLowerCase() === cleanText(selectedDeptKey).toLowerCase()
+        d => d.id === localFallbackDeptKey || cleanText(d.name).toLowerCase() === cleanText(localFallbackDeptKey).toLowerCase()
       );
       if (found) return found;
     }
+    const sharedLoc = sharedFilters?.location;
+    if (sharedLoc && sharedLoc !== 'ALL' && sharedLoc !== 'UNASSIGNED') {
+      const normTarget = normalizeLocationPath(sharedLoc);
+      const assetAtLoc = (assets || []).find(a => {
+        const aLoc = normalizeLocationPath(a?.locationPath);
+        return aLoc && (aLoc === normTarget || aLoc.startsWith(`${normTarget} > `));
+      });
+      if (assetAtLoc?.departmentName) {
+        const matchedLocDept = findMatchingDepartment(assetAtLoc.departmentName, allDepartments, assets);
+        if (matchedLocDept) return matchedLocDept;
+      }
+    }
     return allDepartments[0] || null;
-  }, [allDepartments, selectedDeptKey]);
+  }, [isSuperAdmin, sharedFilters?.dept, sharedFilters?.location, localFallbackDeptKey, allDepartments, assets]);
 
   // Danh sách các năm kiểm kê (bao gồm các năm lịch sử trước đây, năm hiện hành, và năm kế tiếp)
   const yearOptions = useMemo(() => {
@@ -242,17 +285,130 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const displayRepInfo = isViewingSnapshot
     ? (viewingSnapshot.snapshotData.repInfo || effectiveRepInfo)
     : effectiveRepInfo;
-  const formResult = useMemo(() => {
+  const baseFormResult = useMemo(() => {
     if (!isViewingSnapshot) return liveFormResult;
-    const snapSections = viewingSnapshot.snapshotData.sections || [];
-    const snapFlatRows = snapSections.flatMap(s => s.rows || []);
+    const rawSections = viewingSnapshot.snapshotData.sections || [];
+    const extractedPersonal = [];
+    const cleanedSections = rawSections
+      .map(sec => {
+        const keptRows = [];
+        (sec.rows || []).forEach(r => {
+          if (r?.assetCategory === 'Tài sản cá nhân') {
+            extractedPersonal.push(r);
+          } else {
+            keptRows.push(r);
+          }
+        });
+        if (keptRows.length === 0) return null;
+        return {
+          ...sec,
+          rows: keptRows.map((r, idx) => ({ ...r, stt: idx + 1 }))
+        };
+      })
+      .filter(Boolean);
+    const snapFlatRows = cleanedSections.flatMap(s => s.rows || []);
+    const snapPersonalRows = Array.isArray(viewingSnapshot.snapshotData.personalRows)
+      ? viewingSnapshot.snapshotData.personalRows
+      : extractedPersonal.map((r, idx) => ({ ...r, stt: idx + 1 }));
+    const recalculatedTotals = snapFlatRows.reduce(
+      (acc, r) => ({
+        bookQty: acc.bookQty + (Number(r.bookQty) || 0),
+        bookValue: acc.bookValue + (Number(r.bookValue) || 0),
+        actualQty: acc.actualQty + (Number(r.actualQty) || 0),
+        actualValue: acc.actualValue + (Number(r.actualValue) || 0),
+        diffQty: acc.diffQty + (Number(r.diffQty) || 0),
+        diffValue: acc.diffValue + (Number(r.diffValue) || 0),
+        changedCount: acc.changedCount + (r.isHighlighted ? 1 : 0)
+      }),
+      { bookQty: 0, bookValue: 0, actualQty: 0, actualValue: 0, diffQty: 0, diffValue: 0, changedCount: 0 }
+    );
     return {
       year: displaySaveYear,
-      sections: snapSections,
+      sections: cleanedSections,
       flatRows: snapFlatRows,
-      totals: viewingSnapshot.snapshotData.totals || liveFormResult.totals
+      personalRows: snapPersonalRows,
+      totals: Array.isArray(viewingSnapshot.snapshotData.personalRows)
+        ? (viewingSnapshot.snapshotData.totals || liveFormResult.totals)
+        : recalculatedTotals
     };
   }, [isViewingSnapshot, viewingSnapshot, liveFormResult, displaySaveYear]);
+
+  const assetByIdMap = useMemo(() => {
+    const map = new Map();
+    (assets || []).forEach(a => {
+      if (a?.id) map.set(a.id, a);
+    });
+    return map;
+  }, [assets]);
+
+  // Danh sách phòng/vị trí có trong biên bản của đơn vị đang chọn
+  const c53RoomOptions = useMemo(() => {
+    const roomMap = new Map();
+    let unassignedCount = 0;
+    const allUnitRows = [...(baseFormResult.flatRows || []), ...(baseFormResult.personalRows || [])];
+    allUnitRows.forEach(r => {
+      if (isUnassignedLocationPath(r.locationPath)) {
+        unassignedCount += 1;
+        return;
+      }
+      const parts = parseLocationParts(r.locationPath);
+      if (parts.length === 0) {
+        unassignedCount += 1;
+        return;
+      }
+      const fullPath = parts.join(' > ');
+      const normPath = fullPath.toLowerCase();
+      const leaf = parts[parts.length - 1];
+      const existing = roomMap.get(normPath);
+      if (existing) existing.count += 1;
+      else roomMap.set(normPath, { value: normPath, label: leaf, fullPath, count: 1 });
+    });
+    const list = Array.from(roomMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'vi', { numeric: true }));
+    return { rooms: list, unassignedCount };
+  }, [baseFormResult.flatRows, baseFormResult.personalRows]);
+
+  const hasSubAttributeFilters = useMemo(() => {
+    return hasActiveSharedAssetFilters({ ...sharedFilters, dept: 'ALL' });
+  }, [sharedFilters]);
+
+  // Áp dụng các bộ lọc đồng bộ (Vị trí, Phân loại, Tìm kiếm, Tình trạng, Trạng thái, ...) lên các dòng C53-HD
+  const formResult = useMemo(() => {
+    if (!hasSubAttributeFilters) return baseFormResult;
+
+    const filteredSections = (baseFormResult.sections || [])
+      .map(sec => {
+        const matchedRows = (sec.rows || []).filter(row =>
+          matchesC53RowFilter(row, assetByIdMap.get(row.assetId), sharedFilters, { movementFlagsByAssetId })
+        );
+        if (matchedRows.length === 0) return null;
+        return {
+          ...sec,
+          rows: matchedRows.map((r, idx) => ({ ...r, stt: idx + 1 }))
+        };
+      })
+      .filter(Boolean);
+
+    const flatRows = filteredSections.flatMap(s => s.rows);
+    const totals = flatRows.reduce(
+      (acc, r) => ({
+        bookQty: acc.bookQty + (Number(r.bookQty) || 0),
+        bookValue: acc.bookValue + (Number(r.bookValue) || 0),
+        actualQty: acc.actualQty + (Number(r.actualQty) || 0),
+        actualValue: acc.actualValue + (Number(r.actualValue) || 0),
+        diffQty: acc.diffQty + (Number(r.diffQty) || 0),
+        diffValue: acc.diffValue + (Number(r.diffValue) || 0),
+        changedCount: acc.changedCount + (r.isHighlighted ? 1 : 0)
+      }),
+      { bookQty: 0, bookValue: 0, actualQty: 0, actualValue: 0, diffQty: 0, diffValue: 0, changedCount: 0 }
+    );
+
+    return {
+      ...baseFormResult,
+      sections: filteredSections,
+      flatRows,
+      totals
+    };
+  }, [baseFormResult, hasSubAttributeFilters, assetByIdMap, sharedFilters, movementFlagsByAssetId]);
 
   // Modal cấu hình Ban kiểm kê & Đại diện đơn vị
   const [isConfigOpen, setIsConfigOpen] = useState(false);
@@ -372,12 +528,16 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     });
   };
 
-  // Danh sách Tài sản cá nhân của Phòng/Khoa đang chọn (để xuất file riêng khi có tài sản phân loại "Tài sản cá nhân")
+  // Danh sách Tài sản cá nhân của Phòng/Khoa đang chọn (tách khỏi bảng chính C53-HD để xuất riêng ở khung phía trên)
   const personalRows = useMemo(() => {
-    return (formResult.flatRows || [])
-      .filter(r => r.assetCategory === 'Tài sản cá nhân')
-      .map((r, idx) => ({ ...r, stt: idx + 1 }));
-  }, [formResult.flatRows]);
+    const basePersonal = baseFormResult.personalRows || [];
+    const filtered = hasSubAttributeFilters
+      ? basePersonal.filter(row =>
+          matchesC53RowFilter(row, assetByIdMap.get(row.assetId), sharedFilters, { movementFlagsByAssetId })
+        )
+      : basePersonal;
+    return filtered.map((r, idx) => ({ ...r, stt: idx + 1 }));
+  }, [baseFormResult.personalRows, hasSubAttributeFilters, assetByIdMap, sharedFilters, movementFlagsByAssetId]);
 
   const personalTotals = useMemo(() => {
     return personalRows.reduce(
@@ -487,6 +647,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       title: sec.title,
       rows: (sec.rows || []).map(({ eventsInYear: _dropEvents, ...restRow }) => restRow)
     })),
+    personalRows: personalRows.map(({ eventsInYear: _dropEvents, ...restRow }) => restRow),
     totals: formResult.totals,
     committee: effectiveCommittee,
     timeText: effectiveTimeText,
@@ -638,6 +799,9 @@ export default function InventoryFormC53Page({ setActiveTab }) {
         </div>
       </div>
 
+      {/* Thanh hiển thị bộ lọc đồng bộ toàn hệ thống */}
+      <SharedFilterBar onAfterClear={(key) => { if (key === 'ALL' || key === 'dept') setViewingSnapshot(null); }} />
+
       {/* Thanh điều khiển chọn Phòng/Khoa, Năm lịch sử & Chốt sổ */}
       <div className="card no-print" style={{ marginBottom: 18, padding: '16px 20px' }}>
         <div style={{
@@ -656,7 +820,19 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               className="form-select"
               value={activeDept ? (activeDept.id || activeDept.name) : ''}
               onChange={(e) => {
-                setSelectedDeptKey(e.target.value);
+                const val = e.target.value;
+                const chosen = allDepartments.find(
+                  d => (d.id || d.name) === val || cleanText(d.name).toLowerCase() === cleanText(val).toLowerCase()
+                );
+                setLocalFallbackDeptKey(val);
+                if (isSuperAdmin && chosen) {
+                  updateSharedFilter({
+                    dept: chosen.name,
+                    location: 'ALL',
+                    campus: 'ALL',
+                    slipScope: ''
+                  });
+                }
                 setViewingSnapshot(null);
               }}
               disabled={!isSuperAdmin && allDepartments.length <= 1}
@@ -807,6 +983,81 @@ export default function InventoryFormC53Page({ setActiveTab }) {
           </div>
         )}
 
+        {/* Hàng lọc đồng bộ nhanh (Tìm kiếm, Vị trí / Phòng, Phân loại) */}
+        <div style={{
+          marginTop: 12,
+          paddingTop: 12,
+          borderTop: '1px dashed #e2e8f0',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gap: 10,
+          alignItems: 'center'
+        }}>
+          <div style={{ position: 'relative' }}>
+            <Search size={14} color="#64748b" style={{ position: 'absolute', left: 10, top: 11 }} />
+            <input
+              type="text"
+              className="form-input"
+              style={{ paddingLeft: 32, height: 36, fontSize: '0.84rem' }}
+              placeholder="Tìm tên, mã TS, vị trí, người sử dụng..."
+              value={sharedFilters?.searchTerm || ''}
+              onChange={(e) => updateSharedFilter({ searchTerm: e.target.value })}
+            />
+          </div>
+
+          <div>
+            {(() => {
+              const curLoc = sharedFilters?.location || 'ALL';
+              const normLoc = curLoc === 'ALL' || curLoc === 'UNASSIGNED' ? curLoc : normalizeLocationPath(curLoc);
+              const hasRoomOpt =
+                normLoc === 'ALL' ||
+                normLoc === 'UNASSIGNED' ||
+                c53RoomOptions.rooms.some(r => r.value === normLoc);
+              return (
+                <select
+                  className="form-select"
+                  style={{ height: 36, fontSize: '0.84rem' }}
+                  value={normLoc}
+                  onChange={(e) => updateSharedFilter({
+                    location: e.target.value,
+                    campus: e.target.value === 'ALL' ? (sharedFilters?.campus || 'ALL') : 'ALL'
+                  })}
+                  title="Lọc C53-HD theo Vị trí / Phòng (đồng bộ với Danh mục & Tạo phiếu)"
+                >
+                  <option value="ALL">-- Lọc Vị trí / Phòng (Tất cả) --</option>
+                  {!hasRoomOpt && normLoc && (
+                    <option value={normLoc}>Khu vực: {curLoc}</option>
+                  )}
+                  {c53RoomOptions.rooms.map(r => (
+                    <option key={r.value} value={r.value} title={r.fullPath}>
+                      {r.label} ({r.count})
+                    </option>
+                  ))}
+                  {c53RoomOptions.unassignedCount > 0 && (
+                    <option value="UNASSIGNED">Chưa phân bổ vị trí ({c53RoomOptions.unassignedCount})</option>
+                  )}
+                </select>
+              );
+            })()}
+          </div>
+
+          <div>
+            <select
+              className="form-select"
+              style={{ height: 36, fontSize: '0.84rem' }}
+              value={sharedFilters?.category || 'ALL'}
+              onChange={(e) => updateSharedFilter({ category: e.target.value })}
+              title="Lọc C53-HD theo Phân loại quản lý (đồng bộ toàn hệ thống)"
+            >
+              <option value="ALL">-- Lọc Phân loại (Tất cả) --</option>
+              {ASSET_CATEGORIES.map(cat => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+              <option value="UNCLASSIFIED">{UNCLASSIFIED_CATEGORY_LABEL}</option>
+            </select>
+          </div>
+        </div>
+
         {/* Hàng tùy chọn hiển thị & Thống kê nhanh */}
         <div style={{
           marginTop: 14,
@@ -928,7 +1179,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                   )}
                 </div>
                 <div style={{ fontSize: '0.8rem', color: '#831843', marginTop: 3 }}>
-                  Phát hiện tài sản thuộc nhóm <strong>Tài sản cá nhân</strong> của đơn vị trong năm {displaySaveYear}. Có thể xuất file riêng theo mẫu C53-HD hoặc danh sách chi tiết người sử dụng.
+                  Các tài sản phân loại <strong>Tài sản cá nhân</strong> đã được tách khỏi bảng chính C53-HD năm {displaySaveYear} để xuất file riêng theo mẫu C53-HD hoặc danh sách chi tiết người sử dụng.
                 </div>
               </div>
             </div>
@@ -1585,13 +1836,20 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                     className="btn btn-primary btn-sm"
                     onClick={() => {
                       const targetSaveYear = Number(sn.year);
-                      if (sn.deptId) {
-                        setSelectedDeptKey(sn.deptId);
-                      } else if (sn.deptName && sn.deptName !== 'Toàn trường') {
+                      if (sn.deptId || (sn.deptName && sn.deptName !== 'Toàn trường')) {
                         const matchedDept = allDepartments.find(
-                          d => cleanText(d.name).toLowerCase() === cleanText(sn.deptName).toLowerCase()
+                          d =>
+                            (sn.deptId && cleanText(d.id).toLowerCase() === cleanText(sn.deptId).toLowerCase()) ||
+                            (sn.deptName && cleanText(d.name).toLowerCase() === cleanText(sn.deptName).toLowerCase())
                         );
-                        if (matchedDept) setSelectedDeptKey(matchedDept.id || matchedDept.name);
+                        if (matchedDept) {
+                          setLocalFallbackDeptKey(matchedDept.id || matchedDept.name);
+                          if (isSuperAdmin) {
+                            updateSharedFilter({ dept: matchedDept.name, location: 'ALL', campus: 'ALL', slipScope: '' });
+                          }
+                        } else if (sn.deptId) {
+                          setLocalFallbackDeptKey(sn.deptId);
+                        }
                       }
                       setSelectedYear(targetSaveYear);
                       setViewingSnapshot(sn.snapshotData ? sn : null);

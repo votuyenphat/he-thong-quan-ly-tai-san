@@ -15,15 +15,22 @@ import { exportToExcel } from '../utils/exportExcel';
 import {
   isAssetActiveInCatalog,
   getTodayISO,
-  getActiveTransferOriginInfo,
-  extractYearFromDate
+  getActiveTransferOriginInfo
 } from '../utils/c53LedgerHelper';
 import {
-  isAssetAtLocation,
   isUnassignedLocationPath,
   parseLocationParts,
-  inferDepartmentLocationPath
+  inferDepartmentLocationPath,
+  normalizeLocationPath
 } from '../utils/locationTreeHelper';
+import {
+  hasActiveSharedAssetFilters,
+  isViewingArchivedAssetStatuses,
+  matchesDepartmentFilter,
+  matchesLocationAndCampusFilter,
+  matchesSharedAssetFilter,
+  findMatchingDepartment
+} from '../utils/sharedFilterHelper';
 import {
   Search,
   Plus,
@@ -49,7 +56,9 @@ import {
   Wrench,
   User,
   Tag,
-  RefreshCw
+  RefreshCw,
+  ArrowUpAZ,
+  ArrowDownZA
 } from 'lucide-react';
 
 const getAssetQty = (asset) => (
@@ -78,7 +87,8 @@ import {
   getAssetDisplayLocation,
   ASSET_CATEGORIES,
   UNCLASSIFIED_CATEGORY_LABEL,
-  sortDepartments
+  sortDepartments,
+  sortAssetsAlphabetically
 } from '../utils/normalize';
 
 export default function AssetList({ setActiveTab }) {
@@ -87,33 +97,45 @@ export default function AssetList({ setActiveTab }) {
     locations = [],
     highlightedAssetIds = [],
     departments = [],
-    transfers = [],
-    recalls = [],
-    liquidations = [],
-    c53Events = [],
     deleteAsset,
     c53Config,
     setC53TargetDept,
+    sharedFilters,
+    updateSharedFilter,
+    resetSharedFilters,
+    movementFlagsByAssetId,
     assetTypeOptions = [],
     conditionOptions = [],
     statusOptions = []
   } = useAssets();
   const { currentUser, permissions } = useAuth();
 
-  // Filter states
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedDept, setSelectedDept] = useState('ALL');
-  const [selectedLocation, setSelectedLocation] = useState('ALL');
-  const [selectedMovement, setSelectedMovement] = useState('ALL');
-  const [selectedCondition, setSelectedCondition] = useState('ALL');
-  const [selectedStatus, setSelectedStatus] = useState('ALL');
-  const [selectedType, setSelectedType] = useState('ALL');
-  const [selectedCategory, setSelectedCategory] = useState('ALL');
-  const [selectedYear, setSelectedYear] = useState('ALL');
-  const [selectedPriceRange, setSelectedPriceRange] = useState('ALL');
-  const [quickFilter, setQuickFilter] = useState('ALL'); // 'ALL' | 'inUse' | 'inStock' | 'hasMovement' | 'damaged' | 'infinite' | 'liquidated'
+  // Bộ lọc đồng bộ toàn hệ thống (giữ nguyên khi chuyển qua lại giữa các trang)
+  const searchTerm = sharedFilters?.searchTerm || '';
+  const selectedDept = sharedFilters?.dept || 'ALL';
+  const selectedLocation = sharedFilters?.location || 'ALL';
+  const selectedCampus = sharedFilters?.campus || 'ALL';
+  const selectedMovement = sharedFilters?.movement || 'ALL';
+  const selectedCondition = sharedFilters?.condition || 'ALL';
+  const selectedStatus = sharedFilters?.status || 'ALL';
+  const selectedType = sharedFilters?.type || 'ALL';
+  const selectedCategory = sharedFilters?.category || 'ALL';
+  const selectedYear = sharedFilters?.year || 'ALL';
+  const selectedPriceRange = sharedFilters?.priceRange || 'ALL';
+  const quickFilter = sharedFilters?.quickFilter || 'ALL';
+
+  const setSearchTerm = (val) => updateSharedFilter({ searchTerm: val });
+  const setSelectedMovement = (val) => updateSharedFilter({ movement: val });
+  const setSelectedCondition = (val) => updateSharedFilter({ condition: val });
+  const setSelectedStatus = (val) => updateSharedFilter({ status: val });
+  const setSelectedType = (val) => updateSharedFilter({ type: val });
+  const setSelectedCategory = (val) => updateSharedFilter({ category: val });
+  const setSelectedYear = (val) => updateSharedFilter({ year: val });
+  const setSelectedPriceRange = (val) => updateSharedFilter({ priceRange: val });
+  const setQuickFilter = (val) => updateSharedFilter({ quickFilter: val });
 
   const [selectedAsset, setSelectedAsset] = useState(null);
+  const [nameSortOrder, setNameSortOrder] = useState('asc'); // 'asc' (A-Z) | 'desc' (Z-A)
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isQROpen, setIsQROpen] = useState(false);
   const [qrAsset, setQrAsset] = useState(null);
@@ -171,138 +193,7 @@ export default function AssetList({ setActiveTab }) {
     return sortDepartments(departments, assets);
   }, [departments, assets]);
 
-  // Chỉ mục phân loại biến động tài sản trong năm kiểm kê hiện hành
-  const movementFlagsByAssetId = useMemo(() => {
-    const map = new Map();
-    const assetById = new Map();
-    const assetByCode = new Map();
-    const assetByPlacementId = new Map();
-
-    const ensureFlags = (assetId) => {
-      if (!assetId) return null;
-      let flags = map.get(assetId);
-      if (!flags) {
-        flags = {
-          hasAny: false,
-          hasTransfer: false,
-          hasTransferIn: false,
-          hasIncrease: false,
-          hasDecrease: false,
-          hasEdit: false
-        };
-        map.set(assetId, flags);
-      }
-      return flags;
-    };
-
-    (assets || []).forEach(a => {
-      if (!a) return;
-      if (a.id) assetById.set(a.id, a);
-      if (a.code) assetByCode.set(cleanText(a.code).toLowerCase(), a);
-      if (a.placementId) assetByPlacementId.set(cleanText(a.placementId), a);
-    });
-
-    // 1. Sự kiện sổ kiểm kê C53-HD (nếu có)
-    (c53Events || []).forEach(ev => {
-      if (!ev) return;
-      const evDateYear = extractYearFromDate(ev.date, activeLedgerYear);
-      const evLedgerYear = Number(ev.year) || evDateYear;
-      if (evDateYear !== activeLedgerYear && evLedgerYear !== activeLedgerYear) return;
-
-      const matchedAsset =
-        (ev.assetId && assetById.get(ev.assetId)) ||
-        (ev.placementId && assetByPlacementId.get(cleanText(ev.placementId)));
-      if (!matchedAsset) return;
-
-      const flags = ensureFlags(matchedAsset.id);
-      if (!flags) return;
-      flags.hasAny = true;
-
-      if (ev.type === 'ADD' || ev.type === 'QTY_INCREASE') flags.hasIncrease = true;
-      else if (ev.type === 'TRANSFER_IN') {
-        flags.hasTransfer = true;
-        flags.hasTransferIn = true;
-      } else if (ev.type === 'TRANSFER_OUT') {
-        flags.hasTransfer = true;
-        flags.hasDecrease = true;
-      } else if (ev.type === 'RECALL' || ev.type === 'LIQUIDATE' || ev.type === 'DELETE_REDUCE') {
-        flags.hasDecrease = true;
-      } else if (ev.type === 'EDIT') {
-        flags.hasEdit = true;
-      }
-    });
-
-    // 2. Phiếu điều chuyển / thu hồi / thanh lý trong năm hiện tại hoặc đang chờ duyệt
-    const markVoucherAssets = (vouchers, pendingStatuses, applyFlag) => {
-      (vouchers || []).forEach(v => {
-        if (!v) return;
-        const vYear = extractYearFromDate(v.approvedDate || v.date || v.createdAt, activeLedgerYear);
-        const isPending = pendingStatuses.includes(v.status);
-        if (!isPending && vYear !== activeLedgerYear) return;
-
-        const refs = Array.isArray(v.items) && v.items.length > 0
-          ? v.items.map(it => ({ id: it.assetId || it.id, code: it.assetCode || it.code }))
-          : [{ id: v.assetId, code: v.assetCode }];
-
-        refs.forEach(ref => {
-          const matched =
-            (ref.id && assetById.get(ref.id)) ||
-            (ref.code && assetByCode.get(cleanText(ref.code).toLowerCase()));
-          if (!matched) return;
-          const flags = ensureFlags(matched.id);
-          if (flags) applyFlag(flags);
-        });
-      });
-    };
-
-    markVoucherAssets(transfers, ['Chờ duyệt'], (f) => {
-      f.hasAny = true;
-      f.hasTransfer = true;
-    });
-    markVoucherAssets(recalls, ['Chờ duyệt'], (f) => {
-      f.hasAny = true;
-      f.hasDecrease = true;
-    });
-    markVoucherAssets(liquidations, ['Đề nghị'], (f) => {
-      f.hasAny = true;
-      f.hasDecrease = true;
-    });
-
-    // 3. Nguồn gốc điều chuyển đang hiển thị & Lịch sử bất biến trong năm hiện hành
-    (assets || []).forEach(a => {
-      if (!a?.id) return;
-      if (getActiveTransferOriginInfo(a, activeLedgerYear)) {
-        const flags = ensureFlags(a.id);
-        flags.hasAny = true;
-        flags.hasTransfer = true;
-        flags.hasTransferIn = true;
-      }
-
-      if (Array.isArray(a.history)) {
-        a.history.forEach(h => {
-          if (!h) return;
-          const hYear = extractYearFromDate(h.date, 0);
-          if (hYear !== activeLedgerYear) return;
-          const act = cleanText(h.action).toLowerCase();
-          if (!act) return;
-
-          const flags = ensureFlags(a.id);
-          flags.hasAny = true;
-          if (/điều chuyển/.test(act)) flags.hasTransfer = true;
-          if (/thu hồi|thanh lý|giảm|hủy/.test(act)) flags.hasDecrease = true;
-          if (/tăng|bổ sung|nhập/.test(act)) flags.hasIncrease = true;
-          if (/cập nhật|chỉnh sửa/.test(act)) flags.hasEdit = true;
-        });
-      }
-    });
-
-    return map;
-  }, [assets, c53Events, transfers, recalls, liquidations, activeLedgerYear]);
-
-  const isViewingArchivedStatuses =
-    quickFilter === 'liquidated' ||
-    selectedMovement === 'DECREASE' ||
-    ['Đã thanh lý', 'Chờ thanh lý', 'Đã thu hồi'].includes(canonicalStatus(selectedStatus));
+  const isViewingArchivedStatuses = isViewingArchivedAssetStatuses(sharedFilters);
 
   // Danh sách phòng thuộc đơn vị đang chọn (lọc theo quyền & Phòng/Khoa)
   const deptScopedAssetsForRooms = useMemo(() => {
@@ -315,14 +206,18 @@ export default function AssetList({ setActiveTab }) {
         const matchDeptName = userDeptName && a.departmentName && cleanText(a.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
         if (!matchDeptId && !matchDeptName) return false;
       } else if (selectedDept !== 'ALL') {
-        const normSelected = cleanText(selectedDept).toLowerCase();
-        const matchId = cleanText(a.departmentId).toLowerCase() === normSelected;
-        const matchName = cleanText(a.departmentName).toLowerCase() === normSelected;
-        if (!matchId && !matchName) return false;
+        if (!matchesDepartmentFilter(a.departmentId, a.departmentName, selectedDept, departments)) {
+          return false;
+        }
+      }
+      if (selectedCampus !== 'ALL') {
+        if (!matchesLocationAndCampusFilter(a, { location: 'ALL', campus: selectedCampus })) {
+          return false;
+        }
       }
       return true;
     });
-  }, [assets, isViewingArchivedStatuses, permissions?.isSuperAdmin, currentUser, selectedDept]);
+  }, [assets, departments, isViewingArchivedStatuses, permissions?.isSuperAdmin, currentUser, selectedDept, selectedCampus]);
 
   const { roomOptions: availableRoomOptions, unassignedRoomCount } = useMemo(() => {
     const roomMap = new Map();
@@ -378,8 +273,19 @@ export default function AssetList({ setActiveTab }) {
   }, [deptScopedAssetsForRooms]);
 
   const handleDeptFilterChange = (nextDept) => {
-    setSelectedDept(nextDept);
-    setSelectedLocation('ALL');
+    updateSharedFilter({
+      dept: nextDept,
+      location: 'ALL',
+      campus: 'ALL',
+      slipScope: ''
+    });
+  };
+
+  const handleLocationFilterChange = (nextLoc) => {
+    updateSharedFilter({
+      location: nextLoc,
+      campus: nextLoc === 'ALL' ? sharedFilters?.campus || 'ALL' : 'ALL'
+    });
   };
 
   // Thống kê số lượng từng nhóm Phân loại quản lý theo phạm vi quyền & Phòng/Khoa đang chọn
@@ -403,36 +309,16 @@ export default function AssetList({ setActiveTab }) {
   }, [deptScopedAssetsForRooms]);
 
   // Check if any filter is active
-  const hasActiveFilters =
-    searchTerm.trim() !== '' ||
-    selectedDept !== 'ALL' ||
-    selectedLocation !== 'ALL' ||
-    selectedMovement !== 'ALL' ||
-    selectedCondition !== 'ALL' ||
-    selectedStatus !== 'ALL' ||
-    selectedType !== 'ALL' ||
-    selectedCategory !== 'ALL' ||
-    selectedYear !== 'ALL' ||
-    selectedPriceRange !== 'ALL' ||
-    quickFilter !== 'ALL';
+  const hasActiveFilters = hasActiveSharedAssetFilters(sharedFilters);
 
   const resetAllFilters = () => {
-    setSearchTerm('');
-    setSelectedDept('ALL');
-    setSelectedLocation('ALL');
-    setSelectedMovement('ALL');
-    setSelectedCondition('ALL');
-    setSelectedStatus('ALL');
-    setSelectedType('ALL');
-    setSelectedCategory('ALL');
-    setSelectedYear('ALL');
-    setSelectedPriceRange('ALL');
-    setQuickFilter('ALL');
+    resetSharedFilters();
   };
 
   // Smart Multi-criteria Filtering
+  // Smart Multi-criteria Filtering (Sắp xếp mặc định A-Z theo Tên tài sản)
   const filteredAssets = useMemo(() => {
-    return assets.filter(a => {
+    const matched = assets.filter(a => {
       // Role-based restrictions: Super Admin xem toàn bộ, Quản lý phòng chỉ xem tài sản phòng mình
       if (!permissions?.isSuperAdmin) {
         const userDeptId = currentUser?.departmentId;
@@ -444,112 +330,14 @@ export default function AssetList({ setActiveTab }) {
         }
       }
 
-      // Mặc định chỉ hiển thị tài sản đang hiện diện hoạt động trong Danh mục của đơn vị
-      // (Các tài sản đã Thanh lý hết / Thu hồi hết / Giảm hết đã rời khỏi Danh mục nhưng vẫn giữ trên Form C53-HD năm hiện tại)
-      if (!isViewingArchivedStatuses && !isAssetActiveInCatalog(a)) {
-        return false;
-      }
-
-      // Quick filter chips — chuẩn hóa trạng thái & tình trạng
-      if (quickFilter === 'inUse' && canonicalStatus(a.status) !== 'Đang sử dụng') return false;
-      if (quickFilter === 'inStock' && canonicalStatus(a.status) !== 'Trong kho') return false;
-      if (quickFilter === 'hasMovement' && !movementFlagsByAssetId.get(a.id)?.hasAny) return false;
-      if (quickFilter === 'damaged' && !['Hỏng nhẹ', 'Hỏng nặng', 'Không sử dụng được'].includes(canonicalCondition(a.condition))) return false;
-      if (quickFilter === 'infinite' && (a.lifespanYears && Number(a.lifespanYears) > 0)) return false;
-      if (quickFilter === 'liquidated' && !['Chờ thanh lý', 'Đã thanh lý'].includes(canonicalStatus(a.status))) return false;
-
-      // Smart Multi-token Search across multiple fields (NFC normalized)
-      if (searchTerm.trim()) {
-        const tokens = cleanText(searchTerm).toLowerCase().split(/\s+/);
-        const assetSearchString = [
-          a.code,
-          a.name,
-          a.brand,
-          a.type,
-          canonicalAssetCategory(a.assetCategory) || UNCLASSIFIED_CATEGORY_LABEL,
-          a.departmentName,
-          a.locationPath,
-          a.currentUser,
-          a.responsiblePerson,
-          a.notes,
-          a.importYear,
-          a.purchaseYear
-        ].filter(Boolean).map(cleanText).join(' ').toLowerCase();
-
-        const allTokensMatch = tokens.every(token => assetSearchString.includes(token));
-        if (!allTokensMatch) return false;
-      }
-
-      // Department Filter — so sánh chuẩn hóa (NFC, case-insensitive)
-      if (selectedDept !== 'ALL') {
-        const normSelected = cleanText(selectedDept).toLowerCase();
-        const matchId = cleanText(a.departmentId).toLowerCase() === normSelected;
-        const matchName = cleanText(a.departmentName).toLowerCase() === normSelected;
-        if (!matchId && !matchName) return false;
-      }
-
-      // Location Filter (Cây 4 cấp)
-      if (selectedLocation === 'UNASSIGNED') {
-        if (isFrequentlyTransferredCategory(a) || !isUnassignedLocationPath(a.locationPath)) return false;
-      } else if (selectedLocation !== 'ALL') {
-        if (isFrequentlyTransferredCategory(a) || !isAssetAtLocation(a.locationPath, selectedLocation)) return false;
-      }
-
-      // Movement / Biến động Filter
-      if (selectedMovement !== 'ALL') {
-        const mFlags = movementFlagsByAssetId.get(a.id);
-        if (selectedMovement === 'HAS_MOVEMENT' && !mFlags?.hasAny) return false;
-        if (selectedMovement === 'TRANSFER' && !mFlags?.hasTransfer) return false;
-        if (selectedMovement === 'TRANSFER_IN' && !mFlags?.hasTransferIn) return false;
-        if (selectedMovement === 'INCREASE' && !mFlags?.hasIncrease) return false;
-        if (selectedMovement === 'DECREASE' && !mFlags?.hasDecrease) return false;
-        if (selectedMovement === 'EDIT' && !mFlags?.hasEdit) return false;
-        if (selectedMovement === 'NO_MOVEMENT' && mFlags?.hasAny) return false;
-      }
-
-      // Condition Filter — canonicalCondition so sánh không phân biệt hoa thường / NFC
-      if (selectedCondition !== 'ALL') {
-        if (canonicalCondition(a.condition).toLowerCase() !== cleanText(selectedCondition).toLowerCase()) return false;
-      }
-
-      // Status Filter — canonicalStatus so sánh không phân biệt hoa thường / NFC / NFD
-      if (selectedStatus !== 'ALL') {
-        if (canonicalStatus(a.status).toLowerCase() !== cleanText(selectedStatus).toLowerCase()) return false;
-      }
-
-      // Asset Type Filter
-      if (selectedType !== 'ALL') {
-        if (cleanText(a.type).toLowerCase() !== cleanText(selectedType).toLowerCase()) return false;
-      }
-
-      // Asset Management Category Filter (Công cụ dụng cụ / Tài sản hay điều chuyển / Tài sản cá nhân)
-      if (selectedCategory !== 'ALL') {
-        const cat = canonicalAssetCategory(a.assetCategory);
-        if (selectedCategory === 'UNCLASSIFIED') {
-          if (cat !== '') return false;
-        } else if (cat !== selectedCategory) {
-          return false;
-        }
-      }
-
-      // Import Year Filter
-      if (selectedYear !== 'ALL') {
-        const aYear = String(a.importYear || a.purchaseYear || (a.purchaseDate ? String(a.purchaseDate).slice(0, 4) : ''));
-        if (aYear !== selectedYear) return false;
-      }
-
-      // Price Range Filter
-      if (selectedPriceRange !== 'ALL') {
-        const cost = Number(a.cost) || 0;
-        if (selectedPriceRange === 'under5m' && cost >= 5000000) return false;
-        if (selectedPriceRange === '5to20m' && (cost < 5000000 || cost >= 20000000)) return false;
-        if (selectedPriceRange === '20to50m' && (cost < 20000000 || cost >= 50000000)) return false;
-        if (selectedPriceRange === 'over50m' && cost < 50000000) return false;
-      }
-
-      return true;
+      return matchesSharedAssetFilter(a, sharedFilters, {
+        skipDept: !permissions?.isSuperAdmin,
+        departments,
+        movementFlagsByAssetId
+      });
     });
-  }, [assets, currentUser, permissions?.isSuperAdmin, isViewingArchivedStatuses, searchTerm, selectedDept, selectedLocation, selectedMovement, movementFlagsByAssetId, selectedCondition, selectedStatus, selectedType, selectedCategory, selectedYear, selectedPriceRange, quickFilter]);
+    return sortAssetsAlphabetically(matched, nameSortOrder);
+  }, [assets, departments, currentUser, permissions?.isSuperAdmin, sharedFilters, movementFlagsByAssetId, nameSortOrder]);
 
 
   const totalFilteredQuantity = useMemo(() => {
@@ -901,6 +689,41 @@ export default function AssetList({ setActiveTab }) {
             </button>
           ))}
 
+          {selectedCampus !== 'ALL' && selectedLocation === 'ALL' && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                borderRadius: '16px',
+                padding: '4px 10px',
+                fontSize: '0.78rem',
+                fontWeight: 700,
+                background: '#dbeafe',
+                color: '#1e40af',
+                border: '1px solid #93c5fd'
+              }}
+            >
+              Cơ sở: {selectedCampus}
+              <button
+                type="button"
+                onClick={() => updateSharedFilter({ campus: 'ALL', slipScope: '' })}
+                style={{
+                  border: 'none',
+                  background: 'transparent',
+                  color: '#1e40af',
+                  cursor: 'pointer',
+                  padding: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center'
+                }}
+                title="Bỏ lọc theo cơ sở"
+              >
+                <X size={12} />
+              </button>
+            </span>
+          )}
+
           {hasActiveFilters && (
             <button
               type="button"
@@ -966,38 +789,71 @@ export default function AssetList({ setActiveTab }) {
 
           {/* Dept Filter (Phòng/Khoa) */}
           <div>
-            <select
-              className="form-select"
-              value={!permissions?.isSuperAdmin ? (currentUser?.departmentName || currentUser?.department || 'ALL') : selectedDept}
-              onChange={(e) => handleDeptFilterChange(e.target.value)}
-              disabled={!permissions?.isSuperAdmin}
-              title={!permissions?.isSuperAdmin ? `Phạm vi cố định theo đơn vị: ${currentUser?.departmentName || currentUser?.department}` : 'Lọc tài sản theo Phòng/Khoa'}
-            >
-              <option value="ALL">-- Tất cả Phòng/Khoa --</option>
-              {sortedDepartments.map(d => (
-                <option key={d.id} value={d.name}>{d.name}</option>
-              ))}
-            </select>
+            {(() => {
+              const matchedDeptObj = selectedDept !== 'ALL' ? findMatchingDepartment(selectedDept, sortedDepartments, assets) : null;
+              const deptSelectValue = !permissions?.isSuperAdmin
+                ? (currentUser?.departmentName || currentUser?.department || 'ALL')
+                : (matchedDeptObj?.name || selectedDept);
+              const hasDeptOption =
+                deptSelectValue === 'ALL' ||
+                sortedDepartments.some(d => d.name === deptSelectValue);
+
+              return (
+                <select
+                  className="form-select"
+                  value={deptSelectValue}
+                  onChange={(e) => handleDeptFilterChange(e.target.value)}
+                  disabled={!permissions?.isSuperAdmin}
+                  title={!permissions?.isSuperAdmin ? `Phạm vi cố định theo đơn vị: ${currentUser?.departmentName || currentUser?.department}` : 'Lọc tài sản theo Phòng/Khoa'}
+                >
+                  <option value="ALL">-- Tất cả Phòng/Khoa --</option>
+                  {!hasDeptOption && deptSelectValue && (
+                    <option value={deptSelectValue}>{deptSelectValue}</option>
+                  )}
+                  {sortedDepartments.map(d => (
+                    <option key={d.id} value={d.name}>{d.name}</option>
+                  ))}
+                </select>
+              );
+            })()}
           </div>
 
           {/* Location Filter (Phòng thuộc đơn vị đang chọn) */}
           <div>
-            <select
-              className="form-select"
-              value={selectedLocation}
-              onChange={(e) => setSelectedLocation(e.target.value)}
-              title="Lọc theo phòng thuộc đơn vị đang chọn"
-            >
-              <option value="ALL">-- Vị trí / Phòng (Tất cả) --</option>
-              {availableRoomOptions.map(room => (
-                <option key={room.value} value={room.value} title={room.fullPath}>
-                  {room.label} ({room.count})
-                </option>
-              ))}
-              {unassignedRoomCount > 0 && (
-                <option value="UNASSIGNED">Chưa phân bổ vị trí ({unassignedRoomCount})</option>
-              )}
-            </select>
+            {(() => {
+              const normLocValue =
+                selectedLocation === 'ALL' || selectedLocation === 'UNASSIGNED'
+                  ? selectedLocation
+                  : normalizeLocationPath(selectedLocation);
+              const hasExactRoomOption =
+                normLocValue === 'ALL' ||
+                normLocValue === 'UNASSIGNED' ||
+                availableRoomOptions.some(r => r.value === normLocValue);
+
+              return (
+                <select
+                  className="form-select"
+                  value={normLocValue}
+                  onChange={(e) => handleLocationFilterChange(e.target.value)}
+                  title="Lọc theo phòng thuộc đơn vị đang chọn"
+                >
+                  <option value="ALL">-- Vị trí / Phòng (Tất cả) --</option>
+                  {!hasExactRoomOption && normLocValue && (
+                    <option value={normLocValue}>
+                      Khu vực: {selectedLocation}
+                    </option>
+                  )}
+                  {availableRoomOptions.map(room => (
+                    <option key={room.value} value={room.value} title={room.fullPath}>
+                      {room.label} ({room.count})
+                    </option>
+                  ))}
+                  {unassignedRoomCount > 0 && (
+                    <option value="UNASSIGNED">Chưa phân bổ vị trí ({unassignedRoomCount})</option>
+                  )}
+                </select>
+              );
+            })()}
           </div>
 
           {/* Movement / Biến động Filter */}
@@ -1144,7 +1000,30 @@ export default function AssetList({ setActiveTab }) {
             <tr>
               <th style={{ width: '40px', textAlign: 'center' }}>STT</th>
               <th>Mã tài sản</th>
-              <th>Tên tài sản & Loại TS</th>
+              <th
+                onClick={() => setNameSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'))}
+                style={{ cursor: 'pointer', userSelect: 'none' }}
+                title={nameSortOrder === 'asc' ? 'Đang sắp xếp A → Z (Nhấn để đổi Z → A)' : 'Đang sắp xếp Z → A (Nhấn để đổi A → Z)'}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <span>Tên tài sản &amp; Loại TS</span>
+                  <span style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 3,
+                    padding: '1px 6px',
+                    borderRadius: 6,
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    background: '#eff6ff',
+                    color: '#1d4ed8',
+                    border: '1px solid #bfdbfe'
+                  }}>
+                    {nameSortOrder === 'asc' ? <ArrowUpAZ size={13} /> : <ArrowDownZA size={13} />}
+                    {nameSortOrder === 'asc' ? 'A-Z' : 'Z-A'}
+                  </span>
+                </span>
+              </th>
               <th style={{ textAlign: 'center' }}>Phân loại</th>
               <th style={{ textAlign: 'center', width: '90px' }}>Năm nhập</th>
               <th style={{ textAlign: 'center', width: '95px' }}>Số lượng</th>

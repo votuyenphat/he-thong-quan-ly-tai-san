@@ -10,6 +10,7 @@ import {
   isKhoaDepartment,
   removeVietnameseDiacritics
 } from './normalize.js';
+import { matchesLocationAndCampusFilter } from './sharedFilterHelper.js';
 
 export const SCHOOL_HEADER_TITLE = 'TRƯỜNG CĐBK NAM SÀI GÒN';
 export const SLIP_SUBTITLE = 'TEM KIỂM KÊ TÀI SẢN';
@@ -382,6 +383,7 @@ export function generateSlipQrDataUrl(qrText) {
 export const SLIP_EXCLUSION_STORAGE_KEY = 'qlts_inventory_slip_exclusions_v1';
 
 export const DEFAULT_SLIP_EXCLUSION_CONFIG = {
+  excludePersonalAssets: true,      // Toàn bộ tài sản cá nhân (không in tem)
   excludeFansAcSpeakers: true,      // Quạt, máy lạnh, loa (các phòng/khoa)
   excludeDormitoryFixtures: true,   // Giường, gương, đồng hồ điện/nước, tủ sắt, bồn rửa mặt (của Ký túc xá / P.HSSV)
   excludeRequestedSmallItems: true, // Băng thun, kéo, bộ cọ trang điểm, muỗng, mền, gối, khăn, xô, vá múc cơm, thau, thớt, thùng rác, áo, thảm...
@@ -392,6 +394,11 @@ export const DEFAULT_SLIP_EXCLUSION_CONFIG = {
 };
 
 export const SLIP_EXCLUSION_GROUPS = [
+  {
+    key: 'excludePersonalAssets',
+    title: 'Tài sản cá nhân',
+    description: 'Toàn bộ tài sản được phân loại quản lý là "Tài sản cá nhân"'
+  },
   {
     key: 'excludeFansAcSpeakers',
     title: 'Quạt, Máy lạnh, Loa (các Phòng / Khoa)',
@@ -493,6 +500,7 @@ export function applyAssetsSlipExclusion(rawConfig = DEFAULT_SLIP_EXCLUSION_CONF
  */
 export function areSlipExclusionConfigsEqual(a, b) {
   const norm = (c = {}) => ({
+    excludePersonalAssets: Boolean(c.excludePersonalAssets ?? true),
     excludeFansAcSpeakers: Boolean(c.excludeFansAcSpeakers ?? true),
     excludeDormitoryFixtures: Boolean(c.excludeDormitoryFixtures ?? true),
     excludeRequestedSmallItems: Boolean(c.excludeRequestedSmallItems ?? true),
@@ -615,6 +623,11 @@ export function evaluateSlipExclusion(asset, rawConfig = DEFAULT_SLIP_EXCLUSION_
   }
   if (assetKey && Array.isArray(cfg.forceExcludeIds) && cfg.forceExcludeIds.includes(assetKey)) {
     return { excluded: true, reason: 'Đã chọn bỏ không in thủ công', groupId: 'manual', isManualOverride: true };
+  }
+
+  // Không in tem cho toàn bộ Tài sản cá nhân
+  if (cfg.excludePersonalAssets && canonicalAssetCategory(asset.assetCategory) === 'Tài sản cá nhân') {
+    return { excluded: true, reason: 'Tài sản cá nhân (không in tem)', groupId: 'excludePersonalAssets' };
   }
 
   const normName = cleanText(asset.name).toLowerCase();
@@ -956,6 +969,13 @@ export function parseScopeSelection(selectionValue = '') {
       deptName: 'ALL'
     };
   }
+  if (raw.startsWith('DEPT|||')) {
+    return {
+      mode: 'DEPT_ONLY',
+      campus: 'ALL',
+      deptName: cleanText(raw.slice('DEPT|||'.length))
+    };
+  }
   if (raw.includes('|||')) {
     const [campusPart, deptPart] = raw.split('|||');
     return {
@@ -1020,9 +1040,9 @@ export function filterAndSortAssetsByScope({
     }
 
     if (selectedLocationPath && selectedLocationPath !== 'ALL') {
-      const aLoc = cleanText(asset.locationPath).toLowerCase();
-      const targetLoc = cleanText(selectedLocationPath).toLowerCase();
-      if (aLoc !== targetLoc) return false;
+      if (!matchesLocationAndCampusFilter(asset, { location: selectedLocationPath })) {
+        return false;
+      }
     }
 
     return true;

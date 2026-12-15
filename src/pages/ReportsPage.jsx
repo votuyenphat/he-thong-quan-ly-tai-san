@@ -1,11 +1,17 @@
 // src/pages/ReportsPage.jsx
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useMemo, useCallback } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { exportToExcel } from '../utils/exportExcel';
 import { printElement } from '../utils/printHelpers';
 import { formatVND, formatDate } from '../utils/formatters';
-import { cleanText, getAssetDisplayLocation } from '../utils/normalize';
+import { cleanText, getAssetDisplayLocation, sortAssetsAlphabetically } from '../utils/normalize';
+import SharedFilterBar from '../components/common/SharedFilterBar';
+import {
+  matchesSharedAssetFilter,
+  findMatchingDepartment,
+  hasActiveSharedAssetFilters
+} from '../utils/sharedFilterHelper';
 import {
   FileSpreadsheet,
   Printer,
@@ -26,7 +32,11 @@ export default function ReportsPage() {
     transfers = [],
     recalls = [],
     liquidations = [],
-    inventorySessions = []
+    inventorySessions = [],
+    sharedFilters,
+    updateSharedFilter,
+    resetSharedFilters,
+    movementFlagsByAssetId
   } = useAssets();
   const { currentUser, permissions } = useAuth();
   const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
@@ -50,22 +60,33 @@ export default function ReportsPage() {
 
   const effectiveUserDeptName = authorizedDept?.name || '';
 
-  const [selectedReportType, setSelectedReportType] = useState('1'); // 1 to 13
-  const [selectedDept, setSelectedDept] = useState('ALL');
-  // Trạng thái đã lọc yêu cầu hay chưa (khi chưa lọc -> không hiện bảng xem trước)
-  const [appliedCriteria, setAppliedCriteria] = useState(null);
+  const selectedReportType = sharedFilters?.reportType || '1'; // 1 to 13
+  const setSelectedReportType = (val) => updateSharedFilter({ reportType: val });
+  const selectedDept = useMemo(() => {
+    const raw = sharedFilters?.dept || 'ALL';
+    if (raw === 'ALL') return 'ALL';
+    const matched = findMatchingDepartment(raw, departments, assets);
+    return matched?.name || raw;
+  }, [sharedFilters?.dept, departments, assets]);
+  const setSelectedDept = (val) => updateSharedFilter({ dept: val, location: 'ALL', campus: 'ALL', slipScope: '' });
 
-  const handleViewReport = () => {
-    setAppliedCriteria({
+  // Trạng thái đã lọc yêu cầu hay chưa (lưu vào sharedFilters để giữ nguyên khi chuyển qua lại giữa các phần)
+  const reportApplied = Boolean(sharedFilters?.reportApplied) || hasActiveSharedAssetFilters(sharedFilters);
+  const appliedCriteria = useMemo(() => {
+    if (!reportApplied) return null;
+    return {
       reportType: selectedReportType,
       dept: isSuperAdmin ? selectedDept : effectiveUserDeptName
-    });
+    };
+  }, [reportApplied, selectedReportType, isSuperAdmin, selectedDept, effectiveUserDeptName]);
+
+  const handleViewReport = () => {
+    updateSharedFilter({ reportApplied: true });
   };
 
   const handleResetFilter = () => {
-    setSelectedReportType('1');
-    setSelectedDept(isSuperAdmin ? 'ALL' : effectiveUserDeptName);
-    setAppliedCriteria(null);
+    resetSharedFilters();
+    updateSharedFilter({ reportType: '1', reportApplied: false });
   };
 
   // Kiểm tra 1 bản ghi có thuộc phạm vi phòng/ban đang xét hay không
@@ -197,11 +218,20 @@ export default function ReportsPage() {
     (appliedCriteria.reportType !== selectedReportType ||
       (isSuperAdmin && appliedCriteria.dept !== selectedDept));
 
-  // Dynamic Data Generator based on Report Type (chỉ tính toán khi đã bấm Xem báo cáo)
+  // Dynamic Data Generator based on Report Type (chỉ tính toán khi đã bấm Xem báo cáo hoặc đang có bộ lọc đồng bộ)
   const reportData = useMemo(() => {
     if (!appliedCriteria) return [];
-    const filteredAssets = assets.filter(a =>
-      matchesTargetDept(a?.departmentId, a?.departmentName, activeDept)
+    const filteredAssets = sortAssetsAlphabetically(
+      assets.filter(a => {
+        if (!matchesTargetDept(a?.departmentId, a?.departmentName, activeDept)) return false;
+        return matchesSharedAssetFilter(a, sharedFilters, {
+          skipDept: true,
+          skipCatalogCheck: true,
+          departments,
+          movementFlagsByAssetId
+        });
+      }),
+      'asc'
     );
 
     switch (activeReportType) {
@@ -474,7 +504,7 @@ export default function ReportsPage() {
       default:
         return [];
     }
-  }, [assets, departments, transfers, recalls, liquidations, inventorySessions, activeReportType, activeDept, availableDepts, appliedCriteria, isSuperAdmin, matchesTargetDept]);
+  }, [assets, departments, transfers, recalls, liquidations, inventorySessions, activeReportType, activeDept, availableDepts, appliedCriteria, isSuperAdmin, matchesTargetDept, sharedFilters, movementFlagsByAssetId]);
 
   // Tổng giá trị tính toán
   const totalReportValue = useMemo(() => {
@@ -560,6 +590,7 @@ export default function ReportsPage() {
       </div>
 
       {/* Selector & Filter Bar */}
+      <SharedFilterBar />
       <div className="card" style={{ marginBottom: 20, padding: '18px 22px' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: 16, alignItems: 'flex-end' }}>
           <div>

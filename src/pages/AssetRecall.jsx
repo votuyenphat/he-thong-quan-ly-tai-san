@@ -7,6 +7,12 @@ import { printElement } from '../utils/printHelpers';
 import { cleanText, canonicalStatus } from '../utils/normalize';
 import { getTodayISO, isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 import Modal from '../components/common/Modal';
+import SharedFilterBar from '../components/common/SharedFilterBar';
+import {
+  hasActiveSharedAssetFilters,
+  matchesDepartmentFilter,
+  matchesSharedAssetFilter
+} from '../utils/sharedFilterHelper';
 import {
   RotateCcw,
   Plus,
@@ -24,7 +30,16 @@ import {
 } from 'lucide-react';
 
 export default function AssetRecall() {
-  const { assets, recalls, createRecall, approveRecall, deleteRecall } = useAssets();
+  const {
+    assets,
+    departments,
+    recalls,
+    createRecall,
+    approveRecall,
+    deleteRecall,
+    sharedFilters,
+    movementFlagsByAssetId
+  } = useAssets();
   const { currentUser, permissions } = useAuth();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -57,7 +72,8 @@ export default function AssetRecall() {
     return idSet;
   }, [recalls]);
 
-  // Danh sách tài sản có thể thu hồi (đang sử dụng hoặc đang điều chuyển, không tính đã thanh lý, đã trong kho hoặc đang chờ duyệt thu hồi; giới hạn theo phòng cho QL phòng)
+  // Danh sách tài sản có thể thu hồi (đang sử dụng hoặc đang điều chuyển, không tính đã thanh lý, đã trong kho hoặc đang chờ duyệt thu hồi; giới hạn theo phòng cho QL phòng & bộ lọc đồng bộ)
+  const hasSharedFilter = hasActiveSharedAssetFilters(sharedFilters);
   const recallableAssets = useMemo(() => {
     let list = assets.filter(a => {
       const st = canonicalStatus(a.status);
@@ -72,20 +88,79 @@ export default function AssetRecall() {
         return matchDeptId || matchDeptName;
       });
     }
+    if (hasSharedFilter) {
+      list = list.filter(a =>
+        matchesSharedAssetFilter(a, sharedFilters, {
+          skipDept: !permissions?.isSuperAdmin,
+          skipSearch: true,
+          departments,
+          movementFlagsByAssetId
+        })
+      );
+    }
     return list;
-  }, [assets, permissions?.isSuperAdmin, currentUser, pendingRecallAssetIds]);
+  }, [assets, departments, permissions?.isSuperAdmin, currentUser, pendingRecallAssetIds, hasSharedFilter, sharedFilters, movementFlagsByAssetId]);
 
-  // Lọc danh sách biên bản thu hồi: Super Admin thấy toàn bộ, QL phòng chỉ thấy phiếu của phòng mình
+  // Lọc danh sách biên bản thu hồi theo quyền & bộ lọc đồng bộ toàn hệ thống
+  const hasNonDeptSharedFilter = useMemo(
+    () => hasActiveSharedAssetFilters({ ...sharedFilters, dept: 'ALL' }),
+    [sharedFilters]
+  );
+
   const visibleRecalls = useMemo(() => {
-    if (permissions?.isSuperAdmin) return recalls;
-    const userDeptId = currentUser?.departmentId;
-    const userDeptName = currentUser?.departmentName || currentUser?.department;
-    return recalls.filter(r => {
-      const matchDeptId = userDeptId && (r.departmentId || r.fromDepartmentId) && cleanText(r.departmentId || r.fromDepartmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
-      const matchDeptName = userDeptName && (r.departmentName || r.fromDepartmentName) && cleanText(r.departmentName || r.fromDepartmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
-      return matchDeptId || matchDeptName;
+    const assetById = new Map();
+    const assetByCode = new Map();
+    (assets || []).forEach(a => {
+      if (a?.id) assetById.set(a.id, a);
+      if (a?.code) assetByCode.set(cleanText(a.code).toLowerCase(), a);
     });
-  }, [recalls, permissions?.isSuperAdmin, currentUser]);
+
+    return recalls.filter(r => {
+      if (!permissions?.isSuperAdmin) {
+        const userDeptId = currentUser?.departmentId;
+        const userDeptName = currentUser?.departmentName || currentUser?.department;
+        const matchDeptId = userDeptId && (r.departmentId || r.fromDepartmentId) && cleanText(r.departmentId || r.fromDepartmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
+        const matchDeptName = userDeptName && (r.departmentName || r.fromDepartmentName) && cleanText(r.departmentName || r.fromDepartmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
+        if (!matchDeptId && !matchDeptName) return false;
+      } else if (sharedFilters?.dept && sharedFilters.dept !== 'ALL') {
+        const matchDirect = matchesDepartmentFilter(
+          r.departmentId || r.fromDepartmentId,
+          r.departmentName || r.fromDepartmentName,
+          sharedFilters.dept,
+          departments
+        );
+        const matchItems = Array.isArray(r.items) && r.items.some(it =>
+          matchesDepartmentFilter(it.departmentId, it.departmentName, sharedFilters.dept, departments)
+        );
+        if (!matchDirect && !matchItems) return false;
+      }
+
+      if (hasNonDeptSharedFilter) {
+        const itemRefs = Array.isArray(r.items) && r.items.length > 0
+          ? r.items.map(it => assetById.get(it.assetId) || assetByCode.get(cleanText(it.assetCode).toLowerCase())).filter(Boolean)
+          : [assetById.get(r.assetId) || assetByCode.get(cleanText(r.assetCode).toLowerCase())].filter(Boolean);
+
+        if (itemRefs.length > 0) {
+          const anyMatched = itemRefs.some(a =>
+            matchesSharedAssetFilter(a, sharedFilters, {
+              skipDept: true,
+              skipCatalogCheck: true,
+              departments,
+              movementFlagsByAssetId
+            })
+          );
+          if (!anyMatched) return false;
+        } else if (cleanText(sharedFilters?.searchTerm)) {
+          const q = cleanText(sharedFilters.searchTerm).toLowerCase();
+          const text = [r.code, r.assetCode, r.assetName, r.departmentName, r.fromLocation, r.sender, r.receiver, r.reason]
+            .filter(Boolean).join(' ').toLowerCase();
+          if (!text.includes(q)) return false;
+        }
+      }
+
+      return true;
+    });
+  }, [recalls, assets, departments, permissions?.isSuperAdmin, currentUser, sharedFilters, hasNonDeptSharedFilter, movementFlagsByAssetId]);
 
   // Gợi ý thông minh tìm kiếm tài sản thu hồi
   const filteredAssetSuggestions = useMemo(() => {
@@ -256,6 +331,7 @@ export default function AssetRecall() {
       </div>
 
       {/* Recalls List Table */}
+      <SharedFilterBar />
       <div className="card">
         <h3 className="card-title">
           <span>Danh Sách Các Biên Bản Thu Hồi Tài Sản</span>

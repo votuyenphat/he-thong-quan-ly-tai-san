@@ -1,12 +1,19 @@
 // src/pages/InventorySlipGenerator.jsx
 // Trang Tạo Phiếu Kiểm Kê Tự Động: Chọn "Vị trí cơ sở - Phòng/Khoa" & "Năm kiểm kê", kèm Mã QR bên phải phiếu
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
+import SharedFilterBar from '../components/common/SharedFilterBar';
 import { generateAssetCardImageDataUrl } from '../utils/assetCardImage';
 import { exportToExcel } from '../utils/exportExcel';
 import { cleanText, canonicalStatus, removeVietnameseDiacritics } from '../utils/normalize';
+import { normalizeLocationPath, parseLocationParts } from '../utils/locationTreeHelper';
+import {
+  hasActiveSharedAssetFilters,
+  matchesSharedAssetFilter,
+  findMatchingDepartment
+} from '../utils/sharedFilterHelper';
 import {
   SCHOOL_HEADER_TITLE,
   SLIP_SUBTITLE,
@@ -67,8 +74,29 @@ import {
 } from 'lucide-react';
 
 export default function InventorySlipGenerator() {
-  const { assets = [], departments = [], inventorySessions = [], c53Config } = useAssets();
+  const {
+    assets = [],
+    departments = [],
+    inventorySessions = [],
+    c53Config,
+    sharedFilters,
+    updateSharedFilter,
+    movementFlagsByAssetId
+  } = useAssets();
   const { currentUser, permissions } = useAuth();
+
+  // Tài sản sau khi áp dụng các bộ lọc thuộc tính đồng bộ (từ khóa, phân loại, tình trạng, trạng thái, năm nhập, mức giá, biến động...)
+  const attributeFilteredAssets = useMemo(() => {
+    return (assets || []).filter(a =>
+      matchesSharedAssetFilter(a, sharedFilters, {
+        skipDept: true,
+        skipLocation: true,
+        skipCatalogCheck: true,
+        departments,
+        movementFlagsByAssetId
+      })
+    );
+  }, [assets, sharedFilters, departments, movementFlagsByAssetId]);
 
   // Bộ lọc tự động loại trừ các tài sản không in tem (bản đã lưu + bản đang chọn chỉnh sửa trước khi bấm Lưu lại)
   const [exclusionConfig, setExclusionConfig] = useState(() => loadSlipExclusionConfig());
@@ -158,8 +186,8 @@ export default function InventorySlipGenerator() {
 
   // Tổng hợp danh sách lựa chọn "Vị trí cơ sở - Phòng/Khoa" từ dữ liệu hệ thống (tính số phiếu thực in sau lọc)
   const { options: allScopeOptions, campusGroups: allCampusGroups } = useMemo(() => {
-    return buildCampusDepartmentOptions(assets, departments, exclusionConfig);
-  }, [assets, departments, exclusionConfig]);
+    return buildCampusDepartmentOptions(attributeFilteredAssets, departments, exclusionConfig);
+  }, [attributeFilteredAssets, departments, exclusionConfig]);
 
   // Nếu là tài khoản Quản lý phòng cụ thể -> chỉ hiển thị đúng phòng/ban được phân quyền (không bao giờ mở toàn trường)
   const { visibleOptions, visibleCampusGroups, allowAllSchool } = useMemo(() => {
@@ -239,28 +267,93 @@ export default function InventorySlipGenerator() {
     };
   }, []);
 
-  const [userSelectedScope, setUserSelectedScope] = useState(initialParams.scope);
-  const [inventoryYear, setInventoryYear] = useState(initialParams.year);
-  const [selectedLocationPath, setSelectedLocationPath] = useState('ALL');
+  const appliedUrlInitRef = useRef(false);
+  useEffect(() => {
+    if (appliedUrlInitRef.current) return;
+    appliedUrlInitRef.current = true;
+    if (initialParams.scope) {
+      const parsed = parseScopeSelection(initialParams.scope);
+      if (parsed.mode === 'ALL') {
+        updateSharedFilter({ dept: 'ALL', campus: 'ALL', slipScope: 'ALL' });
+      } else if (parsed.mode === 'CAMPUS') {
+        updateSharedFilter({ dept: 'ALL', campus: parsed.campus, slipScope: initialParams.scope });
+      } else if (parsed.mode === 'PAIR') {
+        updateSharedFilter({ dept: parsed.deptName, campus: parsed.campus, slipScope: initialParams.scope });
+      } else if (parsed.deptName && parsed.deptName !== 'ALL') {
+        updateSharedFilter({ dept: parsed.deptName, slipScope: initialParams.scope });
+      }
+    }
+  }, [initialParams.scope, updateSharedFilter]);
+
+  const inventoryYear = Number(sharedFilters?.inventoryYear) || initialParams.year;
   const [viewMode, setViewMode] = useState('paged'); // 'paged' | 'all'
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Tự động xác định lựa chọn "Vị trí cơ sở - Phòng/Khoa" hiệu lực (kể cả ngay khi dữ liệu Cloud vừa tải về)
+  const hasAnySharedAssetFilter = useMemo(
+    () => hasActiveSharedAssetFilters(sharedFilters),
+    [sharedFilters]
+  );
+
+  // Tự động xác định lựa chọn "Vị trí cơ sở - Phòng/Khoa" hiệu lực từ bộ lọc đồng bộ toàn hệ thống
   const selectedScope = useMemo(() => {
-    if (userSelectedScope) {
-      if (userSelectedScope === 'ALL' && allowAllSchool) return 'ALL';
-      if (userSelectedScope.startsWith('CAMPUS|||') && allowAllSchool) return userSelectedScope;
+    const explicitScope = cleanText(sharedFilters?.slipScope);
+    if (explicitScope) {
+      if (explicitScope === 'ALL' && allowAllSchool) return 'ALL';
+      if (explicitScope.startsWith('CAMPUS|||') && allowAllSchool) return explicitScope;
+      if (explicitScope.startsWith('DEPT|||') && allowAllSchool) return explicitScope;
 
-      const exact = visibleOptions.find(o => o.value === userSelectedScope);
+      const exact = visibleOptions.find(o => o.value === explicitScope);
       if (exact) return exact.value;
+    }
 
-      const normInput = cleanText(userSelectedScope).toLowerCase();
-      const byDeptOrLabel = visibleOptions.find(
+    const sharedDept = cleanText(sharedFilters?.dept);
+    if (sharedDept && sharedDept !== 'ALL') {
+      const matchedDeptObj = findMatchingDepartment(sharedDept, departments, assets);
+      const normDeptName = cleanText(matchedDeptObj?.name || sharedDept).toLowerCase();
+      const normDeptId = cleanText(matchedDeptObj?.id || sharedDept).toLowerCase();
+
+      const matchingOpts = visibleOptions.filter(
         o =>
-          cleanText(o.label).toLowerCase() === normInput ||
-          cleanText(o.deptName).toLowerCase() === normInput
+          cleanText(o.deptName).toLowerCase() === normDeptName ||
+          (normDeptId && cleanText(o.deptId).toLowerCase() === normDeptId)
       );
-      if (byDeptOrLabel) return byDeptOrLabel.value;
+
+      if (matchingOpts.length > 0) {
+        const sharedCampus = cleanText(sharedFilters?.campus);
+        const locParts =
+          sharedFilters?.location && sharedFilters.location !== 'ALL' && sharedFilters.location !== 'UNASSIGNED'
+            ? parseLocationParts(sharedFilters.location)
+            : [];
+        const preferredCampus =
+          sharedCampus && sharedCampus !== 'ALL'
+            ? sharedCampus
+            : (locParts[0] || '');
+
+        if (preferredCampus) {
+          const byCampus = matchingOpts.find(
+            o => cleanText(o.campus).toLowerCase() === cleanText(preferredCampus).toLowerCase()
+          );
+          if (byCampus) return byCampus.value;
+        }
+
+        if (matchingOpts.length === 1 || !allowAllSchool) {
+          return matchingOpts[0].value;
+        }
+        return `DEPT|||${matchingOpts[0].deptName}`;
+      }
+
+      if (allowAllSchool) {
+        return `DEPT|||${matchedDeptObj?.name || sharedDept}`;
+      }
+    }
+
+    const sharedCampus = cleanText(sharedFilters?.campus);
+    if (sharedCampus && sharedCampus !== 'ALL' && allowAllSchool) {
+      return `CAMPUS|||${sharedCampus}`;
+    }
+
+    if (hasAnySharedAssetFilter && allowAllSchool) {
+      return 'ALL';
     }
 
     if (visibleOptions.length > 0) {
@@ -276,7 +369,17 @@ export default function InventorySlipGenerator() {
     }
 
     return '';
-  }, [userSelectedScope, visibleOptions, allowAllSchool]);
+  }, [
+    sharedFilters?.slipScope,
+    sharedFilters?.dept,
+    sharedFilters?.campus,
+    sharedFilters?.location,
+    hasAnySharedAssetFilter,
+    visibleOptions,
+    allowAllSchool,
+    departments,
+    assets
+  ]);
 
   const parsedScope = useMemo(() => parseScopeSelection(selectedScope), [selectedScope]);
 
@@ -285,13 +388,22 @@ export default function InventorySlipGenerator() {
   }, [visibleOptions, selectedScope]);
 
   const handleScopeChange = (e) => {
-    setUserSelectedScope(e.target.value);
-    setSelectedLocationPath('ALL');
+    const val = e.target.value;
+    const parsed = parseScopeSelection(val);
+    if (parsed.mode === 'ALL') {
+      updateSharedFilter({ dept: 'ALL', campus: 'ALL', location: 'ALL', slipScope: 'ALL' });
+    } else if (parsed.mode === 'CAMPUS') {
+      updateSharedFilter({ dept: 'ALL', campus: parsed.campus, location: 'ALL', slipScope: val });
+    } else if (parsed.mode === 'PAIR') {
+      updateSharedFilter({ dept: parsed.deptName, campus: parsed.campus, location: 'ALL', slipScope: val });
+    } else {
+      updateSharedFilter({ dept: parsed.deptName || 'ALL', campus: 'ALL', location: 'ALL', slipScope: val });
+    }
     setCurrentPage(1);
   };
 
   const handleYearChange = (e) => {
-    setInventoryYear(Number(e.target.value));
+    updateSharedFilter({ inventoryYear: Number(e.target.value) });
     setCurrentPage(1);
   };
 
@@ -301,7 +413,7 @@ export default function InventorySlipGenerator() {
     const normDept = cleanText(parsedScope.deptName).toLowerCase();
     const locMap = new Map();
 
-    assets.forEach(a => {
+    attributeFilteredAssets.forEach(a => {
       if (!a) return;
       const st = canonicalStatus(a.status);
       if (st === 'Đã thanh lý' || st === 'Mất') return;
@@ -334,7 +446,19 @@ export default function InventorySlipGenerator() {
     });
 
     return Array.from(locMap.values());
-  }, [assets, parsedScope, exclusionConfig]);
+  }, [attributeFilteredAssets, parsedScope, exclusionConfig]);
+
+  // Giá trị Vị trí / Phòng hiệu lực được đồng bộ từ sharedFilters.location
+  const selectedLocationPath = useMemo(() => {
+    const sharedLoc = sharedFilters?.location || 'ALL';
+    if (!sharedLoc || sharedLoc === 'ALL') return 'ALL';
+    if (sharedLoc === 'UNASSIGNED') return 'UNASSIGNED';
+    const normShared = normalizeLocationPath(sharedLoc);
+    const matched = scopeLocations.find(
+      loc => normalizeLocationPath(loc.fullPath) === normShared
+    );
+    return matched ? matched.fullPath : sharedLoc;
+  }, [sharedFilters?.location, scopeLocations]);
 
   // Tự động sinh toàn bộ danh sách phiếu kiểm kê + mã QR bên phải (đã lọc bỏ các tài sản không in tem)
   const {
@@ -356,26 +480,26 @@ export default function InventorySlipGenerator() {
       };
     }
     return generateInventorySlips({
-      assets,
+      assets: attributeFilteredAssets,
       departments,
       selectedScope,
       inventoryYear,
       selectedLocationPath,
       exclusionConfig
     });
-  }, [assets, departments, selectedScope, inventoryYear, selectedLocationPath, exclusionConfig]);
+  }, [attributeFilteredAssets, departments, selectedScope, inventoryYear, selectedLocationPath, exclusionConfig]);
 
   // Toàn bộ tài sản của Cơ sở - Phòng/Khoa đang chọn để hiển thị đầy đủ trong Bộ lọc không in tem
   const panelDepartmentAssets = useMemo(() => {
     if (!selectedScope) return [];
     const { scopedAssets, sortAssets } = filterAndSortAssetsByScope({
-      assets,
+      assets: attributeFilteredAssets,
       departments,
       selectedScope,
       selectedLocationPath: 'ALL'
     });
     return sortAssets(scopedAssets);
-  }, [assets, departments, selectedScope]);
+  }, [attributeFilteredAssets, departments, selectedScope]);
 
   const panelAssetEntries = useMemo(() => {
     return panelDepartmentAssets.map((asset, index) => {
@@ -714,6 +838,9 @@ export default function InventorySlipGenerator() {
         </div>
       </div>
 
+      {/* Thanh hiển thị bộ lọc đồng bộ toàn hệ thống */}
+      <SharedFilterBar onAfterClear={() => setCurrentPage(1)} />
+
       {/* Khung chọn 100% bằng danh sách thả xuống (Chọn chứ không điền) */}
       <div
         className="card no-print"
@@ -724,7 +851,7 @@ export default function InventorySlipGenerator() {
         }}
       >
         <div
-          className={scopeLocations.length > 1 ? 'slip-filter-grid-3' : 'slip-filter-grid-2'}
+          className={scopeLocations.length > 1 || selectedLocationPath !== 'ALL' ? 'slip-filter-grid-3' : 'slip-filter-grid-2'}
         >
           {/* Chọn 1: Vị trí cơ sở - Phòng / Khoa */}
           <div style={{ minWidth: 0 }}>
@@ -747,6 +874,11 @@ export default function InventorySlipGenerator() {
               value={selectedScope}
               onChange={handleScopeChange}
             >
+              {selectedScope.startsWith('DEPT|||') && (
+                <option value={selectedScope}>
+                  Tất cả cơ sở - {selectedScope.slice('DEPT|||'.length)}
+                </option>
+              )}
               {visibleCampusGroups.map(group => (
                 <optgroup key={group.campus} label={`📍 ${group.campus.toUpperCase()}`}>
                   {group.items.map(item => (
@@ -800,8 +932,8 @@ export default function InventorySlipGenerator() {
             </select>
           </div>
 
-          {/* Chọn 3 (Tự động xuất hiện khi đơn vị có từ 2 phòng trở lên): Chọn phòng cụ thể nếu muốn */}
-          {scopeLocations.length > 1 && (
+          {/* Chọn 3 (Tự động xuất hiện khi đơn vị có từ 2 phòng trở lên hoặc đang lọc phòng): Chọn phòng cụ thể nếu muốn */}
+          {(scopeLocations.length > 1 || selectedLocationPath !== 'ALL') && (
             <div style={{ minWidth: 0 }}>
               <label
                 className="form-label"
@@ -820,11 +952,24 @@ export default function InventorySlipGenerator() {
                 }}
                 value={selectedLocationPath}
                 onChange={(e) => {
-                  setSelectedLocationPath(e.target.value);
+                  const val = e.target.value;
+                  updateSharedFilter({
+                    location: val === 'ALL' ? 'ALL' : (val === 'UNASSIGNED' ? 'UNASSIGNED' : normalizeLocationPath(val))
+                  });
                   setCurrentPage(1);
                 }}
               >
                 <option value="ALL">Tất cả phòng của đơn vị ({scopeLocations.length} phòng)</option>
+                {selectedLocationPath !== 'ALL' &&
+                  selectedLocationPath !== 'UNASSIGNED' &&
+                  !scopeLocations.some(loc => loc.fullPath === selectedLocationPath) && (
+                    <option value={selectedLocationPath}>
+                      Khu vực: {selectedLocationPath}
+                    </option>
+                  )}
+                {selectedLocationPath === 'UNASSIGNED' && (
+                  <option value="UNASSIGNED">Chưa phân bổ vị trí</option>
+                )}
                 {scopeLocations.map((loc, idx) => (
                   <option key={idx} value={loc.fullPath}>
                     Phòng / Vị trí: {loc.shortLabel} ({loc.slipCount} phiếu)

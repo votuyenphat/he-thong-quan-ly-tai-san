@@ -9,6 +9,12 @@ import { inferDepartmentLocationPath } from '../utils/locationTreeHelper';
 import { getTodayISO, isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 import Modal from '../components/common/Modal';
 import LocationTreeSelector from '../components/common/LocationTreeSelector';
+import SharedFilterBar from '../components/common/SharedFilterBar';
+import {
+  hasActiveSharedAssetFilters,
+  matchesDepartmentFilter,
+  matchesSharedAssetFilter
+} from '../utils/sharedFilterHelper';
 import {
   ArrowLeftRight,
   Plus,
@@ -28,7 +34,17 @@ import {
 } from 'lucide-react';
 
 export default function AssetTransfer() {
-  const { assets, locations, departments, transfers, createTransfer, approveTransfer, deleteTransfer } = useAssets();
+  const {
+    assets,
+    locations,
+    departments,
+    transfers,
+    createTransfer,
+    approveTransfer,
+    deleteTransfer,
+    sharedFilters,
+    movementFlagsByAssetId
+  } = useAssets();
   const { permissions, currentUser } = useAuth();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -46,18 +62,27 @@ export default function AssetTransfer() {
 
   const targetToDept = departments.find(d => d.id === toDeptId);
 
-  // Gợi ý thông minh danh sách tài sản (loại trừ tài sản đã thanh lý và giới hạn theo phòng nếu là QL phòng)
+  // Gợi ý thông minh danh sách tài sản (loại trừ tài sản đã thanh lý, giới hạn theo phòng nếu là QL phòng & lọc theo bộ lọc đồng bộ)
+  const hasSharedFilter = hasActiveSharedAssetFilters(sharedFilters);
   const filteredAssetSuggestions = useMemo(() => {
-    let available = assets.filter(a => isAssetActiveInCatalog(a));
-    if (!permissions?.isSuperAdmin) {
-      const userDeptId = currentUser?.departmentId;
-      const userDeptName = currentUser?.departmentName || currentUser?.department;
-      available = available.filter(a => {
+    let available = assets.filter(a => {
+      if (!permissions?.isSuperAdmin) {
+        const userDeptId = currentUser?.departmentId;
+        const userDeptName = currentUser?.departmentName || currentUser?.department;
         const matchDeptId = userDeptId && a.departmentId && cleanText(a.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
         const matchDeptName = userDeptName && a.departmentName && cleanText(a.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
-        return matchDeptId || matchDeptName;
-      });
-    }
+        if (!matchDeptId && !matchDeptName) return false;
+      }
+      if (hasSharedFilter) {
+        return matchesSharedAssetFilter(a, sharedFilters, {
+          skipDept: !permissions?.isSuperAdmin,
+          skipSearch: true,
+          departments,
+          movementFlagsByAssetId
+        });
+      }
+      return isAssetActiveInCatalog(a);
+    });
 
     if (!assetSearchTerm.trim()) {
       return available.slice(0, 8);
@@ -71,7 +96,7 @@ export default function AssetTransfer() {
       cleanText(a.locationPath).toLowerCase().includes(q) ||
       cleanText(a.brand).toLowerCase().includes(q)
     ).slice(0, 10);
-  }, [assets, assetSearchTerm, permissions?.isSuperAdmin, currentUser]);
+  }, [assets, assetSearchTerm, permissions?.isSuperAdmin, currentUser, hasSharedFilter, sharedFilters, departments, movementFlagsByAssetId]);
 
   // Thêm tài sản vào danh sách điều chuyển
   const handleAddItem = (asset) => {
@@ -122,19 +147,64 @@ export default function AssetTransfer() {
     }));
   };
 
-  // Lọc danh sách phiếu: Super Admin thấy tất cả; Quản lý phòng thấy phiếu gửi đi VÀ gửi đến phòng mình
+  // Lọc danh sách phiếu: theo quyền phòng ban và bộ lọc đồng bộ toàn hệ thống
+  const hasNonDeptSharedFilter = useMemo(
+    () => hasActiveSharedAssetFilters({ ...sharedFilters, dept: 'ALL' }),
+    [sharedFilters]
+  );
+
   const visibleTransfers = useMemo(() => {
-    if (permissions?.isSuperAdmin) return transfers;
-    const userDeptId = currentUser?.departmentId;
-    const userDeptName = currentUser?.departmentName || currentUser?.department;
-    return transfers.filter(t => {
-      const matchFromId = userDeptId && t.fromDepartmentId && cleanText(t.fromDepartmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
-      const matchToId = userDeptId && t.toDepartmentId && cleanText(t.toDepartmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
-      const matchFromName = userDeptName && t.fromDepartmentName && cleanText(t.fromDepartmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
-      const matchToName = userDeptName && t.toDepartmentName && cleanText(t.toDepartmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
-      return matchFromId || matchToId || matchFromName || matchToName;
+    const assetById = new Map();
+    const assetByCode = new Map();
+    (assets || []).forEach(a => {
+      if (a?.id) assetById.set(a.id, a);
+      if (a?.code) assetByCode.set(cleanText(a.code).toLowerCase(), a);
     });
-  }, [transfers, permissions?.isSuperAdmin, currentUser]);
+
+    return transfers.filter(t => {
+      if (!permissions?.isSuperAdmin) {
+        const userDeptId = currentUser?.departmentId;
+        const userDeptName = currentUser?.departmentName || currentUser?.department;
+        const matchFromId = userDeptId && t.fromDepartmentId && cleanText(t.fromDepartmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
+        const matchToId = userDeptId && t.toDepartmentId && cleanText(t.toDepartmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
+        const matchFromName = userDeptName && t.fromDepartmentName && cleanText(t.fromDepartmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
+        const matchToName = userDeptName && t.toDepartmentName && cleanText(t.toDepartmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
+        if (!matchFromId && !matchToId && !matchFromName && !matchToName) return false;
+      } else if (sharedFilters?.dept && sharedFilters.dept !== 'ALL') {
+        const matchFrom = matchesDepartmentFilter(t.fromDepartmentId, t.fromDepartmentName, sharedFilters.dept, departments);
+        const matchTo = matchesDepartmentFilter(t.toDepartmentId, t.toDepartmentName, sharedFilters.dept, departments);
+        const matchItems = Array.isArray(t.items) && t.items.some(it =>
+          matchesDepartmentFilter(it.departmentId, it.departmentName, sharedFilters.dept, departments)
+        );
+        if (!matchFrom && !matchTo && !matchItems) return false;
+      }
+
+      if (hasNonDeptSharedFilter) {
+        const itemRefs = Array.isArray(t.items) && t.items.length > 0
+          ? t.items.map(it => assetById.get(it.assetId) || assetByCode.get(cleanText(it.assetCode).toLowerCase())).filter(Boolean)
+          : [assetById.get(t.assetId) || assetByCode.get(cleanText(t.assetCode).toLowerCase())].filter(Boolean);
+
+        if (itemRefs.length > 0) {
+          const anyMatched = itemRefs.some(a =>
+            matchesSharedAssetFilter(a, sharedFilters, {
+              skipDept: true,
+              skipCatalogCheck: true,
+              departments,
+              movementFlagsByAssetId
+            })
+          );
+          if (!anyMatched) return false;
+        } else if (cleanText(sharedFilters?.searchTerm)) {
+          const q = cleanText(sharedFilters.searchTerm).toLowerCase();
+          const text = [t.code, t.assetCode, t.assetName, t.fromDepartmentName, t.toDepartmentName, t.fromLocation, t.toLocation, t.sender, t.receiver]
+            .filter(Boolean).join(' ').toLowerCase();
+          if (!text.includes(q)) return false;
+        }
+      }
+
+      return true;
+    });
+  }, [transfers, assets, departments, permissions?.isSuperAdmin, currentUser, sharedFilters, hasNonDeptSharedFilter, movementFlagsByAssetId]);
 
   const handleOpenCreateModal = () => {
     setSelectedItems([]);
@@ -255,6 +325,7 @@ export default function AssetTransfer() {
       </div>
 
       {/* Transfers List Table */}
+      <SharedFilterBar />
       <div className="card">
         <h3 className="card-title">
           <span>Danh Sách Các Phiếu Điều Chuyển</span>

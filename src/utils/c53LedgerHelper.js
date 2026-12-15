@@ -204,6 +204,7 @@ export function computeDepartmentC53Form({
       year: targetYear,
       sections: [],
       flatRows: [],
+      personalRows: [],
       totals: { bookQty: 0, bookValue: 0, actualQty: 0, actualValue: 0, diffQty: 0, diffValue: 0, changedCount: 0 }
     };
   }
@@ -423,12 +424,18 @@ export function computeDepartmentC53Form({
   computedRows.sort((a, b) => VI_COLLATOR.compare(a.name, b.name));
 
   // 3. Chia nhóm mục La Mã (I, II, III...):
+  // - Các tài sản phân loại "Tài sản cá nhân" được tách khỏi bảng chính C53-HD để xuất riêng ở khung Tài sản cá nhân
   // - Các tài sản phân loại "Công cụ dụng cụ" của Phòng/Khoa được tách thành 1 mục riêng: "CÔNG CỤ DỤNG CỤ:"
   // - Các tài sản còn lại:
   //   + Nếu chỉ có <= 1 phòng vị trí hoặc chọn chế độ 'single' -> gom chung vào "I. TRANG THIẾT BỊ:"
   //   + Nếu đơn vị có nhiều phòng / xưởng khác nhau -> tự động chia mục I, II, III... theo từng phòng
+  const personalRows = computedRows
+    .filter(r => r.assetCategory === 'Tài sản cá nhân')
+    .map((r, idx) => ({ ...r, stt: idx + 1 }));
   const ccdcRows = computedRows.filter(r => r.assetCategory === 'Công cụ dụng cụ');
-  const regularRows = computedRows.filter(r => r.assetCategory !== 'Công cụ dụng cụ');
+  const regularRows = computedRows.filter(
+    r => r.assetCategory !== 'Công cụ dụng cụ' && r.assetCategory !== 'Tài sản cá nhân'
+  );
 
   let sections = [];
   if (regularRows.length > 0) {
@@ -492,6 +499,7 @@ export function computeDepartmentC53Form({
     year: targetYear,
     sections,
     flatRows,
+    personalRows,
     totals
   };
 }

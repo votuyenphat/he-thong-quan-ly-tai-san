@@ -5,6 +5,12 @@ import { useAuth } from '../context/AuthContext';
 import { generateLiquidationCode, formatVND, formatDate } from '../utils/formatters';
 import { printElement } from '../utils/printHelpers';
 import Modal from '../components/common/Modal';
+import SharedFilterBar from '../components/common/SharedFilterBar';
+import {
+  hasActiveSharedAssetFilters,
+  matchesDepartmentFilter,
+  matchesSharedAssetFilter
+} from '../utils/sharedFilterHelper';
 import {
   Trash2,
   Plus,
@@ -22,7 +28,17 @@ import { canonicalStatus, cleanText } from '../utils/normalize';
 import { getTodayISO, isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
 
 export default function AssetLiquidation() {
-  const { assets, liquidations, proposeLiquidation, approveLiquidation, completeLiquidation, deleteLiquidation } = useAssets();
+  const {
+    assets,
+    departments,
+    liquidations,
+    proposeLiquidation,
+    approveLiquidation,
+    completeLiquidation,
+    deleteLiquidation,
+    sharedFilters,
+    movementFlagsByAssetId
+  } = useAssets();
   const { permissions, currentUser } = useAuth();
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -30,7 +46,8 @@ export default function AssetLiquidation() {
   const [selectedLq, setSelectedLq] = useState(null);
   const [selectedPrintLq, setSelectedPrintLq] = useState(null);
 
-  // Eligible assets for liquidation proposal (scoped by department for QL phòng)
+  // Eligible assets for liquidation proposal (scoped by department for QL phòng & bộ lọc đồng bộ)
+  const hasSharedFilter = hasActiveSharedAssetFilters(sharedFilters);
   const eligibleAssets = useMemo(() => {
     let list = assets.filter(a => 
       isAssetActiveInCatalog(a) && canonicalStatus(a.status) !== 'Chờ thanh lý'
@@ -44,25 +61,82 @@ export default function AssetLiquidation() {
         return matchDeptId || matchDeptName;
       });
     }
+    if (hasSharedFilter) {
+      list = list.filter(a =>
+        matchesSharedAssetFilter(a, sharedFilters, {
+          skipDept: !permissions?.isSuperAdmin,
+          skipSearch: true,
+          departments,
+          movementFlagsByAssetId
+        })
+      );
+    }
     return list;
-  }, [assets, permissions?.isSuperAdmin, currentUser]);
+  }, [assets, departments, permissions?.isSuperAdmin, currentUser, hasSharedFilter, sharedFilters, movementFlagsByAssetId]);
 
-  // Lọc danh sách hồ sơ thanh lý: Super Admin thấy toàn bộ, QL phòng chỉ thấy hồ sơ thuộc phòng mình
+  // Lọc danh sách hồ sơ thanh lý theo quyền & bộ lọc đồng bộ toàn hệ thống
+  const hasNonDeptSharedFilter = useMemo(
+    () => hasActiveSharedAssetFilters({ ...sharedFilters, dept: 'ALL' }),
+    [sharedFilters]
+  );
+
   const visibleLiquidations = useMemo(() => {
-    if (permissions?.isSuperAdmin) return liquidations;
-    const userDeptId = currentUser?.departmentId;
-    const userDeptName = currentUser?.departmentName || currentUser?.department;
-    return liquidations.filter(lq => {
-      const matchDirectId = userDeptId && lq.departmentId && cleanText(lq.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
-      const matchDirectName = userDeptName && lq.departmentName && cleanText(lq.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
-      if (matchDirectId || matchDirectName) return true;
-      const asset = assets.find(a => a.id === lq.assetId || a.code === lq.assetCode);
-      if (!asset) return false;
-      const matchDeptId = userDeptId && asset.departmentId && cleanText(asset.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
-      const matchDeptName = userDeptName && asset.departmentName && cleanText(asset.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
-      return matchDeptId || matchDeptName;
+    const assetById = new Map();
+    const assetByCode = new Map();
+    (assets || []).forEach(a => {
+      if (a?.id) assetById.set(a.id, a);
+      if (a?.code) assetByCode.set(cleanText(a.code).toLowerCase(), a);
     });
-  }, [liquidations, assets, permissions?.isSuperAdmin, currentUser]);
+
+    return liquidations.filter(lq => {
+      if (!permissions?.isSuperAdmin) {
+        const userDeptId = currentUser?.departmentId;
+        const userDeptName = currentUser?.departmentName || currentUser?.department;
+        const matchDirectId = userDeptId && lq.departmentId && cleanText(lq.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
+        const matchDirectName = userDeptName && lq.departmentName && cleanText(lq.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
+        if (!matchDirectId && !matchDirectName) {
+          const asset = assetById.get(lq.assetId) || assetByCode.get(cleanText(lq.assetCode).toLowerCase());
+          if (!asset) return false;
+          const matchDeptId = userDeptId && asset.departmentId && cleanText(asset.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
+          const matchDeptName = userDeptName && asset.departmentName && cleanText(asset.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
+          if (!matchDeptId && !matchDeptName) return false;
+        }
+      } else if (sharedFilters?.dept && sharedFilters.dept !== 'ALL') {
+        const matchDirect = matchesDepartmentFilter(lq.departmentId, lq.departmentName, sharedFilters.dept, departments);
+        const matchItems = Array.isArray(lq.items) && lq.items.some(it =>
+          matchesDepartmentFilter(it.departmentId, it.departmentName, sharedFilters.dept, departments)
+        );
+        const linkedAsset = assetById.get(lq.assetId) || assetByCode.get(cleanText(lq.assetCode).toLowerCase());
+        const matchLinked = linkedAsset && matchesDepartmentFilter(linkedAsset.departmentId, linkedAsset.departmentName, sharedFilters.dept, departments);
+        if (!matchDirect && !matchItems && !matchLinked) return false;
+      }
+
+      if (hasNonDeptSharedFilter) {
+        const itemRefs = Array.isArray(lq.items) && lq.items.length > 0
+          ? lq.items.map(it => assetById.get(it.assetId) || assetByCode.get(cleanText(it.assetCode).toLowerCase())).filter(Boolean)
+          : [assetById.get(lq.assetId) || assetByCode.get(cleanText(lq.assetCode).toLowerCase())].filter(Boolean);
+
+        if (itemRefs.length > 0) {
+          const anyMatched = itemRefs.some(a =>
+            matchesSharedAssetFilter(a, sharedFilters, {
+              skipDept: true,
+              skipCatalogCheck: true,
+              departments,
+              movementFlagsByAssetId
+            })
+          );
+          if (!anyMatched) return false;
+        } else if (cleanText(sharedFilters?.searchTerm)) {
+          const q = cleanText(sharedFilters.searchTerm).toLowerCase();
+          const text = [lq.code, lq.reportNumber, lq.assetCode, lq.assetName, lq.departmentName, lq.reason, lq.proposer]
+            .filter(Boolean).join(' ').toLowerCase();
+          if (!text.includes(q)) return false;
+        }
+      }
+
+      return true;
+    });
+  }, [liquidations, assets, departments, permissions?.isSuperAdmin, currentUser, sharedFilters, hasNonDeptSharedFilter, movementFlagsByAssetId]);
 
   // Selected assets state for batch liquidation
   const [selectedItems, setSelectedItems] = useState([]);
@@ -275,6 +349,7 @@ export default function AssetLiquidation() {
       </div>
 
       {/* Visual Workflow Stepper */}
+      <SharedFilterBar />
       <div className="card" style={{ marginBottom: 24, padding: '20px' }}>
         <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#1e3a8a', marginBottom: 14 }}>
           QUY TRÌNH THANH LÝ CHUẨN DOANH NGHIỆP / TRƯỜNG HỌC:
