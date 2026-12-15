@@ -11,7 +11,6 @@ import {
   cleanText,
   sortDepartments,
   isKhoaDepartment,
-  removeVietnameseDiacritics,
   ASSET_CATEGORIES,
   UNCLASSIFIED_CATEGORY_LABEL
 } from '../utils/normalize';
@@ -25,7 +24,6 @@ import {
   normalizeLocationPath,
   isUnassignedLocationPath
 } from '../utils/locationTreeHelper';
-import { exportToExcel } from '../utils/exportExcel';
 import {
   DEFAULT_C53_COMMITTEE,
   defaultInspectionTimeText,
@@ -33,7 +31,10 @@ import {
   computeDepartmentC53Form,
   printC53Form,
   exportC53ToExcel,
-  exportC53ToWord
+  exportC53ToWord,
+  printPersonalAssetsForm,
+  exportPersonalAssetsToExcel,
+  exportPersonalAssetsToWord
 } from '../utils/c53LedgerHelper';
 import { showToast } from '../utils/toastBus';
 import {
@@ -52,9 +53,6 @@ import {
   History,
   CheckCircle,
   Edit3,
-  User,
-  ChevronDown,
-  ChevronUp,
   Search
 } from 'lucide-react';
 
@@ -148,7 +146,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const selectedYear = Number(sharedFilters?.c53Year) || activeReportYear;
   const setSelectedYear = (yr) => updateSharedFilter({ c53Year: Number(yr) });
   const groupMode = sharedFilters?.c53GroupMode || 'auto'; // 'auto' | 'single' | 'by_room'
-  const setGroupMode = (gm) => updateSharedFilter({ c53GroupMode: gm });
+  const [reportTabMode, setReportTabMode] = useState('c53'); // 'c53' | 'personal'
   const [viewingSnapshot, setViewingSnapshot] = useState(null);
   const [highlightChanges, setHighlightChanges] = useState(false);
   const [showCostValues, setShowCostValues] = useState(false); // Mẫu C53-HD mặc định gọn như hình 1, có thể bật hiện Nguyên giá 1 chạm
@@ -425,7 +423,6 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const [useYearInputVal, setUseYearInputVal] = useState('');
   const [noteInputVal, setNoteInputVal] = useState('');
   const [pctInputVal, setPctInputVal] = useState('');
-  const [showPersonalPreview, setShowPersonalPreview] = useState(false);
 
   const handleOpenConfig = () => {
     if (isViewingSnapshot) {
@@ -459,10 +456,13 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       showToast('Đang xem bản lưu lịch sử. Hãy quay lại chế độ trực tiếp để chỉnh sửa dòng.', 'info');
       return;
     }
-    setEditingNoteRow(row);
-    setUseYearInputVal(row.useYear || '');
-    setNoteInputVal(row.note || '');
-    setPctInputVal(row.bookRemainingPct || '');
+    const baseRow = (reportTabMode === 'personal'
+      ? personalRows.find(pr => pr.rowKey === row.rowKey)
+      : null) || row;
+    setEditingNoteRow(baseRow);
+    setUseYearInputVal(baseRow.useYear || '');
+    setNoteInputVal(baseRow.note || '');
+    setPctInputVal(baseRow.bookRemainingPct || '');
   };
 
   const handleSaveRowEdit = (e) => {
@@ -510,25 +510,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     showCostValues
   };
 
-  const handlePrint = () => {
-    printC53Form(exportPayload);
-  };
-
-  const handleExportExcel = () => {
-    const fName = exportC53ToExcel(exportPayload);
-    showToast(`Đã tải xuống file Excel: ${fName} (đã gắn sẵn công thức Chênh lệch = Kiểm kê - Sổ KT)`, 'success', {
-      title: 'Xuất Excel C53-HD thành công'
-    });
-  };
-
-  const handleExportWord = () => {
-    const fName = exportC53ToWord(exportPayload);
-    showToast(`Đã tải xuống file Word: ${fName}`, 'success', {
-      title: 'Xuất Word C53-HD thành công'
-    });
-  };
-
-  // Danh sách Tài sản cá nhân của Phòng/Khoa đang chọn (tách khỏi bảng chính C53-HD để xuất riêng ở khung phía trên)
+  // Danh sách Tài sản cá nhân của Phòng/Khoa đang chọn (tách khỏi bảng chính C53-HD)
   const personalRows = useMemo(() => {
     const basePersonal = baseFormResult.personalRows || [];
     const filtered = hasSubAttributeFilters
@@ -543,15 +525,18 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     return personalRows.reduce(
       (acc, r) => ({
         bookQty: acc.bookQty + (Number(r.bookQty) || 0),
+        bookValue: acc.bookValue + (Number(r.bookValue) || 0),
         actualQty: acc.actualQty + (Number(r.actualQty) || 0),
-        actualValue: acc.actualValue + (Number(r.actualValue) || 0)
+        actualValue: acc.actualValue + (Number(r.actualValue) || 0),
+        diffQty: acc.diffQty + (Number(r.diffQty) || 0),
+        diffValue: acc.diffValue + (Number(r.diffValue) || 0),
+        changedCount: acc.changedCount + (r.isHighlighted ? 1 : 0)
       }),
-      { bookQty: 0, actualQty: 0, actualValue: 0 }
+      { bookQty: 0, bookValue: 0, actualQty: 0, actualValue: 0, diffQty: 0, diffValue: 0, changedCount: 0 }
     );
   }, [personalRows]);
 
   const personalExportPayload = useMemo(() => {
-    const deptNameStr = cleanText(displayDept?.name) || 'Phòng / Khoa';
     const enrichedRows = personalRows.map(r => {
       const userTag = r.currentUser ? `Người sử dụng: ${r.currentUser}` : '';
       let note = cleanText(r.note);
@@ -564,73 +549,49 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     return {
       dept: displayDept,
       year: displaySaveYear,
-      sections: [
-        {
-          roman: 'I',
-          title: 'I. TÀI SẢN CÁ NHÂN:',
-          rows: enrichedRows
-        }
-      ],
-      committee: displayCommittee,
-      timeText: displayTimeText,
-      repInfo: displayRepInfo,
-      highlightChanges,
-      showCostValues,
-      reportTitle: 'BIÊN BẢN KIỂM KÊ TÀI SẢN CÁ NHÂN',
-      introSentence: `Đã tiến hành kiểm kê tài sản cá nhân thuộc ${deptNameStr} và kết quả như sau:`,
-      fileNamePrefix: 'Tai_San_Ca_Nhan_C53_HD',
-      sheetNamePrefix: 'TS_CaNhan',
-      titlePrefix: 'Tài sản cá nhân C53-HD'
+      rows: enrichedRows,
+      highlightChanges
     };
-  }, [personalRows, displayDept, displaySaveYear, displayCommittee, displayTimeText, displayRepInfo, highlightChanges, showCostValues]);
+  }, [personalRows, displayDept, displaySaveYear, highlightChanges]);
 
-  const handleExportPersonalListXlsx = () => {
-    if (!displayDept || personalRows.length === 0) return;
-    const deptNameStr = cleanText(displayDept.name) || 'Don_Vi';
-    const slug = removeVietnameseDiacritics(deptNameStr).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-    const rowsData = personalRows.map(r => ({
-      'STT': r.stt,
-      'Mã tài sản': r.assetCode || '',
-      'Tên tài sản': r.name,
-      'Người sử dụng trực tiếp': r.currentUser || '---',
-      'Người chịu trách nhiệm': r.responsiblePerson || '---',
-      'Phòng/Khoa': deptNameStr,
-      'Vị trí cụ thể': r.locationPath || '---',
-      'Năm sử dụng': r.useYear || '',
-      'ĐVT': r.unit || 'Cái',
-      'SL (Sổ kế toán)': r.bookQty,
-      'SL (Theo kiểm kê)': r.actualQty,
-      'Chênh lệch': r.diffQty,
-      ...(showCostValues
-        ? {
-            'Đơn giá (VNĐ)': r.unitCost || 0,
-            'Thành tiền kiểm kê (VNĐ)': r.actualValue || 0
-          }
-        : {}),
-      'Ghi chú': r.note || ''
-    }));
-    exportToExcel(rowsData, `Danh_Sach_Tai_San_Ca_Nhan_${slug}_Nam_${displaySaveYear}.xlsx`, 'Tai_San_Ca_Nhan');
+  const isPersonalMode = reportTabMode === 'personal';
+  const activeFlatRows = isPersonalMode ? personalRows : formResult.flatRows;
+  const activeTotals = isPersonalMode ? personalTotals : formResult.totals;
+
+  const handlePrint = () => {
+    if (isPersonalMode) {
+      printPersonalAssetsForm(personalExportPayload);
+      return;
+    }
+    printC53Form(exportPayload);
   };
 
-  const handleExportPersonalC53Excel = () => {
-    if (!displayDept || personalRows.length === 0) return;
-    const fName = exportC53ToExcel(personalExportPayload);
-    showToast(`Đã tải xuống file Excel Tài sản cá nhân: ${fName}`, 'success', {
-      title: 'Xuất Excel Tài sản cá nhân thành công'
+  const handleExportExcel = () => {
+    if (isPersonalMode) {
+      const fName = exportPersonalAssetsToExcel(personalExportPayload);
+      showToast(`Đã tải xuống file Excel Bảng Tài Sản Cá Nhân: ${fName}`, 'success', {
+        title: 'Xuất Excel Tài sản cá nhân thành công'
+      });
+      return;
+    }
+    const fName = exportC53ToExcel(exportPayload);
+    showToast(`Đã tải xuống file Excel: ${fName} (đã gắn sẵn công thức Chênh lệch = Kiểm kê - Sổ KT)`, 'success', {
+      title: 'Xuất Excel C53-HD thành công'
     });
   };
 
-  const handleExportPersonalWord = () => {
-    if (!displayDept || personalRows.length === 0) return;
-    const fName = exportC53ToWord(personalExportPayload);
-    showToast(`Đã tải xuống file Word Tài sản cá nhân: ${fName}`, 'success', {
-      title: 'Xuất Word Tài sản cá nhân thành công'
+  const handleExportWord = () => {
+    if (isPersonalMode) {
+      const fName = exportPersonalAssetsToWord(personalExportPayload);
+      showToast(`Đã tải xuống file Word Bảng Tài Sản Cá Nhân: ${fName}`, 'success', {
+        title: 'Xuất Word Tài sản cá nhân thành công'
+      });
+      return;
+    }
+    const fName = exportC53ToWord(exportPayload);
+    showToast(`Đã tải xuống file Word: ${fName}`, 'success', {
+      title: 'Xuất Word C53-HD thành công'
     });
-  };
-
-  const handlePrintPersonal = () => {
-    if (!displayDept || personalRows.length === 0) return;
-    printC53Form(personalExportPayload);
   };
 
   const buildCompactSnapshotData = () => ({
@@ -887,22 +848,28 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             </select>
           </div>
 
-          {/* Chế độ chia mục I, II, III... */}
+          {/* Chọn loại bảng xem: Biên bản C53-HD hoặc Tài sản cá nhân */}
           <div>
             <label className="form-label" style={{ fontWeight: 700, color: '#334155' }}>
-              3. Cách chia mục trong bảng
+              3. Chọn loại biên bản xem
             </label>
             <select
               className="form-select"
-              value={groupMode}
-              onChange={(e) => {
-                setGroupMode(e.target.value);
-                setViewingSnapshot(null);
+              value={reportTabMode}
+              onChange={(e) => setReportTabMode(e.target.value)}
+              style={{
+                fontWeight: 700,
+                ...(isPersonalMode
+                  ? { borderColor: '#f472b6', background: '#fdf2f8', color: '#9d174d' }
+                  : {})
               }}
             >
-              <option value="auto">Tự động (Chia theo Phòng nếu &gt; 1 phòng + Tách CCDC)</option>
-              <option value="single">Gộp chung "I. TRANG THIẾT BỊ:" (+ Tách CCDC)</option>
-              <option value="by_room">Luôn chia mục I, II... theo từng Phòng (+ Tách CCDC)</option>
+              <option value="c53">
+                Biên bản C53-HD ({formResult.flatRows.length} mục)
+              </option>
+              <option value="personal">
+                Tài sản cá nhân ({personalRows.length} mục)
+              </option>
             </select>
           </div>
 
@@ -1089,7 +1056,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                 checked={highlightChanges}
                 onChange={(e) => setHighlightChanges(e.target.checked)}
               />
-              Tô vàng dòng mới trong năm / có biến động ({formResult.totals.changedCount})
+              Tô vàng dòng mới trong năm / có biến động ({activeTotals.changedCount})
             </label>
 
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600, color: '#334155' }}>
@@ -1100,180 +1067,41 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               />
               Hiển thị cột Nguyên giá (VNĐ)
             </label>
+
+            {!isPersonalMode && personalRows.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setReportTabMode('personal')}
+                style={{
+                  padding: '3px 10px',
+                  borderRadius: 14,
+                  fontWeight: 700,
+                  fontSize: '0.78rem',
+                  background: '#fdf2f8',
+                  color: '#be185d',
+                  border: '1px solid #f9a8d4',
+                  cursor: 'pointer'
+                }}
+                title="Chuyển sang xem & xuất Tài sản cá nhân"
+              >
+                Tài sản cá nhân ({personalRows.length}) →
+              </button>
+            )}
           </div>
 
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', color: '#475569' }}>
-            <span>Danh mục: <strong style={{ color: '#0f172a' }}>{formResult.flatRows.length}</strong> dòng</span>
-            <span>Theo sổ KT: <strong style={{ color: '#1e3a8a' }}>{formResult.totals.bookQty}</strong></span>
-            <span>Theo kiểm kê: <strong style={{ color: '#059669' }}>{formResult.totals.actualQty}</strong></span>
+            <span>Danh mục: <strong style={{ color: '#0f172a' }}>{activeFlatRows.length}</strong> dòng</span>
+            <span>Theo sổ KT: <strong style={{ color: '#1e3a8a' }}>{activeTotals.bookQty}</strong></span>
+            <span>Theo kiểm kê: <strong style={{ color: '#059669' }}>{activeTotals.actualQty}</strong></span>
             <span>
               Chênh lệch:{' '}
-              <strong style={{ color: formResult.totals.diffQty < 0 ? '#dc2626' : formResult.totals.diffQty > 0 ? '#15803d' : '#334155' }}>
-                {formResult.totals.diffQty > 0 ? `+${formResult.totals.diffQty}` : formResult.totals.diffQty}
+              <strong style={{ color: activeTotals.diffQty < 0 ? '#dc2626' : activeTotals.diffQty > 0 ? '#15803d' : '#334155' }}>
+                {activeTotals.diffQty > 0 ? `+${activeTotals.diffQty}` : activeTotals.diffQty}
               </strong>
             </span>
           </div>
         </div>
       </div>
-
-      {/* Mục Xuất File Tài Sản Cá Nhân (tự động hiện khi Phòng/Khoa có tài sản phân loại "Tài sản cá nhân") */}
-      {displayDept && personalRows.length > 0 && (
-        <div
-          className="card no-print"
-          style={{
-            marginBottom: 18,
-            padding: '16px 20px',
-            background: 'linear-gradient(135deg, #fdf2f8 0%, #ffffff 100%)',
-            border: '1.5px solid #f9a8d4'
-          }}
-        >
-          <div style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 12
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <div style={{
-                width: 40,
-                height: 40,
-                borderRadius: 10,
-                background: '#fce7f3',
-                color: '#be185d',
-                border: '1px solid #f9a8d4',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0
-              }}>
-                <User size={20} />
-              </div>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '0.98rem', fontWeight: 800, color: '#9d174d' }}>
-                    Xuất File Tài Sản Cá Nhân — {displayDept.name}
-                  </span>
-                  <span style={{
-                    padding: '2px 10px',
-                    borderRadius: 999,
-                    background: '#be185d',
-                    color: '#ffffff',
-                    fontSize: '0.75rem',
-                    fontWeight: 700
-                  }}>
-                    {personalRows.length} mục • {personalTotals.actualQty} hiện vật
-                  </span>
-                  {showCostValues && personalTotals.actualValue > 0 && (
-                    <span style={{
-                      padding: '2px 10px',
-                      borderRadius: 999,
-                      background: '#ffffff',
-                      color: '#9d174d',
-                      border: '1px solid #f9a8d4',
-                      fontSize: '0.75rem',
-                      fontWeight: 700
-                    }}>
-                      {formatNum(personalTotals.actualValue)} đ
-                    </span>
-                  )}
-                </div>
-                <div style={{ fontSize: '0.8rem', color: '#831843', marginTop: 3 }}>
-                  Các tài sản phân loại <strong>Tài sản cá nhân</strong> đã được tách khỏi bảng chính C53-HD năm {displaySaveYear} để xuất file riêng theo mẫu C53-HD hoặc danh sách chi tiết người sử dụng.
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setShowPersonalPreview(p => !p)}
-                style={{ borderColor: '#f9a8d4', color: '#9d174d', background: '#ffffff' }}
-              >
-                {showPersonalPreview ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                {showPersonalPreview ? 'Thu gọn DS' : `Xem danh sách (${personalRows.length})`}
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleExportPersonalListXlsx}
-                style={{ borderColor: '#f9a8d4', color: '#be185d', background: '#ffffff', fontWeight: 700 }}
-                title="Xuất danh sách Excel (.xlsx) có đầy đủ cột Người sử dụng trực tiếp & Vị trí"
-              >
-                <FileSpreadsheet size={15} color="#be185d" />
-                DS Chi tiết (.xlsx)
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleExportPersonalWord}
-                style={{ borderColor: '#93c5fd', color: '#1d4ed8', background: '#ffffff' }}
-                title="Xuất biên bản Word (.doc) chỉ gồm Tài sản cá nhân"
-              >
-                <FileText size={15} color="#2563eb" />
-                Word (.doc)
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-success btn-sm"
-                onClick={handleExportPersonalC53Excel}
-                title="Xuất biểu mẫu C53-HD Excel (.xls) chỉ gồm Tài sản cá nhân"
-              >
-                <FileSpreadsheet size={15} />
-                Excel C53 (.xls)
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handlePrintPersonal}
-                style={{ background: '#be185d', borderColor: '#be185d' }}
-                title="In A4 / Lưu PDF chỉ gồm Tài sản cá nhân"
-              >
-                <Printer size={15} />
-                In A4 / PDF
-              </button>
-            </div>
-          </div>
-
-          {showPersonalPreview && (
-            <div style={{ marginTop: 14, overflowX: 'auto', borderRadius: 8, border: '1px solid #fbcfe8', background: '#ffffff' }}>
-              <table className="table" style={{ marginBottom: 0, fontSize: '0.84rem' }}>
-                <thead>
-                  <tr style={{ background: '#fdf2f8' }}>
-                    <th style={{ width: 45, textAlign: 'center' }}>STT</th>
-                    <th>Mã TS</th>
-                    <th>Tên tài sản</th>
-                    <th>Người sử dụng</th>
-                    <th>Vị trí</th>
-                    <th style={{ textAlign: 'center' }}>SL Kiểm kê</th>
-                    {showCostValues && <th style={{ textAlign: 'right' }}>Giá trị (VNĐ)</th>}
-                    <th>Ghi chú</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {personalRows.map(r => (
-                    <tr key={`personal-preview-${r.rowKey}`}>
-                      <td style={{ textAlign: 'center', color: '#64748b' }}>{r.stt}</td>
-                      <td style={{ fontFamily: 'monospace', fontWeight: 700, color: '#9d174d' }}>{r.assetCode || '---'}</td>
-                      <td style={{ fontWeight: 600 }}>{r.name}</td>
-                      <td style={{ fontWeight: 600, color: '#059669' }}>{r.currentUser || r.responsiblePerson || '---'}</td>
-                      <td style={{ color: '#475569', fontSize: '0.8rem' }}>{r.locationPath || '---'}</td>
-                      <td style={{ textAlign: 'center', fontWeight: 700 }}>{r.actualQty} {r.unit}</td>
-                      {showCostValues && <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatNum(r.actualValue) || '0'}</td>}
-                      <td style={{ color: '#64748b' }}>{r.note || '---'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* Khung Xem Trước Tờ Giấy A4 Chuẩn Mẫu Số C53-HD */}
       {!displayDept ? (
@@ -1294,7 +1122,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             style={{
               background: '#ffffff',
               maxWidth: 1080,
-              minWidth: 860,
+              minWidth: isPersonalMode ? 700 : 860,
               margin: '0 auto',
               padding: '28px 32px 36px',
               borderRadius: 6,
@@ -1306,225 +1134,329 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               lineHeight: 1.38
             }}
           >
-            {/* Quốc hiệu / Tiêu đề trái & Mẫu số C53-HD bên phải */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
-              <div style={{ textAlign: 'center', minWidth: 270 }}>
-                <div style={{ fontSize: '11.5pt' }}>TRƯỜNG CAO ĐẲNG BÁCH KHOA</div>
-                <div style={{ fontSize: '11.5pt' }}>NAM SÀI GÒN</div>
-                <div style={{ fontSize: '11.5pt', fontWeight: 'bold' }}>PHÒNG QTTB - CSVC</div>
-              </div>
-              <div style={{ fontWeight: 'bold', fontSize: '11.5pt', textAlign: 'right' }}>
-                Mẫu số: C53-HD
-              </div>
-            </div>
+            {isPersonalMode ? (
+              <>
+                {/* Tiêu đề trường bên trái theo mẫu Bảng Tài Sản Cá Nhân */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
+                  <div style={{ textAlign: 'center', minWidth: 270 }}>
+                    <div style={{ fontSize: '11.5pt' }}>TRƯỜNG CAO ĐẲNG BÁCH KHOA</div>
+                    <div style={{ fontSize: '11.5pt' }}>NAM SÀI GÒN</div>
+                    <div style={{ fontSize: '11.5pt', fontWeight: 'bold' }}>PHÒNG QTTB - CSVC</div>
+                  </div>
+                  <div />
+                </div>
 
-            {/* Tên biên bản & Thời điểm kiểm kê */}
-            <div style={{ textAlign: 'center', margin: '10px 0 10px' }}>
-              <div style={{ fontSize: '14.5pt', fontWeight: 'bold', textTransform: 'uppercase' }}>
-                BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH
-              </div>
-              <div style={{ fontSize: '11.5pt', marginTop: 2 }}>
-                {displayTimeText}
-              </div>
-            </div>
+                {/* Tên Bảng Tài Sản Cá Nhân */}
+                <div style={{ textAlign: 'center', margin: '12px 0 16px' }}>
+                  <div style={{ fontSize: '14.5pt', fontWeight: 'bold', textTransform: 'uppercase' }}>
+                    BẢNG TÀI SẢN CÁ NHÂN CỦA {cleanText(displayDept.name).toUpperCase()}
+                  </div>
+                </div>
 
-            {/* Ban kiểm kê & Đại diện Phòng/Khoa */}
-            <div style={{ fontSize: '11.5pt', marginBottom: 10 }}>
-              <div style={{ fontWeight: 'bold', paddingLeft: 14 }}>Ban kiểm kê gồm:</div>
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                <tbody>
-                  {displayCommittee.map((m, idx) => (
-                    <tr key={idx}>
-                      <td style={{ padding: '1px 6px 1px 22px', width: '35%' }}>{m.prefix} {m.name}</td>
-                      <td style={{ padding: '1px 6px', width: '12%' }}>{m.positionLabel || 'Chức vụ'}</td>
-                      <td style={{ padding: '1px 6px', width: '34%' }}>{m.position}</td>
-                      <td style={{ padding: '1px 6px', width: '19%' }}>{m.role}</td>
+                {/* Bảng 4 cột chuẩn đẹp đồng bộ C53: STT | TÊN TÀI SẢN | SỐ LƯỢNG | GHI CHÚ */}
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    fontSize: '11pt',
+                    border: '1px solid #000'
+                  }}
+                >
+                  <thead>
+                    <tr style={{ fontWeight: 'bold', textAlign: 'center', background: '#ffffff' }}>
+                      <th style={{ border: '1px solid #000', padding: '7px 6px', width: 56 }}>STT</th>
+                      <th style={{ border: '1px solid #000', padding: '7px 8px', minWidth: 260 }}>TÊN TÀI SẢN</th>
+                      <th style={{ border: '1px solid #000', padding: '7px 6px', width: 110 }}>SỐ LƯỢNG</th>
+                      <th style={{ border: '1px solid #000', padding: '7px 8px', minWidth: 220 }}>GHI CHÚ</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              <div style={{ fontWeight: 'bold', paddingLeft: 14, marginTop: 4 }}>
-                Đại diện {displayDept.name}
-              </div>
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                <tbody>
-                  <tr>
-                    <td style={{ padding: '1px 6px 1px 22px', width: '35%' }}>
-                      {displayRepInfo.repPrefix} {displayRepInfo.repName}
-                    </td>
-                    <td style={{ padding: '1px 6px', width: '12%' }}>Chức vụ</td>
-                    <td style={{ padding: '1px 6px', width: '53%' }}>{displayRepInfo.repPosition}</td>
-                  </tr>
-                </tbody>
-              </table>
-
-              <div style={{ paddingLeft: 14, marginTop: 3 }}>
-                Đã tiến hành kiểm kê tài sản cố định {displayDept.name} và kết quả như sau:
-              </div>
-            </div>
-
-            {/* Bảng dữ liệu chuẩn C53-HD (15 cột) */}
-            <table
-              style={{
-                width: '100%',
-                borderCollapse: 'collapse',
-                fontSize: '10.5pt',
-                border: '1px solid #000'
-              }}
-            >
-              <thead>
-                <tr style={{ fontWeight: 'bold', textAlign: 'center' }}>
-                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 36 }}>STT</th>
-                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 6px', minWidth: 180 }}>DANH MỤC TÀI SẢN</th>
-                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 54 }}>NĂM<br />SỬ<br />DỤNG</th>
-                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 82 }}>MÃ SỐ<br />TSCĐ</th>
-                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 44 }}>ĐVT</th>
-                  <th colSpan={3} style={{ border: '1px solid #000', padding: '4px' }}>Theo sổ kế toán</th>
-                  <th colSpan={3} style={{ border: '1px solid #000', padding: '4px' }}>Theo kiểm kê</th>
-                  <th colSpan={3} style={{ border: '1px solid #000', padding: '4px' }}>Chênh lệch</th>
-                  <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 6px', minWidth: 120 }}>GHI CHÚ</th>
-                </tr>
-                <tr style={{ fontWeight: 'bold', textAlign: 'center', fontSize: '9.5pt' }}>
-                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 44 }}>Số<br />lượng</th>
-                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 70 }}>Nguyên<br />giá</th>
-                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 50 }}>Giá trị<br />còn lại<br />%</th>
-                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 44 }}>Số<br />lượng</th>
-                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 70 }}>Nguyên<br />giá</th>
-                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 50 }}>Giá trị<br />còn lại<br />%</th>
-                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 44 }}>Số<br />lượng</th>
-                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 70 }}>Nguyên<br />giá</th>
-                  <th style={{ border: '1px solid #000', padding: '4px 3px', width: 50 }}>Giá trị<br />còn lại<br />%</th>
-                </tr>
-              </thead>
-              <tbody>
-                {formResult.flatRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={15} style={{ border: '1px solid #000', padding: '24px', textAlign: 'center', fontStyle: 'italic', color: '#475569' }}>
-                      Không có tài sản nào ghi nhận trên Biên bản năm {displaySaveYear} của {displayDept.name}.
-                    </td>
-                  </tr>
-                ) : (
-                  <>
-                    {formResult.sections.map((sec, sIdx) => (
-                      <React.Fragment key={sec.roman || sIdx}>
-                        <tr>
-                          <td
-                            colSpan={15}
-                            style={{
+                  </thead>
+                  <tbody>
+                    {personalExportPayload.rows.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} style={{ border: '1px solid #000', padding: '24px', textAlign: 'center', fontStyle: 'italic', color: '#475569' }}>
+                          Không có tài sản cá nhân nào ghi nhận trên Biên bản năm {displaySaveYear} của {displayDept.name}.
+                        </td>
+                      </tr>
+                    ) : (
+                      personalExportPayload.rows.map(row => {
+                        const bgRow = highlightChanges && row.isHighlighted ? '#fef08a' : '#ffffff';
+                        return (
+                          <tr key={row.rowKey} style={{ background: bgRow }}>
+                            <td style={{ border: '1px solid #000', padding: '6px', textAlign: 'center' }}>{row.stt}</td>
+                            <td style={{ border: '1px solid #000', padding: '6px 8px' }}>{row.name}</td>
+                            <td style={{
                               border: '1px solid #000',
-                              padding: '5px 8px',
-                              fontWeight: 'bold',
-                              background: '#ffffff'
-                            }}
-                          >
-                            {sec.title}
-                          </td>
-                        </tr>
-                        {sec.rows.map(row => {
-                          const bgRow = highlightChanges && row.isHighlighted ? '#fef08a' : '#ffffff';
-                          return (
-                            <tr key={row.rowKey} style={{ background: bgRow }}>
-                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.stt}</td>
-                              <td style={{ border: '1px solid #000', padding: '4px 6px' }}>{row.name}</td>
-                              <td
-                                onClick={() => handleOpenRowEdit(row)}
-                                title="Nhấn để nhập/sửa Năm sử dụng, % giá trị còn lại hoặc Ghi chú"
-                                style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', cursor: 'pointer' }}
-                              >
-                                {row.useYear}
-                              </td>
-                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', fontSize: '9.5pt' }}>{row.code}</td>
-                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.unit}</td>
-
-                              {/* Theo sổ kế toán */}
-                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.bookQty}</td>
-                              <td style={{ border: '1px solid #000', padding: '4px 5px', textAlign: 'right' }}>{formatNum(row.bookValue)}</td>
-                              <td
-                                onClick={() => handleOpenRowEdit(row)}
-                                title="Nhấn để nhập % giá trị còn lại hoặc sửa ghi chú"
-                                style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', cursor: 'pointer' }}
-                              >
-                                {row.bookRemainingPct}
-                              </td>
-
-                              {/* Theo kiểm kê */}
-                              <td style={{
+                              padding: '6px',
+                              textAlign: 'center',
+                              fontWeight: row.diffQty !== 0 ? 'bold' : 'normal',
+                              color: row.actualQty === 0 ? '#b91c1c' : '#000'
+                            }}>
+                              {row.actualQty}
+                            </td>
+                            <td
+                              onClick={() => handleOpenRowEdit(row)}
+                              title="Nhấn để chỉnh sửa thêm ghi chú hiển thị trên Form"
+                              style={{
                                 border: '1px solid #000',
-                                padding: '4px',
-                                textAlign: 'center',
-                                fontWeight: row.diffQty !== 0 ? 'bold' : 'normal',
-                                color: row.actualQty === 0 ? '#b91c1c' : '#000'
-                              }}>
-                                {row.actualQty}
-                              </td>
-                              <td style={{ border: '1px solid #000', padding: '4px 5px', textAlign: 'right' }}>{formatNum(row.actualValue)}</td>
-                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.actualRemainingPct}</td>
+                                padding: '6px 8px',
+                                cursor: 'pointer',
+                                position: 'relative'
+                              }}
+                            >
+                              <span>{row.note}</span>
+                              <Edit3
+                                size={11}
+                                color="#94a3b8"
+                                className="no-print"
+                                style={{ marginLeft: 5, verticalAlign: 'middle', opacity: 0.6 }}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
 
-                              {/* Chênh lệch (= Theo kiểm kê - Theo sổ kế toán) */}
+                {/* Chân chữ ký 2 cột: P.QTTB và Phòng/Khoa */}
+                <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 28, textAlign: 'center', fontWeight: 'bold', fontSize: '11.5pt' }}>
+                  <tbody>
+                    <tr>
+                      <td style={{ width: '50%', verticalAlign: 'top' }}>P.QTTB</td>
+                      <td style={{ width: '50%', verticalAlign: 'top' }}>
+                        {cleanText(displayDept.name).toUpperCase() || 'PHÒNG / KHOA'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style={{ height: 80 }}></td>
+                      <td style={{ height: 80 }}></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </>
+            ) : (
+              <>
+                {/* Quốc hiệu / Tiêu đề trái & Mẫu số C53-HD bên phải */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
+                  <div style={{ textAlign: 'center', minWidth: 270 }}>
+                    <div style={{ fontSize: '11.5pt' }}>TRƯỜNG CAO ĐẲNG BÁCH KHOA</div>
+                    <div style={{ fontSize: '11.5pt' }}>NAM SÀI GÒN</div>
+                    <div style={{ fontSize: '11.5pt', fontWeight: 'bold' }}>PHÒNG QTTB - CSVC</div>
+                  </div>
+                  <div style={{ fontWeight: 'bold', fontSize: '11.5pt', textAlign: 'right' }}>
+                    Mẫu số: C53-HD
+                  </div>
+                </div>
+
+                {/* Tên biên bản & Thời điểm kiểm kê */}
+                <div style={{ textAlign: 'center', margin: '10px 0 10px' }}>
+                  <div style={{ fontSize: '14.5pt', fontWeight: 'bold', textTransform: 'uppercase' }}>
+                    BIÊN BẢN KIỂM KÊ TÀI SẢN CỐ ĐỊNH
+                  </div>
+                  <div style={{ fontSize: '11.5pt', marginTop: 2 }}>
+                    {displayTimeText}
+                  </div>
+                </div>
+
+                {/* Ban kiểm kê & Đại diện Phòng/Khoa */}
+                <div style={{ fontSize: '11.5pt', marginBottom: 10 }}>
+                  <div style={{ fontWeight: 'bold', paddingLeft: 14 }}>Ban kiểm kê gồm:</div>
+                  <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <tbody>
+                      {displayCommittee.map((m, idx) => (
+                        <tr key={idx}>
+                          <td style={{ padding: '1px 6px 1px 22px', width: '35%' }}>{m.prefix} {m.name}</td>
+                          <td style={{ padding: '1px 6px', width: '12%' }}>{m.positionLabel || 'Chức vụ'}</td>
+                          <td style={{ padding: '1px 6px', width: '34%' }}>{m.position}</td>
+                          <td style={{ padding: '1px 6px', width: '19%' }}>{m.role}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  <div style={{ fontWeight: 'bold', paddingLeft: 14, marginTop: 4 }}>
+                    Đại diện {displayDept.name}
+                  </div>
+                  <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <tbody>
+                      <tr>
+                        <td style={{ padding: '1px 6px 1px 22px', width: '35%' }}>
+                          {displayRepInfo.repPrefix} {displayRepInfo.repName}
+                        </td>
+                        <td style={{ padding: '1px 6px', width: '12%' }}>Chức vụ</td>
+                        <td style={{ padding: '1px 6px', width: '53%' }}>{displayRepInfo.repPosition}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  <div style={{ paddingLeft: 14, marginTop: 3 }}>
+                    Đã tiến hành kiểm kê tài sản cố định {displayDept.name} và kết quả như sau:
+                  </div>
+                </div>
+
+                {/* Bảng dữ liệu chuẩn C53-HD (15 cột) */}
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    fontSize: '10.5pt',
+                    border: '1px solid #000'
+                  }}
+                >
+                  <thead>
+                    <tr style={{ fontWeight: 'bold', textAlign: 'center' }}>
+                      <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 36 }}>STT</th>
+                      <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 6px', minWidth: 180 }}>DANH MỤC TÀI SẢN</th>
+                      <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 54 }}>NĂM<br />SỬ<br />DỤNG</th>
+                      <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 82 }}>MÃ SỐ<br />TSCĐ</th>
+                      <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 4px', width: 44 }}>ĐVT</th>
+                      <th colSpan={3} style={{ border: '1px solid #000', padding: '4px' }}>Theo sổ kế toán</th>
+                      <th colSpan={3} style={{ border: '1px solid #000', padding: '4px' }}>Theo kiểm kê</th>
+                      <th colSpan={3} style={{ border: '1px solid #000', padding: '4px' }}>Chênh lệch</th>
+                      <th rowSpan={2} style={{ border: '1px solid #000', padding: '5px 6px', minWidth: 120 }}>GHI CHÚ</th>
+                    </tr>
+                    <tr style={{ fontWeight: 'bold', textAlign: 'center', fontSize: '9.5pt' }}>
+                      <th style={{ border: '1px solid #000', padding: '4px 3px', width: 44 }}>Số<br />lượng</th>
+                      <th style={{ border: '1px solid #000', padding: '4px 3px', width: 70 }}>Nguyên<br />giá</th>
+                      <th style={{ border: '1px solid #000', padding: '4px 3px', width: 50 }}>Giá trị<br />còn lại<br />%</th>
+                      <th style={{ border: '1px solid #000', padding: '4px 3px', width: 44 }}>Số<br />lượng</th>
+                      <th style={{ border: '1px solid #000', padding: '4px 3px', width: 70 }}>Nguyên<br />giá</th>
+                      <th style={{ border: '1px solid #000', padding: '4px 3px', width: 50 }}>Giá trị<br />còn lại<br />%</th>
+                      <th style={{ border: '1px solid #000', padding: '4px 3px', width: 44 }}>Số<br />lượng</th>
+                      <th style={{ border: '1px solid #000', padding: '4px 3px', width: 70 }}>Nguyên<br />giá</th>
+                      <th style={{ border: '1px solid #000', padding: '4px 3px', width: 50 }}>Giá trị<br />còn lại<br />%</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {formResult.flatRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={15} style={{ border: '1px solid #000', padding: '24px', textAlign: 'center', fontStyle: 'italic', color: '#475569' }}>
+                          Không có tài sản nào ghi nhận trên Biên bản năm {displaySaveYear} của {displayDept.name}.
+                        </td>
+                      </tr>
+                    ) : (
+                      <>
+                        {formResult.sections.map((sec, sIdx) => (
+                          <React.Fragment key={sec.roman || sIdx}>
+                            <tr>
                               <td
-                                title={`Công thức: Theo kiểm kê (${row.actualQty}) - Theo sổ kế toán (${row.bookQty}) = ${row.diffQty}`}
+                                colSpan={15}
                                 style={{
                                   border: '1px solid #000',
-                                  padding: '4px',
-                                  textAlign: 'center',
-                                  fontWeight: row.diffQty !== 0 ? 'bold' : 'normal',
-                                  color: row.diffQty < 0 ? '#b91c1c' : row.diffQty > 0 ? '#15803d' : '#000'
+                                  padding: '5px 8px',
+                                  fontWeight: 'bold',
+                                  background: '#ffffff'
                                 }}
                               >
-                                {row.diffQty}
-                              </td>
-                              <td style={{ border: '1px solid #000', padding: '4px 5px', textAlign: 'right' }}>
-                                {row.diffValue !== 0 ? formatNum(row.diffValue) : ''}
-                              </td>
-                              <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.diffRemainingPct}</td>
-
-                              {/* GHI CHÚ */}
-                              <td
-                                onClick={() => handleOpenRowEdit(row)}
-                                title="Nhấn để chỉnh sửa thêm ghi chú hiển thị trên Form"
-                                style={{
-                                  border: '1px solid #000',
-                                  padding: '4px 6px',
-                                  cursor: 'pointer',
-                                  position: 'relative'
-                                }}
-                              >
-                                <span>{row.note}</span>
-                                <Edit3
-                                  size={11}
-                                  color="#94a3b8"
-                                  className="no-print"
-                                  style={{ marginLeft: 5, verticalAlign: 'middle', opacity: 0.6 }}
-                                />
+                                {sec.title}
                               </td>
                             </tr>
-                          );
-                        })}
-                      </React.Fragment>
-                    ))}
-                  </>
-                )}
-              </tbody>
-            </table>
+                            {sec.rows.map(row => {
+                              const bgRow = highlightChanges && row.isHighlighted ? '#fef08a' : '#ffffff';
+                              return (
+                                <tr key={row.rowKey} style={{ background: bgRow }}>
+                                  <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.stt}</td>
+                                  <td style={{ border: '1px solid #000', padding: '4px 6px' }}>{row.name}</td>
+                                  <td
+                                    onClick={() => handleOpenRowEdit(row)}
+                                    title="Nhấn để nhập/sửa Năm sử dụng, % giá trị còn lại hoặc Ghi chú"
+                                    style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', cursor: 'pointer' }}
+                                  >
+                                    {row.useYear}
+                                  </td>
+                                  <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', fontSize: '9.5pt' }}>{row.code}</td>
+                                  <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.unit}</td>
 
-            {/* Chân chữ ký 4 cột chuẩn Mẫu C53-HD */}
-            <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 22, textAlign: 'center', fontWeight: 'bold', fontSize: '11.5pt' }}>
-              <tbody>
-                <tr>
-                  <td style={{ width: '25%', verticalAlign: 'top' }}>BAN KIỂM KÊ</td>
-                  <td style={{ width: '25%', verticalAlign: 'top' }}>P.KH-TC</td>
-                  <td style={{ width: '25%', verticalAlign: 'top' }}>P.QTTB - CSVC</td>
-                  <td style={{ width: '25%', verticalAlign: 'top' }}>{displayRepInfo.signatureTitle}</td>
-                </tr>
-                <tr>
-                  <td style={{ height: 76 }}></td>
-                  <td style={{ height: 76 }}></td>
-                  <td style={{ height: 76 }}></td>
-                  <td style={{ height: 76 }}></td>
-                </tr>
-              </tbody>
-            </table>
+                                  {/* Theo sổ kế toán */}
+                                  <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.bookQty}</td>
+                                  <td style={{ border: '1px solid #000', padding: '4px 5px', textAlign: 'right' }}>{formatNum(row.bookValue)}</td>
+                                  <td
+                                    onClick={() => handleOpenRowEdit(row)}
+                                    title="Nhấn để nhập % giá trị còn lại hoặc sửa ghi chú"
+                                    style={{ border: '1px solid #000', padding: '4px', textAlign: 'center', cursor: 'pointer' }}
+                                  >
+                                    {row.bookRemainingPct}
+                                  </td>
+
+                                  {/* Theo kiểm kê */}
+                                  <td style={{
+                                    border: '1px solid #000',
+                                    padding: '4px',
+                                    textAlign: 'center',
+                                    fontWeight: row.diffQty !== 0 ? 'bold' : 'normal',
+                                    color: row.actualQty === 0 ? '#b91c1c' : '#000'
+                                  }}>
+                                    {row.actualQty}
+                                  </td>
+                                  <td style={{ border: '1px solid #000', padding: '4px 5px', textAlign: 'right' }}>{formatNum(row.actualValue)}</td>
+                                  <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.actualRemainingPct}</td>
+
+                                  {/* Chênh lệch (= Theo kiểm kê - Theo sổ kế toán) */}
+                                  <td
+                                    title={`Công thức: Theo kiểm kê (${row.actualQty}) - Theo sổ kế toán (${row.bookQty}) = ${row.diffQty}`}
+                                    style={{
+                                      border: '1px solid #000',
+                                      padding: '4px',
+                                      textAlign: 'center',
+                                      fontWeight: row.diffQty !== 0 ? 'bold' : 'normal',
+                                      color: row.diffQty < 0 ? '#b91c1c' : row.diffQty > 0 ? '#15803d' : '#000'
+                                    }}
+                                  >
+                                    {row.diffQty}
+                                  </td>
+                                  <td style={{ border: '1px solid #000', padding: '4px 5px', textAlign: 'right' }}>
+                                    {row.diffValue !== 0 ? formatNum(row.diffValue) : ''}
+                                  </td>
+                                  <td style={{ border: '1px solid #000', padding: '4px', textAlign: 'center' }}>{row.diffRemainingPct}</td>
+
+                                  {/* GHI CHÚ */}
+                                  <td
+                                    onClick={() => handleOpenRowEdit(row)}
+                                    title="Nhấn để chỉnh sửa thêm ghi chú hiển thị trên Form"
+                                    style={{
+                                      border: '1px solid #000',
+                                      padding: '4px 6px',
+                                      cursor: 'pointer',
+                                      position: 'relative'
+                                    }}
+                                  >
+                                    <span>{row.note}</span>
+                                    <Edit3
+                                      size={11}
+                                      color="#94a3b8"
+                                      className="no-print"
+                                      style={{ marginLeft: 5, verticalAlign: 'middle', opacity: 0.6 }}
+                                    />
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </React.Fragment>
+                        ))}
+                      </>
+                    )}
+                  </tbody>
+                </table>
+
+                {/* Chân chữ ký 4 cột chuẩn Mẫu C53-HD */}
+                <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 22, textAlign: 'center', fontWeight: 'bold', fontSize: '11.5pt' }}>
+                  <tbody>
+                    <tr>
+                      <td style={{ width: '25%', verticalAlign: 'top' }}>BAN KIỂM KÊ</td>
+                      <td style={{ width: '25%', verticalAlign: 'top' }}>P.KH-TC</td>
+                      <td style={{ width: '25%', verticalAlign: 'top' }}>P.QTTB - CSVC</td>
+                      <td style={{ width: '25%', verticalAlign: 'top' }}>{displayRepInfo.signatureTitle}</td>
+                    </tr>
+                    <tr>
+                      <td style={{ height: 76 }}></td>
+                      <td style={{ height: 76 }}></td>
+                      <td style={{ height: 76 }}></td>
+                      <td style={{ height: 76 }}></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </>
+            )}
           </div>
         </div>
       )}

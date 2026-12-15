@@ -963,7 +963,11 @@ export function exportC53ToExcel({
     </html>
   `;
 
-  const blob = new Blob(['\ufeff', fullExcelHtml], { type: 'application/vnd.ms-excel;charset=utf-8' });
+  return triggerBlobDownload(fullExcelHtml, 'application/vnd.ms-excel;charset=utf-8', fileName);
+}
+
+function triggerBlobDownload(content, mimeType, fileName) {
+  const blob = new Blob(['\ufeff', content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -1018,14 +1022,282 @@ export function exportC53ToWord(params) {
     </html>
   `;
 
-  const blob = new Blob(['\ufeff', wordDoc], { type: 'application/msword;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  return fileName;
+  return triggerBlobDownload(wordDoc, 'application/msword;charset=utf-8', fileName);
+}
+
+/**
+ * Sinh mã HTML chuẩn cho Bảng Tài Sản Cá Nhân (4 cột: STT | TÊN TÀI SẢN | SỐ LƯỢNG | GHI CHÚ)
+ * Trình bày trang nhã đồng bộ phong cách Mẫu C53-HD; phần chữ ký gồm P.QTTB và Phòng/Khoa.
+ */
+export function buildPersonalAssetsPrintableHtml({
+  dept,
+  rows = [],
+  highlightChanges = false
+}) {
+  const deptName = cleanText(dept?.name) || 'PHÒNG / KHOA';
+  const deptUpper = deptName.toUpperCase();
+
+  const bodyRowsHtml = (rows || []).length === 0
+    ? `
+      <tr>
+        <td colspan="4" style="text-align: center; font-style: italic; padding: 16px; color: #475569;">
+          Không có tài sản cá nhân nào.
+        </td>
+      </tr>
+    `
+    : (rows || []).map(r => {
+        const bgStyle = highlightChanges && r.isHighlighted ? 'background-color: #fef08a;' : '';
+        return `
+          <tr style="${bgStyle}">
+            <td style="${bgStyle} text-align: center;">${r.stt}</td>
+            <td style="${bgStyle} text-align: left;">${escapeHtml(r.name)}</td>
+            <td style="${bgStyle} text-align: center; font-weight: ${r.diffQty !== 0 ? 'bold' : 'normal'}; color: ${r.actualQty === 0 ? '#b91c1c' : '#000'};">${r.actualQty}</td>
+            <td style="${bgStyle} text-align: left;">${escapeHtml(r.note)}</td>
+          </tr>
+        `;
+      }).join('');
+
+  return `
+    <div class="c53-print-root" style="font-family: 'Times New Roman', Times, serif; color: #000; font-size: 11.5pt; line-height: 1.38;">
+      <table style="width: 100%; border-collapse: collapse; border: none; margin-bottom: 10px;">
+        <tr>
+          <td style="border: none; width: 55%; text-align: center; vertical-align: top; padding: 0;">
+            <div style="font-size: 11pt;">TRƯỜNG CAO ĐẲNG BÁCH KHOA</div>
+            <div style="font-size: 11pt;">NAM SÀI GÒN</div>
+            <div style="font-size: 11pt; font-weight: bold;">PHÒNG QTTB - CSVC</div>
+          </td>
+          <td style="border: none; width: 45%;"></td>
+        </tr>
+      </table>
+
+      <div style="text-align: center; margin: 12px 0 14px;">
+        <div style="font-size: 14pt; font-weight: bold; text-transform: uppercase;">
+          BẢNG TÀI SẢN CÁ NHÂN CỦA ${escapeHtml(deptUpper)}
+        </div>
+      </div>
+
+      <table class="c53-grid-table" style="width: 100%; border-collapse: collapse; font-size: 11pt;">
+        <thead>
+          <tr>
+            <th style="width: 52px;">STT</th>
+            <th style="min-width: 240px;">TÊN TÀI SẢN</th>
+            <th style="width: 105px;">SỐ LƯỢNG</th>
+            <th style="min-width: 180px;">GHI CHÚ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${bodyRowsHtml}
+        </tbody>
+      </table>
+
+      <table style="width: 100%; border-collapse: collapse; border: none; margin-top: 24px; text-align: center; font-weight: bold; font-size: 11.5pt;">
+        <tr>
+          <td style="border: none; width: 50%; vertical-align: top;">P.QTTB</td>
+          <td style="border: none; width: 50%; vertical-align: top;">${escapeHtml(deptUpper)}</td>
+        </tr>
+        <tr>
+          <td style="border: none; height: 80px;"></td>
+          <td style="border: none; height: 80px;"></td>
+        </tr>
+      </table>
+    </div>
+  `;
+}
+
+/**
+ * In A4 / Lưu PDF Bảng Tài Sản Cá Nhân
+ */
+export function printPersonalAssetsForm(params) {
+  const htmlBody = buildPersonalAssetsPrintableHtml(params);
+  const deptName = cleanText(params?.dept?.name) || 'Don_Vi';
+  const year = params?.year || new Date().getFullYear();
+
+  const win = window.open('', '_blank');
+  if (!win) {
+    window.print();
+    return;
+  }
+
+  win.document.write(`
+    <!DOCTYPE html>
+    <html lang="vi">
+      <head>
+        <meta charset="utf-8" />
+        <title>Bảng Tài Sản Cá Nhân - ${escapeHtml(deptName)} - Năm ${year}</title>
+        <style>
+          @page {
+            size: A4 portrait;
+            margin: 14mm 12mm;
+          }
+          body {
+            margin: 0;
+            padding: 8px;
+            font-family: 'Times New Roman', Times, serif;
+            color: #000;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+          .c53-grid-table th,
+          .c53-grid-table td {
+            border: 1px solid #000;
+            padding: 6px 8px;
+            vertical-align: middle;
+          }
+          .c53-grid-table thead th {
+            font-weight: bold;
+            text-align: center;
+            background: #ffffff;
+          }
+          .c53-grid-table tr {
+            page-break-inside: avoid;
+          }
+        </style>
+      </head>
+      <body>
+        ${htmlBody}
+      </body>
+    </html>
+  `);
+  win.document.close();
+  win.focus();
+  setTimeout(() => {
+    win.print();
+  }, 300);
+}
+
+/**
+ * Xuất file Excel (.xls) Bảng Tài Sản Cá Nhân đúng mẫu 4 cột
+ */
+export function exportPersonalAssetsToExcel({
+  dept,
+  year,
+  rows = [],
+  highlightChanges = false
+}) {
+  const deptName = cleanText(dept?.name) || 'PHÒNG / KHOA';
+  const deptUpper = deptName.toUpperCase();
+  const y = year || new Date().getFullYear();
+  const bdr = 'border:0.5pt solid #000000;';
+
+  const excelTrList = [
+    `<tr><td colspan="2" style="border:none; text-align:center; font-size:11pt;">TRƯỜNG CAO ĐẲNG BÁCH KHOA</td><td colspan="2" style="border:none;"></td></tr>`,
+    `<tr><td colspan="2" style="border:none; text-align:center; font-size:11pt;">NAM SÀI GÒN</td><td colspan="2" style="border:none;"></td></tr>`,
+    `<tr><td colspan="2" style="border:none; text-align:center; font-weight:bold; font-size:11pt;">PHÒNG QTTB - CSVC</td><td colspan="2" style="border:none;"></td></tr>`,
+    `<tr><td colspan="4" style="border:none; height:10px;"></td></tr>`,
+    `<tr><td colspan="4" style="border:none; text-align:center; font-size:14pt; font-weight:bold;">BẢNG TÀI SẢN CÁ NHÂN CỦA ${escapeHtml(deptUpper)}</td></tr>`,
+    `<tr><td colspan="4" style="border:none; height:8px;"></td></tr>`,
+    `<tr style="font-weight:bold; text-align:center;">
+      <td style="${bdr} width:55px;">STT</td>
+      <td style="${bdr} width:280px;">TÊN TÀI SẢN</td>
+      <td style="${bdr} width:100px;">SỐ LƯỢNG</td>
+      <td style="${bdr} width:240px;">GHI CHÚ</td>
+    </tr>`
+  ];
+
+  (rows || []).forEach(r => {
+    const bg = highlightChanges && r.isHighlighted ? 'background:#ffff00;' : '';
+    excelTrList.push(`
+      <tr>
+        <td x:num="${r.stt}" style="${bdr}${bg} text-align:center;">${r.stt}</td>
+        <td style="${bdr}${bg} text-align:left;">${escapeHtml(r.name)}</td>
+        <td x:num="${r.actualQty}" style="${bdr}${bg} text-align:center;">${r.actualQty}</td>
+        <td style="${bdr}${bg} text-align:left;">${escapeHtml(r.note)}</td>
+      </tr>
+    `);
+  });
+
+  excelTrList.push(`<tr><td colspan="4" style="border:none; height:18px;"></td></tr>`);
+  excelTrList.push(`
+    <tr style="font-weight:bold; text-align:center; font-size:11pt;">
+      <td colspan="2" style="border:none;">P.QTTB</td>
+      <td colspan="2" style="border:none;">${escapeHtml(deptUpper)}</td>
+    </tr>
+  `);
+
+  const slug = removeVietnameseDiacritics(deptName).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const fileName = `Bang_Tai_San_Ca_Nhan_${slug}_Nam_${y}.xls`;
+  const sheetTitle = `TS_CaNhan ${y}`.slice(0, 31);
+
+  const fullExcelHtml = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office"
+          xmlns:x="urn:schemas-microsoft-com:office:excel"
+          xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta charset="utf-8" />
+        <!--[if gte mso 9]>
+        <xml>
+          <x:ExcelWorkbook>
+            <x:ExcelWorksheets>
+              <x:ExcelWorksheet>
+                <x:Name>${escapeHtml(sheetTitle)}</x:Name>
+                <x:WorksheetOptions>
+                  <x:DisplayGridlines/>
+                </x:WorksheetOptions>
+              </x:ExcelWorksheet>
+            </x:ExcelWorksheets>
+          </x:ExcelWorkbook>
+        </xml>
+        <![endif]-->
+        <style>
+          td, th {
+            font-family: 'Times New Roman', Times, serif;
+            font-size: 11pt;
+            vertical-align: middle;
+          }
+        </style>
+      </head>
+      <body>
+        <table>
+          ${excelTrList.join('\n')}
+        </table>
+      </body>
+    </html>
+  `;
+
+  return triggerBlobDownload(fullExcelHtml, 'application/vnd.ms-excel;charset=utf-8', fileName);
+}
+
+/**
+ * Xuất file Microsoft Word (.doc) Bảng Tài Sản Cá Nhân
+ */
+export function exportPersonalAssetsToWord(params) {
+  const htmlBody = buildPersonalAssetsPrintableHtml(params);
+  const deptName = cleanText(params?.dept?.name) || 'Don_Vi';
+  const year = params?.year || new Date().getFullYear();
+  const slug = removeVietnameseDiacritics(deptName).replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  const fileName = `Bang_Tai_San_Ca_Nhan_${slug}_Nam_${year}.doc`;
+
+  const wordDoc = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office"
+          xmlns:w="urn:schemas-microsoft-com:office:word"
+          xmlns="http://www.w3.org/TR/REC-html40">
+      <head>
+        <meta charset="utf-8" />
+        <title>Bảng Tài Sản Cá Nhân ${escapeHtml(deptName)} ${year}</title>
+        <style>
+          @page Section1 {
+            size: 21cm 29.7cm;
+            margin: 1.4cm 1.2cm 1.4cm 1.2cm;
+          }
+          div.Section1 { page: Section1; }
+          .c53-grid-table {
+            width: 100%;
+            border-collapse: collapse;
+          }
+          .c53-grid-table th,
+          .c53-grid-table td {
+            border: 1px solid #000000;
+            padding: 6px 8px;
+          }
+        </style>
+      </head>
+      <body>
+        <div class="Section1">
+          ${htmlBody}
+        </div>
+      </body>
+    </html>
+  `;
+
+  return triggerBlobDownload(wordDoc, 'application/msword;charset=utf-8', fileName);
 }
