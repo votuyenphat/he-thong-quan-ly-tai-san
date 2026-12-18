@@ -1180,24 +1180,29 @@ export function AssetProvider({ children }) {
     addAuditLog('Xóa toàn bộ lịch sử Form C53-HD', `${count} bản ghi`, 'Xóa toàn bộ bản ghi lịch sử lưu Biên bản kiểm kê C53-HD');
   };
 
-  // Add Asset (Tự động cập nhật vào Form C53-HD với Theo sổ kế toán = Theo kiểm kê)
-  const addAsset = (newAssetData) => {
-    const newId = `as-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  // Helper dùng chung để tạo bản ghi tài sản mới + sự kiện ADD trên Form C53-HD
+  const buildNewAssetAndAddEvent = (newAssetData, idx = 0, existingPool = assets) => {
+    const nowTs = Date.now();
+    const randSuffix = Math.random().toString(36).slice(2, 5);
+    const newId = `as-${nowTs}-${idx}-${randSuffix}`;
     const dateStr = cleanText(newAssetData.updateDate) || getTodayISO();
     const dateVN = formatDateVN(dateStr);
     const evYear = resolveC53EventYear(dateStr);
     const qty = Math.max(1, Number(newAssetData.quantity) || 1);
     const placementId = newAssetData.placementId || newId;
+    const resolvedCode = cleanText(newAssetData.code) || generateAssetCode('TS', existingPool);
 
     const rawAsset = {
       id: newId,
       placementId,
       lastUpdatedDate: dateStr,
       ...newAssetData,
+      code: resolvedCode,
+      qrValue: cleanText(newAssetData.qrValue) || resolvedCode,
       quantity: qty,
       history: [
         {
-          id: `h-${Date.now()}`,
+          id: `h-${nowTs}-${idx}`,
           date: dateStr,
           action: 'Nhập tài sản mới',
           actor: currentUser ? currentUser.name : 'Thủ kho',
@@ -1208,34 +1213,77 @@ export function AssetProvider({ children }) {
     };
     const asset = sanitizeAsset(rawAsset);
 
+    const addEvent = {
+      id: `ev-add-${nowTs}-${idx}-${randSuffix}`,
+      date: dateStr,
+      year: evYear,
+      type: 'ADD',
+      assetId: asset.id,
+      placementId,
+      assetSnapshot: buildC53AssetSnapshot(asset),
+      departmentId: asset.departmentId,
+      departmentName: asset.departmentName,
+      locationPath: asset.locationPath,
+      deltaQty: qty,
+      prevQty: 0,
+      newQty: qty,
+      reasonType: 'Nhập mới',
+      noteText: '',
+      actor: currentUser ? currentUser.name : 'Thủ kho',
+      createdAt: nowTs + idx
+    };
+
+    return { asset, addEvent, dateVN, qty };
+  };
+
+  // Add Asset (Tự động cập nhật vào Form C53-HD với Theo sổ kế toán = 0, Chênh lệch = +SL)
+  const addAsset = (newAssetData) => {
+    const { asset, addEvent, dateVN, qty } = buildNewAssetAndAddEvent(newAssetData, 0, assets);
+
     setAssets(prev => [asset, ...prev]);
-    setC53Events(prev => [
-      ...prev,
-      {
-        id: `ev-add-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        date: dateStr,
-        year: evYear,
-        type: 'ADD',
-        assetId: asset.id,
-        placementId,
-        assetSnapshot: buildC53AssetSnapshot(asset),
-        departmentId: asset.departmentId,
-        departmentName: asset.departmentName,
-        locationPath: asset.locationPath,
-        deltaQty: qty,
-        prevQty: 0,
-        newQty: qty,
-        reasonType: 'Nhập mới',
-        noteText: '',
-        actor: currentUser ? currentUser.name : 'Thủ kho',
-        createdAt: Date.now()
-      }
-    ]);
+    setC53Events(prev => [...prev, addEvent]);
 
     flashAssetHighlight([asset.id]);
     showToast(`Đã thêm "${asset.name}" (${asset.code}) & cập nhật Form C53-HD`, 'success', { title: 'Nhập tài sản thành công' });
     addAuditLog('Nhập tài sản mới', `${asset.name} (${asset.code})`, `Ngày cập nhật: ${dateVN}, SL: ${qty} ${asset.unit}, Phòng ban: ${asset.departmentName}`);
     return asset;
+  };
+
+  // Add multiple assets at once (từ Biến động tài sản -> Bổ sung tài sản mới)
+  const addAssetsBatch = (newAssetsList = []) => {
+    if (!Array.isArray(newAssetsList) || newAssetsList.length === 0) return [];
+    if (newAssetsList.length === 1) {
+      return [addAsset(newAssetsList[0])];
+    }
+
+    const codePool = [...assets];
+    const createdAssets = [];
+    const createdEvents = [];
+    let totalQty = 0;
+
+    newAssetsList.forEach((item, idx) => {
+      const { asset, addEvent, qty } = buildNewAssetAndAddEvent(item, idx, codePool);
+      codePool.push(asset);
+      createdAssets.push(asset);
+      createdEvents.push(addEvent);
+      totalQty += qty;
+    });
+
+    setAssets(prev => [...createdAssets.slice().reverse(), ...prev]);
+    setC53Events(prev => [...prev, ...createdEvents]);
+
+    flashAssetHighlight(createdAssets.map(a => a.id));
+    showToast(
+      `Đã bổ sung ${createdAssets.length} tài sản mới (Tổng ${totalQty} hiện vật) & cập nhật Form C53-HD`,
+      'success',
+      { title: 'Bổ sung nhiều tài sản thành công' }
+    );
+    addAuditLog(
+      'Bổ sung nhiều tài sản mới',
+      `${createdAssets.length} mã tài sản`,
+      `Mã: ${createdAssets.map(a => a.code).join(', ')} • Tổng SL: ${totalQty}`
+    );
+    return createdAssets;
   };
 
   // Đồng bộ cây vị trí địa lý 4 cấp từ danh mục tài sản (chỉ dành cho Super Admin)
@@ -3952,6 +4000,7 @@ export function AssetProvider({ children }) {
       addStatus, deleteStatus, updateStatus,
       resetOptionsToDefault,
       addAsset,
+      addAssetsBatch,
       importAssetsBatch,
       updateAsset,
       deleteAsset,

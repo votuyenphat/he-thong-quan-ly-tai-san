@@ -26,29 +26,71 @@ export default function LocationTreeSelector({
   placeholder = 'VD: Cơ sở 1 > Khu B > Tầng 2 > Giảng đường B2.01',
   required = false,
   label = 'Vị trí phòng ốc mới chi tiết (*)',
-  marginBottom = 16
+  marginBottom = 16,
+  filterDepartmentId = '',
+  filterDepartmentName = ''
 }) {
   const { locations, assets } = useAssets();
   const { permissions } = useAuth();
   const [isOpen, setIsOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [expanded, setExpanded] = useState({});
+  const [showAllLocations, setShowAllLocations] = useState(false);
 
-  // Cây vị trí địa lý thực tế đồng bộ chính xác với trang Cây Vị Trí Địa Lý
-  const effectiveTree = useMemo(() => {
+  const hasDeptFilter = Boolean(cleanText(filterDepartmentId) || cleanText(filterDepartmentName));
+
+  // Tài sản thuộc Phòng/Khoa tiếp nhận (dùng để rút gọn cây vị trí chỉ còn vị trí của Phòng/Khoa đó)
+  const deptScopedAssets = useMemo(() => {
+    if (!hasDeptFilter) return assets;
+    const targetId = cleanText(filterDepartmentId).toLowerCase();
+    const targetName = cleanText(filterDepartmentName).toLowerCase();
+    return (assets || []).filter(a => {
+      if (!a) return false;
+      const aId = cleanText(a.departmentId).toLowerCase();
+      const aName = cleanText(a.departmentName).toLowerCase();
+      if (targetId && aId && targetId === aId) return true;
+      if (targetName && aName && targetName === aName) return true;
+      return false;
+    });
+  }, [hasDeptFilter, filterDepartmentId, filterDepartmentName, assets]);
+
+  // Cây vị trí đầy đủ (toàn đơn vị) & cây thu gọn theo Phòng/Khoa
+  const fullTree = useMemo(() => {
     return buildEffectiveLocationTree(locations, assets);
   }, [locations, assets]);
+
+  const deptOnlyTree = useMemo(() => {
+    if (!hasDeptFilter) return fullTree;
+    return buildEffectiveLocationTree([], deptScopedAssets);
+  }, [hasDeptFilter, deptScopedAssets, fullTree]);
+
+  const hasDeptSpecificLocations = hasDeptFilter && deptOnlyTree.length > 0;
+  const isShowingDeptScoped = hasDeptSpecificLocations && !showAllLocations;
+  const effectiveTree = isShowingDeptScoped ? deptOnlyTree : fullTree;
 
   // Chỉ mục đếm tài sản O(N) duy nhất khi mở cây chọn vị trí (tra cứu mỗi node O(1))
   const countsByPath = useMemo(() => {
     if (!isOpen) return new Map();
-    return buildLocationAssetIndex(assets).countsByPath;
-  }, [isOpen, assets]);
+    return buildLocationAssetIndex(isShowingDeptScoped ? deptScopedAssets : assets).countsByPath;
+  }, [isOpen, isShowingDeptScoped, deptScopedAssets, assets]);
 
   // Tài khoản phòng ban chỉ được chọn từ cây vị trí 4 cấp có sẵn (không tự gõ tạo nhánh mới)
-  const restrictToExistingTree = !permissions?.canManageLocations && effectiveTree.length > 0;
+  const restrictToExistingTree = !permissions?.canManageLocations && fullTree.length > 0;
 
-  // Khi mở cây vị trí: chỉ mở rộng đường dẫn đến vị trí đang chọn (nếu có), không bung hết tất cả
+  const buildExpandedForTree = useCallback((treeNodes) => {
+    const all = {};
+    const traverse = (nodes, parentPath = '') => {
+      nodes.forEach(n => {
+        const fp = parentPath ? `${parentPath} > ${n.name}` : n.name;
+        all[normalizeLocationPath(fp)] = true;
+        if (n.children && n.children.length > 0) traverse(n.children, fp);
+      });
+    };
+    traverse(treeNodes, '');
+    return all;
+  }, []);
+
+  // Khi mở cây vị trí: nếu đang lọc theo Phòng/Khoa thì bung sẵn để chọn nhanh, ngược lại chỉ mở nhánh đang chọn
   const handleToggleOpen = () => {
     if (!isOpen) {
       if (value && value.trim()) {
@@ -60,6 +102,8 @@ export default function LocationTreeSelector({
           initialExpanded[cur] = true;
         }
         setExpanded(initialExpanded);
+      } else if (isShowingDeptScoped) {
+        setExpanded(buildExpandedForTree(deptOnlyTree));
       } else {
         setExpanded({});
       }
@@ -68,16 +112,7 @@ export default function LocationTreeSelector({
   };
 
   const expandAll = () => {
-    const all = {};
-    const traverse = (nodes, parentPath = '') => {
-      nodes.forEach(n => {
-        const fp = parentPath ? `${parentPath} > ${n.name}` : n.name;
-        all[normalizeLocationPath(fp)] = true;
-        if (n.children && n.children.length > 0) traverse(n.children, fp);
-      });
-    };
-    traverse(effectiveTree, '');
-    setExpanded(all);
+    setExpanded(buildExpandedForTree(effectiveTree));
   };
 
   const collapseAll = () => {
@@ -318,7 +353,11 @@ export default function LocationTreeSelector({
           }}
         >
           <FolderTree size={14} color={isOpen ? '#2563eb' : '#64748b'} />
-          {isOpen ? 'Ẩn Cây Vị Trí' : '📂 Chọn từ Cây Vị Trí (4 Cấp)'}
+          {isOpen
+            ? 'Ẩn Cây Vị Trí'
+            : (isShowingDeptScoped
+              ? `📂 Chọn vị trí thuộc ${filterDepartmentName || 'Phòng/Khoa'}`
+              : '📂 Chọn từ Cây Vị Trí (4 Cấp)')}
         </button>
       </div>
 
@@ -464,6 +503,54 @@ export default function LocationTreeSelector({
               Thu gọn
             </button>
           </div>
+
+          {/* Chế độ lọc vị trí theo Phòng/Khoa tiếp nhận hoặc chọn vị trí khác toàn đơn vị */}
+          {hasDeptFilter && (
+            <div style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 8,
+              padding: '6px 10px',
+              borderRadius: 6,
+              background: isShowingDeptScoped ? '#eff6ff' : '#f8fafc',
+              border: `1px solid ${isShowingDeptScoped ? '#bfdbfe' : '#e2e8f0'}`,
+              fontSize: '0.76rem'
+            }}>
+              <span style={{ color: isShowingDeptScoped ? '#1e40af' : '#475569', fontWeight: 600 }}>
+                {!hasDeptSpecificLocations
+                  ? `Phòng/Khoa "${filterDepartmentName || 'đã chọn'}" chưa có vị trí riêng — đang hiện toàn đơn vị`
+                  : isShowingDeptScoped
+                    ? `Đang hiển thị vị trí thuộc: ${filterDepartmentName || 'Phòng/Khoa đã chọn'}`
+                    : 'Đang hiển thị tất cả vị trí toàn đơn vị'}
+              </span>
+              {hasDeptSpecificLocations && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextShowAll = !showAllLocations;
+                    setShowAllLocations(nextShowAll);
+                    setExpanded(nextShowAll ? {} : buildExpandedForTree(deptOnlyTree));
+                  }}
+                  style={{
+                    border: `1px solid ${isShowingDeptScoped ? '#3b82f6' : '#94a3b8'}`,
+                    background: '#ffffff',
+                    color: isShowingDeptScoped ? '#1d4ed8' : '#334155',
+                    borderRadius: 6,
+                    padding: '3px 9px',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {isShowingDeptScoped
+                    ? 'Chọn vị trí khác (Toàn đơn vị)'
+                    : `Chỉ hiện vị trí của ${filterDepartmentName || 'Phòng/Khoa'}`}
+                </button>
+              )}
+            </div>
+          )}
 
           <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', justifyContent: 'space-between' }}>
             <span>💡 Bấm vào phòng/tầng bất kỳ để chọn vị trí tự động:</span>
