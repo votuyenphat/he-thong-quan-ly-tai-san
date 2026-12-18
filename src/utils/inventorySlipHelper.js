@@ -384,6 +384,7 @@ export const SLIP_EXCLUSION_STORAGE_KEY = 'qlts_inventory_slip_exclusions_v1';
 
 export const DEFAULT_SLIP_EXCLUSION_CONFIG = {
   excludePersonalAssets: true,      // Toàn bộ tài sản cá nhân (không in tem)
+  excludeConsumableTools: true,     // Toàn bộ công cụ dụng cụ (không in tem)
   excludeFansAcSpeakers: true,      // Quạt, máy lạnh, loa (các phòng/khoa)
   excludeDormitoryFixtures: true,   // Giường, gương, đồng hồ điện/nước, tủ sắt, bồn rửa mặt (của Ký túc xá / P.HSSV)
   excludeRequestedSmallItems: true, // Băng thun, kéo, bộ cọ trang điểm, muỗng, mền, gối, khăn, xô, vá múc cơm, thau, thớt, thùng rác, áo, thảm...
@@ -398,6 +399,11 @@ export const SLIP_EXCLUSION_GROUPS = [
     key: 'excludePersonalAssets',
     title: 'Tài sản cá nhân',
     description: 'Toàn bộ tài sản được phân loại quản lý là "Tài sản cá nhân"'
+  },
+  {
+    key: 'excludeConsumableTools',
+    title: 'Công cụ dụng cụ',
+    description: 'Toàn bộ tài sản được phân loại quản lý là "Công cụ dụng cụ"'
   },
   {
     key: 'excludeFansAcSpeakers',
@@ -501,6 +507,7 @@ export function applyAssetsSlipExclusion(rawConfig = DEFAULT_SLIP_EXCLUSION_CONF
 export function areSlipExclusionConfigsEqual(a, b) {
   const norm = (c = {}) => ({
     excludePersonalAssets: Boolean(c.excludePersonalAssets ?? true),
+    excludeConsumableTools: Boolean(c.excludeConsumableTools ?? true),
     excludeFansAcSpeakers: Boolean(c.excludeFansAcSpeakers ?? true),
     excludeDormitoryFixtures: Boolean(c.excludeDormitoryFixtures ?? true),
     excludeRequestedSmallItems: Boolean(c.excludeRequestedSmallItems ?? true),
@@ -628,6 +635,11 @@ export function evaluateSlipExclusion(asset, rawConfig = DEFAULT_SLIP_EXCLUSION_
   // Không in tem cho toàn bộ Tài sản cá nhân
   if (cfg.excludePersonalAssets && canonicalAssetCategory(asset.assetCategory) === 'Tài sản cá nhân') {
     return { excluded: true, reason: 'Tài sản cá nhân (không in tem)', groupId: 'excludePersonalAssets' };
+  }
+
+  // Không in tem cho toàn bộ Công cụ dụng cụ
+  if (cfg.excludeConsumableTools && canonicalAssetCategory(asset.assetCategory) === 'Công cụ dụng cụ') {
+    return { excluded: true, reason: 'Công cụ dụng cụ (không in tem)', groupId: 'excludeConsumableTools' };
   }
 
   const normName = cleanText(asset.name).toLowerCase();
