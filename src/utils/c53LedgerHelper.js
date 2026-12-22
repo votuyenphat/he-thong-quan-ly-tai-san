@@ -130,7 +130,8 @@ export function makeTrackKey(assetOrEvent) {
 }
 
 /**
- * Trích xuất tên Phòng / Khu vực hiển thị ở tiêu đề mục I, II, III...
+ * Trích xuất tên Phòng / Khu vực kèm Cơ sở trong ngoặc (...) hiển thị ở tiêu đề mục I, II, III...
+ * VD: "Cơ sở 4 > KHU A > KHOA CƠ KHÍ > XƯỞNG Ô TÔ" -> "XƯỞNG Ô TÔ (CƠ SỞ 4)"
  */
 export function extractRoomSectionLabel(locationPath = '') {
   const cleaned = cleanText(locationPath);
@@ -139,7 +140,14 @@ export function extractRoomSectionLabel(locationPath = '') {
   if (parts.length === 0) return 'TRANG THIẾT BỊ';
   const leaf = parts[parts.length - 1];
   if (!leaf) return 'TRANG THIẾT BỊ';
-  return leaf.toUpperCase();
+  const leafUpper = leaf.toUpperCase();
+  if (parts.length > 1) {
+    const campusUpper = parts[0].toUpperCase();
+    if (campusUpper && campusUpper !== leafUpper && !leafUpper.includes(`(${campusUpper})`)) {
+      return `${leafUpper} (${campusUpper})`;
+    }
+  }
+  return leafUpper;
 }
 
 /**

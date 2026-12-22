@@ -5,7 +5,8 @@ import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { formatVND } from '../utils/formatters';
 import { ConditionBadge, StatusBadge } from '../components/common/Badge';
-import { cleanText, sortDepartments, sortAssetsAlphabetically, getDepartmentAssetCount, isKhoaDepartment, getAssetDisplayLocation } from '../utils/normalize';
+import { cleanText, isEqualNormalized, sortDepartments, sortAssetsAlphabetically, getDepartmentAssetCount, isKhoaDepartment, getAssetDisplayLocation } from '../utils/normalize';
+import { findDuplicateDepartmentGroups, detectStaleDepartmentNames } from '../utils/departmentSyncHelper';
 import { isAssetActiveInCatalog, matchesDepartment } from '../utils/c53LedgerHelper';
 import SharedFilterBar from '../components/common/SharedFilterBar';
 import {
@@ -16,7 +17,7 @@ import {
   FolderTree, Building2, Users, MapPin, Phone, Boxes,
   ChevronRight, Shield, UserCheck, Plus, Edit2, Trash2,
   Save, X, AlertTriangle, Eye, ClipboardCheck,
-  ChevronLeft, ChevronsLeft, ChevronsRight, Search
+  ChevronLeft, ChevronsLeft, ChevronsRight, Search, GitMerge
 } from 'lucide-react';
 
 function getPageNumbers(current, total) {
@@ -48,6 +49,7 @@ export default function DepartmentTree({ setActiveTab }) {
     assets,
     addDepartment,
     updateDepartment,
+    mergeDuplicateDepartments,
     deleteDepartment,
     deleteAsset,
     deleteAssetsBatch,
@@ -80,7 +82,18 @@ export default function DepartmentTree({ setActiveTab }) {
 
   const [fallbackDeptId, setFallbackDeptId] = useState('');
   const activeDept = useMemo(() => {
+    const fallbackFound = fallbackDeptId
+      ? sortedDepartments.find(d => d.id === fallbackDeptId) || null
+      : null;
+
     if (permissions?.isSuperAdmin && sharedFilters?.dept && sharedFilters.dept !== 'ALL') {
+      if (
+        fallbackFound &&
+        (isEqualNormalized(fallbackFound.id, sharedFilters.dept) ||
+          isEqualNormalized(fallbackFound.name, sharedFilters.dept))
+      ) {
+        return fallbackFound;
+      }
       const matched = findMatchingDepartment(sharedFilters.dept, sortedDepartments, assets);
       if (matched) {
         const found = sortedDepartments.find(
@@ -89,9 +102,8 @@ export default function DepartmentTree({ setActiveTab }) {
         if (found) return found;
       }
     }
-    if (fallbackDeptId) {
-      const found = sortedDepartments.find(d => d.id === fallbackDeptId);
-      if (found) return found;
+    if (fallbackFound) {
+      return fallbackFound;
     }
     if (!permissions?.isSuperAdmin && currentUser) {
       const userDeptId = cleanText(currentUser.departmentId).toLowerCase();
@@ -117,12 +129,27 @@ export default function DepartmentTree({ setActiveTab }) {
     }
   };
 
+  const duplicateDeptGroups = useMemo(() => findDuplicateDepartmentGroups(departments), [departments]);
+  const activeDeptHasSameNameSibling = useMemo(() => {
+    if (!activeDept?.name) return false;
+    return departments.filter(d => d && isEqualNormalized(d.name, activeDept.name)).length > 1;
+  }, [departments, activeDept]);
+
   const deptAssets = useMemo(() => {
     const list = assets.filter(a => {
-      const matchDept =
-        (activeDept?.id && cleanText(a.departmentId).toLowerCase() === cleanText(activeDept.id).toLowerCase()) ||
-        (activeDept?.name && cleanText(a.departmentName).toLowerCase() === cleanText(activeDept.name).toLowerCase());
-      if (!matchDept) return false;
+      const activeIdLow = cleanText(activeDept?.id).toLowerCase();
+      const activeNameLow = cleanText(activeDept?.name).toLowerCase();
+      const aIdLow = cleanText(a.departmentId).toLowerCase();
+      const aNameLow = cleanText(a.departmentName).toLowerCase();
+
+      const matchById = Boolean(activeIdLow && aIdLow === activeIdLow);
+      const matchByName = Boolean(
+        activeNameLow &&
+        aNameLow === activeNameLow &&
+        (!activeDeptHasSameNameSibling || !aIdLow)
+      );
+      if (!matchById && !matchByName) return false;
+
       return matchesSharedAssetFilter(a, sharedFilters, {
         skipDept: true,
         skipSearch: true,
@@ -131,10 +158,25 @@ export default function DepartmentTree({ setActiveTab }) {
       });
     });
     return sortAssetsAlphabetically(list, 'asc');
-  }, [assets, activeDept, sharedFilters, departments, movementFlagsByAssetId]);
+  }, [assets, activeDept, activeDeptHasSameNameSibling, sharedFilters, departments, movementFlagsByAssetId]);
   const deptTotalValue = useMemo(() => {
     return deptAssets.reduce((sum, a) => sum + ((Number(a.cost) || 0) * (Number(a.quantity) || 1)), 0);
   }, [deptAssets]);
+
+  const activeDeptStaleNames = useMemo(() => {
+    if (!activeDept) return [];
+    const sameNameDepts = departments.filter(d => d.id === activeDept.id || isEqualNormalized(d.name, activeDept.name));
+    return detectStaleDepartmentNames(sameNameDepts, departments, assets);
+  }, [activeDept, departments, assets]);
+
+  const handleSyncActiveDeptStaleNames = () => {
+    if (!canEditDepartments || !activeDept || activeDeptStaleNames.length === 0) return;
+    updateDepartment(activeDept.id, {
+      ...activeDept,
+      extraOldNames: activeDeptStaleNames,
+      replaceOldNameEverywhere: true
+    });
+  };
 
   // Tìm kiếm & phân trang danh mục tài sản phòng ban (mặc định 50 tài sản/trang)
   const searchQuery = sharedFilters?.searchTerm || '';
@@ -174,6 +216,9 @@ export default function DepartmentTree({ setActiveTab }) {
   const [deleteAlsoAssets, setDeleteAlsoAssets] = useState(false);
   const [isDeleteDeptAssetsOpen, setIsDeleteDeptAssetsOpen] = useState(false);
   const [assetToDelete, setAssetToDelete] = useState(null);
+  const [mergeGroupState, setMergeGroupState] = useState(null); // { group, keepId, unifiedName, unifiedCode, extraOldNamesText, replaceOldNameEverywhere }
+  const [extraOldNamesText, setExtraOldNamesText] = useState('');
+  const [replaceOldNameEverywhere, setReplaceOldNameEverywhere] = useState(true);
 
   const canDeleteAssetsInActiveDept = Boolean(
     canEditDepartments ||
@@ -218,6 +263,8 @@ export default function DepartmentTree({ setActiveTab }) {
     if (!canEditDepartments) return;
     setFormData({ ...EMPTY_DEPT });
     setEditDept(null);
+    setExtraOldNamesText('');
+    setReplaceOldNameEverywhere(true);
     setIsAddOpen(true);
   };
 
@@ -226,20 +273,82 @@ export default function DepartmentTree({ setActiveTab }) {
     if (!canEditDepartments) return;
     setFormData({ ...dept });
     setEditDept(dept);
+    const sameNameSiblings = departments.filter(d => d.id === dept.id || isEqualNormalized(d.name, dept.name));
+    const detected = detectStaleDepartmentNames(sameNameSiblings, departments, assets);
+    setExtraOldNamesText(detected.join(', '));
+    setReplaceOldNameEverywhere(true);
     setIsAddOpen(true);
   };
+
+  const matchingExistingDepts = useMemo(() => {
+    const targetName = cleanText(formData.name);
+    if (!targetName) return [];
+    return departments.filter(
+      d => (!editDept || d.id !== editDept.id) && isEqualNormalized(d.name, targetName)
+    );
+  }, [departments, formData.name, editDept]);
 
   const handleSave = () => {
     if (!canEditDepartments) return;
     if (!formData.name.trim() || !formData.code.trim()) return;
     if (editDept) {
-      updateDepartment(editDept.id, formData);
+      const extraOldNames = extraOldNamesText
+        .split(/[,;]+/)
+        .map(s => cleanText(s))
+        .filter(Boolean);
+      const res = updateDepartment(editDept.id, {
+        ...formData,
+        extraOldNames,
+        replaceOldNameEverywhere
+      });
+      if (res?.targetDept?.id) {
+        setSelectedDeptId(res.targetDept.id);
+      }
     } else {
-      addDepartment(formData);
+      if (matchingExistingDepts.length > 0) return;
+      const created = addDepartment(formData);
+      if (created?.id) {
+        setSelectedDeptId(created.id);
+      }
     }
     setIsAddOpen(false);
     setEditDept(null);
     setFormData({ ...EMPTY_DEPT });
+    setExtraOldNamesText('');
+  };
+
+  const handleOpenMergeGroup = (group) => {
+    if (!canEditDepartments || !group?.items?.length) return;
+    const primary = group.items[0];
+    const detected = detectStaleDepartmentNames(group.items, departments, assets);
+    setMergeGroupState({
+      group,
+      keepId: primary.id,
+      unifiedName: group.name,
+      unifiedCode: primary.code || '',
+      extraOldNamesText: detected.join(', '),
+      replaceOldNameEverywhere: true
+    });
+  };
+
+  const handleConfirmMergeGroup = () => {
+    if (!canEditDepartments || !mergeGroupState) return;
+    const { group, keepId, unifiedName, unifiedCode, extraOldNamesText: mergeOldText, replaceOldNameEverywhere: mergeReplaceAll } = mergeGroupState;
+    const absorbedIds = group.items.map(d => d.id);
+    const extraOldNames = (mergeOldText || '')
+      .split(/[,;]+/)
+      .map(s => cleanText(s))
+      .filter(Boolean);
+    const res = mergeDuplicateDepartments(keepId, absorbedIds, {
+      name: cleanText(unifiedName) || group.name,
+      code: cleanText(unifiedCode) || group.items.find(d => d.id === keepId)?.code || '',
+      extraOldNames,
+      replaceOldNameEverywhere: Boolean(mergeReplaceAll)
+    });
+    if (res?.targetDept?.id) {
+      setSelectedDeptId(res.targetDept.id);
+    }
+    setMergeGroupState(null);
   };
 
   const handleDeleteConfirm = () => {
@@ -375,6 +484,53 @@ export default function DepartmentTree({ setActiveTab }) {
               Phòng ↓ • Khoa ↓
             </span>
           </div>
+
+          {canEditDepartments && duplicateDeptGroups.length > 0 && (
+            <div style={{
+              background: '#fffbeb',
+              border: '1px solid #fde68a',
+              borderRadius: '8px',
+              padding: '10px 12px',
+              marginBottom: '12px',
+              fontSize: '0.78rem',
+              color: '#92400e'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, marginBottom: 6 }}>
+                <AlertTriangle size={14} color="#d97706" />
+                <span>Phát hiện {duplicateDeptGroups.length} tên phòng/ban đang bị trùng</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {duplicateDeptGroups.map(group => (
+                  <div key={group.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={{ lineHeight: 1.35 }}>
+                      <strong>{group.name}</strong> ({group.items.length} thẻ)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenMergeGroup(group)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        padding: '4px 10px',
+                        borderRadius: 6,
+                        border: '1px solid #f59e0b',
+                        background: '#fef3c7',
+                        color: '#92400e',
+                        fontWeight: 700,
+                        fontSize: '0.74rem',
+                        cursor: 'pointer',
+                        flexShrink: 0
+                      }}
+                    >
+                      <GitMerge size={12} />
+                      Gộp thành 1
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {sortedDepartments.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '30px 0', color: '#94a3b8', fontSize: '0.85rem' }}>
@@ -536,6 +692,42 @@ export default function DepartmentTree({ setActiveTab }) {
                   )}
                 </div>
               </div>
+
+              {canEditDepartments && activeDeptStaleNames.length > 0 && (
+                <div style={{
+                  background: '#fffbeb',
+                  border: '1px solid #fcd34d',
+                  borderRadius: '12px',
+                  padding: '12px 16px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 12,
+                  color: '#92400e',
+                  fontSize: '0.84rem'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <AlertTriangle size={18} color="#d97706" style={{ flexShrink: 0 }} />
+                    <div>
+                      <strong>Phát hiện tên Khoa/Phòng cũ còn sót trên tài sản:</strong>{' '}
+                      <span>{activeDeptStaleNames.join(', ')}</span>
+                      <div style={{ fontSize: '0.76rem', color: '#b45309', marginTop: 2 }}>
+                        Bấm nút bên cạnh để đổi toàn bộ Vị trí chi tiết, Người sử dụng, Đơn vị & Cây vị trí sang <strong>{activeDept.name}</strong>.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleSyncActiveDeptStaleNames}
+                    style={{ background: '#d97706', borderColor: '#d97706', fontSize: '0.82rem', padding: '7px 14px' }}
+                  >
+                    <GitMerge size={15} />
+                    Đồng bộ sang "{activeDept.name}" ngay
+                  </button>
+                </div>
+              )}
 
               {/* Assets Table */}
               <div className="card">
@@ -866,11 +1058,224 @@ export default function DepartmentTree({ setActiveTab }) {
               </div>
             </div>
 
+            {editDept && (
+              <div style={{
+                marginTop: 14,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                fontSize: '0.78rem',
+                color: '#334155'
+              }}>
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={replaceOldNameEverywhere}
+                    onChange={e => setReplaceOldNameEverywhere(e.target.checked)}
+                    style={{ marginTop: 2 }}
+                  />
+                  <span>
+                    Thay thế triệt để tên Khoa/Phòng cũ sang tên mới ở mọi nơi (Đơn vị, Người sử dụng, Vị trí chi tiết, Nguồn điều chuyển, Cây vị trí & Sổ C53-HD)
+                  </span>
+                </label>
+                {replaceOldNameEverywhere && (
+                  <div style={{ marginTop: 8 }}>
+                    <label className="form-label" style={{ fontSize: '0.74rem', marginBottom: 4 }}>
+                      Tên khoa/phòng cũ cần xóa dấu vết thêm (nếu trước đây từng đổi tên, cách nhau bởi dấu phẩy):
+                    </label>
+                    <input
+                      className="form-input"
+                      style={{ fontSize: '0.78rem', padding: '6px 10px' }}
+                      value={extraOldNamesText}
+                      onChange={e => setExtraOldNamesText(e.target.value)}
+                      placeholder="VD: KHOA KTCN CS4"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {matchingExistingDepts.length > 0 && (
+              <div style={{
+                marginTop: 14,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: editDept ? '#eff6ff' : '#fef2f2',
+                border: editDept ? '1px solid #93c5fd' : '1px solid #fecaca',
+                color: editDept ? '#1e40af' : '#b91c1c',
+                fontSize: '0.8rem',
+                lineHeight: 1.45
+              }}>
+                {editDept ? (
+                  <>
+                    <strong>Phát hiện trùng tên với thẻ:</strong>{' '}
+                    {matchingExistingDepts.map(d => `${d.name} (Mã: ${d.code || '---'})`).join(', ')}.
+                    <br />
+                    Khi bấm lưu, hệ thống sẽ <strong>gộp thành 1 phòng/ban duy nhất</strong> và đồng bộ toàn bộ tài sản, sổ C53-HD & chứng từ về đơn vị này (các cơ sở vẫn phân biệt qua cột Vị trí & bộ lọc Cơ sở).
+                  </>
+                ) : (
+                  <>
+                    <strong>Tên phòng/ban đã tồn tại:</strong>{' '}
+                    {matchingExistingDepts.map(d => `${d.name} (Mã: ${d.code || '---'})`).join(', ')}. Vui lòng sửa trực tiếp thẻ đó hoặc dùng tên khác để tránh trùng lặp.
+                  </>
+                )}
+              </div>
+            )}
+
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 20 }}>
               <button className="btn btn-secondary" onClick={() => setIsAddOpen(false)}>Hủy</button>
-              <button className="btn btn-primary" onClick={handleSave}>
-                <Save size={15} />
-                {editDept ? 'Lưu thay đổi' : 'Thêm phòng/ban'}
+              <button
+                className="btn btn-primary"
+                onClick={handleSave}
+                disabled={!editDept && matchingExistingDepts.length > 0}
+                style={!editDept && matchingExistingDepts.length > 0 ? { opacity: 0.5, cursor: 'not-allowed' } : undefined}
+              >
+                {editDept && matchingExistingDepts.length > 0 ? <GitMerge size={15} /> : <Save size={15} />}
+                {editDept ? (matchingExistingDepts.length > 0 ? 'Lưu & Gộp thành 1' : 'Lưu thay đổi') : 'Thêm phòng/ban'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Merge Duplicate Departments Modal */}
+      {mergeGroupState && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999
+        }}>
+          <div style={{
+            background: '#fff', borderRadius: '16px', padding: '26px', maxWidth: '520px', width: '94%',
+            boxShadow: '0 20px 40px rgba(0,0,0,0.22)'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{
+                  width: 40, height: 40, borderRadius: '50%', background: '#eff6ff',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
+                }}>
+                  <GitMerge size={20} color="#2563eb" />
+                </div>
+                <div>
+                  <h3 style={{ fontWeight: 800, fontSize: '1.02rem', margin: 0, color: '#0f172a' }}>
+                    Gộp "{mergeGroupState.group.name}" thành 1 phòng/ban
+                  </h3>
+                  <p style={{ color: '#475569', fontSize: '0.8rem', margin: '3px 0 0' }}>
+                    Hợp nhất {mergeGroupState.group.items.length} thẻ trùng tên về 1 đơn vị duy nhất
+                  </p>
+                </div>
+              </div>
+              <button style={{ background: 'none', border: 'none', cursor: 'pointer' }} onClick={() => setMergeGroupState(null)}>
+                <X size={20} color="#64748b" />
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
+              <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#334155' }}>
+                Chọn thẻ chính để giữ lại ID (tất cả tài sản ở thẻ khác sẽ gộp vào thẻ này):
+              </div>
+              {mergeGroupState.group.items.map(item => {
+                const isKeep = mergeGroupState.keepId === item.id;
+                const itemCount = assets.filter(a => cleanText(a.departmentId).toLowerCase() === cleanText(item.id).toLowerCase()).length;
+                return (
+                  <label
+                    key={item.id}
+                    style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+                      padding: '8px 12px', borderRadius: 8, cursor: 'pointer',
+                      border: isKeep ? '2px solid #2563eb' : '1px solid #e2e8f0',
+                      background: isKeep ? '#eff6ff' : '#f8fafc'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="radio"
+                        name="mergeKeepDept"
+                        checked={isKeep}
+                        onChange={() => setMergeGroupState(prev => ({
+                          ...prev,
+                          keepId: item.id,
+                          unifiedCode: item.code || prev.unifiedCode
+                        }))}
+                      />
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: '0.83rem', color: '#0f172a' }}>{item.name}</div>
+                        <div style={{ fontSize: '0.74rem', color: '#64748b' }}>Mã hiện tại: {item.code || '---'}</div>
+                      </div>
+                    </div>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#475569' }}>
+                      {itemCount} bản ghi theo ID
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div className="form-grid-2" style={{ marginBottom: 12 }}>
+              <div>
+                <label className="form-label">Tên phòng/ban mới sau khi gộp *</label>
+                <input
+                  className="form-input"
+                  value={mergeGroupState.unifiedName}
+                  onChange={e => setMergeGroupState(prev => ({ ...prev, unifiedName: e.target.value }))}
+                  placeholder="VD: KHOA CƠ KHÍ"
+                />
+              </div>
+              <div>
+                <label className="form-label">Mã đơn vị sau khi gộp *</label>
+                <input
+                  className="form-input"
+                  value={mergeGroupState.unifiedCode}
+                  onChange={e => setMergeGroupState(prev => ({ ...prev, unifiedCode: e.target.value }))}
+                  placeholder="VD: KCK hoặc CS CMT8 / CS CAO LỖ"
+                />
+              </div>
+            </div>
+
+            <div style={{
+              background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8,
+              padding: '9px 12px', fontSize: '0.77rem', color: '#334155', lineHeight: 1.45, marginBottom: 18
+            }}>
+              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer', fontWeight: 600, marginBottom: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(mergeGroupState.replaceOldNameEverywhere)}
+                  onChange={e => setMergeGroupState(prev => ({ ...prev, replaceOldNameEverywhere: e.target.checked }))}
+                  style={{ marginTop: 2 }}
+                />
+                <span>
+                  Không giữ tên Khoa cũ: thay thế triệt để tên cũ ở mọi nơi (Đơn vị, Người sử dụng, Vị trí chi tiết, Nguồn điều chuyển, Cây vị trí & Sổ C53-HD)
+                </span>
+              </label>
+              {mergeGroupState.replaceOldNameEverywhere && (
+                <div style={{ marginBottom: 8 }}>
+                  <label className="form-label" style={{ fontSize: '0.73rem', marginBottom: 4 }}>
+                    Tên khoa/phòng cũ cần đổi hết sang tên mới (nếu có, cách nhau bởi dấu phẩy):
+                  </label>
+                  <input
+                    className="form-input"
+                    style={{ fontSize: '0.78rem', padding: '6px 10px' }}
+                    value={mergeGroupState.extraOldNamesText}
+                    onChange={e => setMergeGroupState(prev => ({ ...prev, extraOldNamesText: e.target.value }))}
+                    placeholder="VD: KHOA KTCN CS4"
+                  />
+                </div>
+              )}
+              <div style={{ color: '#475569' }}>
+                Các cơ sở vẫn phân biệt bình thường bằng cột <strong>Vị trí</strong> và bộ lọc <strong>Cơ sở</strong>.
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button className="btn btn-secondary" onClick={() => setMergeGroupState(null)}>Hủy</button>
+              <button
+                className="btn btn-primary"
+                onClick={handleConfirmMergeGroup}
+                disabled={!cleanText(mergeGroupState.unifiedCode) || !cleanText(mergeGroupState.unifiedName)}
+              >
+                <GitMerge size={15} />
+                Xác nhận gộp thành 1
               </button>
             </div>
           </div>

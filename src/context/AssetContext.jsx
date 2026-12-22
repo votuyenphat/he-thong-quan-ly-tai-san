@@ -13,6 +13,7 @@ import {
 import { useAuth } from './AuthContext';
 import {
   cleanText,
+  isEqualNormalized,
   canonicalStatus,
   canonicalCondition,
   canonicalAssetCategory,
@@ -68,13 +69,18 @@ import {
   DEFAULT_SHARED_FILTERS,
   buildMovementFlagsByAssetId
 } from '../utils/sharedFilterHelper';
+import {
+  buildMergedDepartmentFields,
+  detectStaleDepartmentNames,
+  syncDepartmentReferences
+} from '../utils/departmentSyncHelper';
 
 const AssetContext = createContext();
 
 const DATA_VERSION = 'v4-training-ready'; // Bump this to reset all stored data
 
 export function AssetProvider({ children }) {
-  const { currentUser, isSuperAdmin } = useAuth();
+  const { currentUser, isSuperAdmin, syncDepartmentInUserAccounts } = useAuth();
   const [highlightedAssetIds, setHighlightedAssetIds] = useState([]);
   const highlightTimerRef = useRef(null);
 
@@ -3755,9 +3761,25 @@ export function AssetProvider({ children }) {
   // =========== DEPARTMENT MANAGEMENT (CHỈ SUPER ADMIN ĐƯỢC CHỈNH SỬA) ===========
   const addDepartment = (deptData) => {
     if (!isSuperAdmin) return null;
+    const cleanName = cleanText(deptData?.name);
+    const cleanCode = cleanText(deptData?.code);
+    if (!cleanName || !cleanCode) return null;
+
+    const existingSameName = departments.find(d => isEqualNormalized(d.name, cleanName));
+    if (existingSameName) {
+      showToast(
+        `Phòng/ban "${existingSameName.name}" (Mã: ${existingSameName.code || '---'}) đã tồn tại. Vui lòng chỉnh sửa trực tiếp thẻ đó thay vì tạo trùng.`,
+        'warning',
+        { title: 'Trùng tên phòng/ban' }
+      );
+      return null;
+    }
+
     const newDept = {
       id: `dept-${Date.now()}`,
-      ...deptData
+      ...deptData,
+      code: cleanCode,
+      name: cleanName
     };
     setDepartments(prev => [...prev, newDept]);
     showToast(`Đã tạo đơn vị "${newDept.name}" (${newDept.code})`, 'success', { title: 'Thêm phòng/ban' });
@@ -3765,11 +3787,193 @@ export function AssetProvider({ children }) {
     return newDept;
   };
 
+  const applySyncedDepartmentResult = (syncResult, targetDept) => {
+    setDepartments(syncResult.nextDepartments);
+    if (syncResult.assetsChanged) setAssets(syncResult.nextAssets);
+    if (syncResult.locationsChanged) setLocations(syncResult.nextLocations);
+    if (syncResult.eventsChanged) setC53Events(syncResult.nextC53Events);
+    if (syncResult.transfersChanged) setTransfers(syncResult.nextTransfers);
+    if (syncResult.recallsChanged) setRecalls(syncResult.nextRecalls);
+    if (syncResult.liquidationsChanged) setLiquidations(syncResult.nextLiquidations);
+    if (syncResult.c53ConfigChanged) setC53Config(syncResult.nextC53Config);
+    if (syncResult.nextSharedDept) {
+      updateSharedFilter({ dept: syncResult.nextSharedDept });
+    }
+    if (typeof syncDepartmentInUserAccounts === 'function') {
+      syncDepartmentInUserAccounts(syncResult.absorbedIds, targetDept.id, targetDept.name);
+    }
+  };
+
   const updateDepartment = (id, updatedData) => {
-    if (!isSuperAdmin) return;
-    setDepartments(prev => prev.map(d => d.id === id ? { ...d, ...updatedData } : d));
-    showToast(`Đã cập nhật thông tin "${updatedData.name || id}"`, 'success', { title: 'Cập nhật phòng/ban' });
-    addAuditLog('Cập nhật phòng ban', updatedData.name || id, `Chỉnh sửa thông tin phòng ban`);
+    if (!isSuperAdmin) return null;
+    const editingDept = departments.find(d => d.id === id);
+    if (!editingDept) return null;
+
+    const {
+      extraOldNames: callerExtraOldNames = [],
+      replaceOldNameEverywhere = true,
+      ...deptFields
+    } = updatedData || {};
+
+    const cleanName = cleanText(deptFields.name ?? editingDept.name);
+    const cleanCode = cleanText(deptFields.code ?? editingDept.code);
+    if (!cleanName || !cleanCode) return null;
+
+    // Tìm các thẻ phòng/ban khác có cùng tên sau khi sửa -> tự động gộp thành 1 bản ghi duy nhất
+    const duplicateTargets = departments.filter(
+      d => d.id !== id && isEqualNormalized(d.name, cleanName)
+    );
+
+    const absorbedDepts = [editingDept, ...duplicateTargets];
+    const autoDetectedOldNames = detectStaleDepartmentNames(absorbedDepts, departments, assets);
+    const combinedExtraOldNames = Array.from(
+      new Set([
+        ...(Array.isArray(callerExtraOldNames) ? callerExtraOldNames : []),
+        ...autoDetectedOldNames
+      ].map(cleanText).filter(Boolean))
+    );
+
+    const mergedTargetDept = buildMergedDepartmentFields(
+      editingDept,
+      duplicateTargets,
+      {
+        ...deptFields,
+        id: editingDept.id,
+        code: cleanCode,
+        name: cleanName
+      }
+    );
+
+    const syncResult = syncDepartmentReferences({
+      departments,
+      targetDept: mergedTargetDept,
+      absorbedDepts,
+      extraOldNames: combinedExtraOldNames,
+      replaceOldNameEverywhere,
+      assets,
+      locations,
+      c53Events,
+      transfers,
+      recalls,
+      liquidations,
+      c53Config,
+      sharedFilters
+    });
+
+    applySyncedDepartmentResult(syncResult, mergedTargetDept);
+
+    if (duplicateTargets.length > 0) {
+      const mergedCodes = [editingDept.code, ...duplicateTargets.map(d => d.code)].filter(Boolean).join(', ');
+      showToast(
+        `Đã gộp ${duplicateTargets.length + 1} thẻ thành 1 phòng/ban "${mergedTargetDept.name}" và đồng bộ ${syncResult.updatedAssetCount} tài sản`,
+        'success',
+        { title: 'Gộp & đồng bộ phòng/ban' }
+      );
+      addAuditLog(
+        'Gộp phòng ban trùng tên',
+        mergedTargetDept.name,
+        `Gộp ${duplicateTargets.length + 1} thẻ (${mergedCodes}) thành 1 đơn vị "${mergedTargetDept.name}" (${mergedTargetDept.code}) • Đồng bộ ${syncResult.updatedAssetCount} tài sản`
+      );
+    } else {
+      const renamed = !isEqualNormalized(editingDept.name, mergedTargetDept.name);
+      showToast(
+        renamed || syncResult.updatedAssetCount > 0 || syncResult.locationsChanged
+          ? `Đã cập nhật "${mergedTargetDept.name}" & đồng bộ ${syncResult.updatedAssetCount} tài sản`
+          : `Đã cập nhật thông tin "${mergedTargetDept.name}"`,
+        'success',
+        { title: 'Cập nhật phòng/ban' }
+      );
+      addAuditLog(
+        'Cập nhật phòng ban',
+        mergedTargetDept.name,
+        renamed
+          ? `Đổi tên "${editingDept.name}" -> "${mergedTargetDept.name}" • Đồng bộ ${syncResult.updatedAssetCount} tài sản`
+          : `Chỉnh sửa thông tin phòng ban (${mergedTargetDept.code})`
+      );
+    }
+
+    return {
+      targetDept: mergedTargetDept,
+      mergedCount: duplicateTargets.length + 1,
+      updatedAssetCount: syncResult.updatedAssetCount
+    };
+  };
+
+  const mergeDuplicateDepartments = (keepDeptId, absorbedIds = [], overrides = {}) => {
+    if (!isSuperAdmin) return null;
+    const primaryDept = departments.find(d => d.id === keepDeptId);
+    if (!primaryDept) return null;
+
+    const {
+      extraOldNames: callerExtraOldNames = [],
+      replaceOldNameEverywhere = true,
+      ...deptOverrides
+    } = overrides || {};
+
+    const absorbedIdSet = new Set((absorbedIds || []).filter(Boolean));
+    const targetName = cleanText(deptOverrides.name ?? primaryDept.name);
+    const otherDepts = departments.filter(
+      d => d.id !== keepDeptId && (
+        absorbedIdSet.has(d.id) ||
+        isEqualNormalized(d.name, primaryDept.name) ||
+        isEqualNormalized(d.name, targetName)
+      )
+    );
+
+    const absorbedDepts = [primaryDept, ...otherDepts];
+    const autoDetectedOldNames = detectStaleDepartmentNames(absorbedDepts, departments, assets);
+    const combinedExtraOldNames = Array.from(
+      new Set([
+        ...(Array.isArray(callerExtraOldNames) ? callerExtraOldNames : []),
+        ...autoDetectedOldNames
+      ].map(cleanText).filter(Boolean))
+    );
+
+    const mergedTargetDept = buildMergedDepartmentFields(
+      primaryDept,
+      otherDepts,
+      {
+        ...deptOverrides,
+        id: primaryDept.id,
+        name: targetName,
+        code: cleanText(deptOverrides.code ?? primaryDept.code)
+      }
+    );
+
+    const syncResult = syncDepartmentReferences({
+      departments,
+      targetDept: mergedTargetDept,
+      absorbedDepts,
+      extraOldNames: combinedExtraOldNames,
+      replaceOldNameEverywhere,
+      assets,
+      locations,
+      c53Events,
+      transfers,
+      recalls,
+      liquidations,
+      c53Config,
+      sharedFilters
+    });
+
+    applySyncedDepartmentResult(syncResult, mergedTargetDept);
+
+    showToast(
+      `Đã gộp ${otherDepts.length + 1} thẻ thành "${mergedTargetDept.name}" & đồng bộ ${syncResult.updatedAssetCount} tài sản`,
+      'success',
+      { title: 'Gộp phòng/ban thành công' }
+    );
+    addAuditLog(
+      'Gộp phòng ban trùng tên',
+      mergedTargetDept.name,
+      `Hợp nhất ${otherDepts.length + 1} thẻ về "${mergedTargetDept.name}" (${mergedTargetDept.code}) • Đồng bộ ${syncResult.updatedAssetCount} tài sản`
+    );
+
+    return {
+      targetDept: mergedTargetDept,
+      mergedCount: otherDepts.length + 1,
+      updatedAssetCount: syncResult.updatedAssetCount
+    };
   };
 
   const deleteDepartment = (id, options = {}) => {
@@ -4026,6 +4230,7 @@ export function AssetProvider({ children }) {
       deleteLocation,
       addDepartment,
       updateDepartment,
+      mergeDuplicateDepartments,
       deleteDepartment,
       // Multi-device sync
       syncEngine,

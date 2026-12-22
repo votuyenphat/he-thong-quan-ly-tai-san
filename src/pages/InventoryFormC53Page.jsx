@@ -357,9 +357,14 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       const fullPath = parts.join(' > ');
       const normPath = fullPath.toLowerCase();
       const leaf = parts[parts.length - 1];
+      const campus = parts.length > 1 ? parts[0] : '';
+      const displayLabel =
+        campus && campus.toLowerCase() !== leaf.toLowerCase() && !leaf.toLowerCase().includes(`(${campus.toLowerCase()})`)
+          ? `${leaf} (${campus})`
+          : leaf;
       const existing = roomMap.get(normPath);
       if (existing) existing.count += 1;
-      else roomMap.set(normPath, { value: normPath, label: leaf, fullPath, count: 1 });
+      else roomMap.set(normPath, { value: normPath, label: displayLabel, fullPath, count: 1 });
     });
     const list = Array.from(roomMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'vi', { numeric: true }));
     return { rooms: list, unassignedCount };

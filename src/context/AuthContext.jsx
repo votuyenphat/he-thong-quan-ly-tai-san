@@ -937,6 +937,58 @@ export function AuthProvider({ children }) {
     }
   };
 
+  // 6. Đồng bộ ID & Tên phòng/ban trên tài khoản khi đổi tên hoặc gộp phòng ban
+  const syncDepartmentInUserAccounts = async (absorbedDeptIds = [], targetDeptId = '', targetDeptName = '') => {
+    const idSet = new Set((Array.isArray(absorbedDeptIds) ? absorbedDeptIds : [absorbedDeptIds]).map(x => cleanText(x).toLowerCase()).filter(Boolean));
+    const cleanTargetId = cleanText(targetDeptId);
+    const cleanTargetName = cleanText(targetDeptName);
+    if (idSet.size === 0 || !cleanTargetId || !cleanTargetName) return;
+
+    const affectedEmails = [];
+    let changed = false;
+    const nextAccounts = userAccounts.map(u => {
+      if (!u || u.isSuperAdmin || u.departmentId === 'ALL') return u;
+      const uDeptIdLow = cleanText(u.departmentId).toLowerCase();
+      if (!uDeptIdLow || !idSet.has(uDeptIdLow)) return u;
+      if (cleanText(u.departmentId) === cleanTargetId && cleanText(u.departmentName) === cleanTargetName) return u;
+      changed = true;
+      if (u.email) affectedEmails.push(u.email);
+      return {
+        ...u,
+        departmentId: cleanTargetId,
+        departmentName: cleanTargetName,
+        updatedAt: new Date().toISOString()
+      };
+    });
+
+    if (!changed) return;
+
+    setUserAccounts(nextAccounts);
+    localStorage.setItem('qlts_user_accounts', JSON.stringify(nextAccounts));
+
+    try {
+      await pushUserAccountsToSupabase(nextAccounts);
+    } catch (e) {
+      console.warn('[Supabase Cloud] Lỗi đồng bộ phòng ban tài khoản lên cloud:', e);
+    }
+
+    const supabase = getSupabaseClient();
+    if (supabase && affectedEmails.length > 0) {
+      try {
+        await supabase
+          .from('user_profiles')
+          .update({
+            department_id: cleanTargetId,
+            department_name: cleanTargetName,
+            updated_at: new Date().toISOString()
+          })
+          .in('email', affectedEmails);
+      } catch (e) {
+        console.warn('[Supabase] Không thể đồng bộ phòng ban user_profiles online:', e.message);
+      }
+    }
+  };
+
   // ================= TÍNH TOÁN BỘ QUYỀN HẠN THỐNG NHẤT =================
   const isSuperAdmin = useMemo(() => {
     if (!isLoggedIn || !currentUser) return false;
@@ -1041,7 +1093,8 @@ export function AuthProvider({ children }) {
       updateUserPermissions,
       resetUserPassword,
       toggleUserStatus,
-      deleteUserAccount
+      deleteUserAccount,
+      syncDepartmentInUserAccounts
     }}>
       {children}
     </AuthContext.Provider>
