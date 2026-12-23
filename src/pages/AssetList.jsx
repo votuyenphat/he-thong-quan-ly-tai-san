@@ -11,9 +11,13 @@ import LiquidationQuickModal from './LiquidationQuickModal';
 import AssetChangeModal from './AssetChangeModal';
 import LocationTreeSelector from '../components/common/LocationTreeSelector';
 import Modal from '../components/common/Modal';
+import TransferCreateModal from '../components/common/TransferCreateModal';
 import { exportToExcel } from '../utils/exportExcel';
 import {
   isAssetActiveInCatalog,
+  isAssetVisibleInCatalog,
+  isQttbDepartment,
+  isWarehouseAsset,
   getTodayISO,
   getActiveTransferOriginInfo
 } from '../utils/c53LedgerHelper';
@@ -88,7 +92,8 @@ import {
   ASSET_CATEGORIES,
   UNCLASSIFIED_CATEGORY_LABEL,
   sortDepartments,
-  sortAssetsAlphabetically
+  sortAssetsAlphabetically,
+  removeVietnameseDiacritics
 } from '../utils/normalize';
 
 export default function AssetList({ setActiveTab }) {
@@ -152,6 +157,11 @@ export default function AssetList({ setActiveTab }) {
   const [isChangeModalOpen, setIsChangeModalOpen] = useState(false);
   const [changeTargetAsset, setChangeTargetAsset] = useState(null);
 
+  // Bulk select & transfer by filter state
+  const [selectedTransferIds, setSelectedTransferIds] = useState(() => new Set());
+  const [isBulkTransferOpen, setIsBulkTransferOpen] = useState(false);
+  const [bulkTransferAssets, setBulkTransferAssets] = useState([]);
+
   // Delete confirmation with reason & updateDate state
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [deleteReasonType, setDeleteReasonType] = useState('Thanh lý');
@@ -194,11 +204,21 @@ export default function AssetList({ setActiveTab }) {
   }, [departments, assets]);
 
   const isViewingArchivedStatuses = isViewingArchivedAssetStatuses(sharedFilters);
+  const isQttbSelected = useMemo(() => {
+    if (!permissions?.isSuperAdmin) {
+      return isQttbDepartment(currentUser?.departmentName || currentUser?.department || '');
+    }
+    if (!selectedDept || selectedDept === 'ALL') return false;
+    return isQttbDepartment(findMatchingDepartment(selectedDept, departments, assets) || selectedDept);
+  }, [permissions?.isSuperAdmin, currentUser, selectedDept, departments, assets]);
 
-  // Danh sách phòng thuộc đơn vị đang chọn (lọc theo quyền & Phòng/Khoa)
+  // Danh sách phòng thuộc đơn vị đang chọn (lọc theo quyền & Phòng/Khoa; chỉ gộp & hiện Kho khi chọn P.QTTB)
   const deptScopedAssetsForRooms = useMemo(() => {
     return (assets || []).filter(a => {
-      if (!isViewingArchivedStatuses && !isAssetActiveInCatalog(a)) return false;
+      if (!isViewingArchivedStatuses) {
+        const visible = isQttbSelected ? isAssetVisibleInCatalog(a) : isAssetActiveInCatalog(a);
+        if (!visible) return false;
+      }
       if (!permissions?.isSuperAdmin) {
         const userDeptId = currentUser?.departmentId;
         const userDeptName = currentUser?.departmentName || currentUser?.department;
@@ -206,7 +226,7 @@ export default function AssetList({ setActiveTab }) {
         const matchDeptName = userDeptName && a.departmentName && cleanText(a.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
         if (!matchDeptId && !matchDeptName) return false;
       } else if (selectedDept !== 'ALL') {
-        if (!matchesDepartmentFilter(a.departmentId, a.departmentName, selectedDept, departments)) {
+        if (!matchesDepartmentFilter(a.departmentId, a.departmentName, selectedDept, departments, a)) {
           return false;
         }
       }
@@ -217,41 +237,74 @@ export default function AssetList({ setActiveTab }) {
       }
       return true;
     });
-  }, [assets, departments, isViewingArchivedStatuses, permissions?.isSuperAdmin, currentUser, selectedDept, selectedCampus]);
+  }, [assets, departments, isViewingArchivedStatuses, isQttbSelected, permissions?.isSuperAdmin, currentUser, selectedDept, selectedCampus]);
 
   const { roomOptions: availableRoomOptions, unassignedRoomCount } = useMemo(() => {
     const roomMap = new Map();
     let unassignedCount = 0;
 
+    const addRoomEntry = (key, { leafName, fullPath, campusName = '', isWarehouse = false, increment = 1 }) => {
+      const existing = roomMap.get(key);
+      if (existing) {
+        existing.count += increment;
+        if (isWarehouse) existing.isWarehouse = true;
+      } else {
+        roomMap.set(key, {
+          value: key,
+          leafName,
+          fullPath,
+          campusName,
+          isWarehouse,
+          count: increment
+        });
+      }
+    };
+
     deptScopedAssetsForRooms.forEach(a => {
       if (isFrequentlyTransferredCategory(a)) {
         return;
       }
+      const isWhAsset = isQttbSelected && isWarehouseAsset(a);
       if (isUnassignedLocationPath(a.locationPath)) {
-        unassignedCount += 1;
+        if (isWhAsset) {
+          const whLabel = cleanText(a.departmentName) || 'Kho';
+          addRoomEntry('WAREHOUSE_UNASSIGNED', {
+            leafName: whLabel,
+            fullPath: whLabel,
+            isWarehouse: true,
+            increment: 1
+          });
+        } else {
+          unassignedCount += 1;
+        }
         return;
       }
       const parts = parseLocationParts(a.locationPath);
       if (parts.length === 0) {
-        unassignedCount += 1;
+        if (isWhAsset) {
+          const whLabel = cleanText(a.departmentName) || 'Kho';
+          addRoomEntry('WAREHOUSE_UNASSIGNED', {
+            leafName: whLabel,
+            fullPath: whLabel,
+            isWarehouse: true,
+            increment: 1
+          });
+        } else {
+          unassignedCount += 1;
+        }
         return;
       }
       const fullPath = parts.join(' > ');
       const normPath = fullPath.toLowerCase();
       const leafName = parts[parts.length - 1];
       const campusName = parts[0] || '';
-      const existing = roomMap.get(normPath);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        roomMap.set(normPath, {
-          value: normPath,
-          leafName,
-          fullPath,
-          campusName,
-          count: 1
-        });
-      }
+      addRoomEntry(normPath, {
+        leafName,
+        fullPath,
+        campusName,
+        isWarehouse: isWhAsset,
+        increment: 1
+      });
     });
 
     const leafCount = new Map();
@@ -260,17 +313,28 @@ export default function AssetList({ setActiveTab }) {
       leafCount.set(k, (leafCount.get(k) || 0) + 1);
     }
 
+    const isKhoRoomItem = (item) => {
+      if (!isQttbSelected) return false;
+      if (item.isWarehouse) return true;
+      const noDau = removeVietnameseDiacritics(cleanText(item.leafName)).toLowerCase();
+      return /^kho(\s|$|-|\()/.test(noDau) || noDau === 'nha kho';
+    };
+
     const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
     const list = Array.from(roomMap.values()).map(item => ({
       ...item,
+      isKhoOption: isKhoRoomItem(item),
       label: (leafCount.get(item.leafName.toLowerCase()) || 0) > 1 && item.campusName && item.campusName !== item.leafName
         ? `${item.leafName} (${item.campusName})`
         : item.leafName
     }));
-    list.sort((a, b) => collator.compare(a.label, b.label));
+    list.sort((a, b) => {
+      if (a.isKhoOption !== b.isKhoOption) return a.isKhoOption ? -1 : 1;
+      return collator.compare(a.label, b.label);
+    });
 
     return { roomOptions: list, unassignedRoomCount: unassignedCount };
-  }, [deptScopedAssetsForRooms]);
+  }, [deptScopedAssetsForRooms, isQttbSelected]);
 
   const handleDeptFilterChange = (nextDept) => {
     updateSharedFilter({
@@ -348,6 +412,20 @@ export default function AssetList({ setActiveTab }) {
     return filteredAssets.reduce((sum, a) => sum + ((Number(a.cost) || 0) * getAssetQty(a)), 0);
   }, [filteredAssets]);
 
+  const canBulkTransfer = Boolean(permissions?.canProposeTransfer);
+  const transferableFilteredAssets = useMemo(
+    () => (canBulkTransfer ? filteredAssets.filter(isAssetActiveInCatalog) : []),
+    [filteredAssets, canBulkTransfer]
+  );
+  const selectedTransferAssets = useMemo(
+    () => transferableFilteredAssets.filter(a => selectedTransferIds.has(a.id)),
+    [transferableFilteredAssets, selectedTransferIds]
+  );
+  const selectedTransferTotalQty = useMemo(
+    () => selectedTransferAssets.reduce((sum, a) => sum + getAssetQty(a), 0),
+    [selectedTransferAssets]
+  );
+
   // Phân trang (mặc định 50, tối đa 50 tài sản/trang)
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
@@ -378,6 +456,62 @@ export default function AssetList({ setActiveTab }) {
   const paginatedAssets = useMemo(() => {
     return filteredAssets.slice(startIndex, endIndex);
   }, [filteredAssets, startIndex, endIndex]);
+
+  const paginatedTransferableAssets = useMemo(
+    () => (canBulkTransfer ? paginatedAssets.filter(isAssetActiveInCatalog) : []),
+    [paginatedAssets, canBulkTransfer]
+  );
+  const allPageSelected =
+    paginatedTransferableAssets.length > 0 &&
+    paginatedTransferableAssets.every(a => selectedTransferIds.has(a.id));
+
+  const handleToggleSelectAsset = (assetId) => {
+    setSelectedTransferIds(prev => {
+      const next = new Set(prev);
+      if (next.has(assetId)) next.delete(assetId);
+      else next.add(assetId);
+      return next;
+    });
+  };
+
+  const handleToggleSelectPage = () => {
+    if (paginatedTransferableAssets.length === 0) return;
+    setSelectedTransferIds(prev => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        paginatedTransferableAssets.forEach(a => next.delete(a.id));
+      } else {
+        paginatedTransferableAssets.forEach(a => next.add(a.id));
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllFiltered = () => {
+    setSelectedTransferIds(new Set(transferableFilteredAssets.map(a => a.id)));
+  };
+
+  const handleClearSelectedTransfer = () => {
+    setSelectedTransferIds(new Set());
+  };
+
+  const handleOpenBulkTransfer = () => {
+    if (!canBulkTransfer) return;
+    if (selectedTransferAssets.length > 0) {
+      setBulkTransferAssets(selectedTransferAssets);
+      setIsBulkTransferOpen(true);
+      return;
+    }
+    if (transferableFilteredAssets.length === 0) return;
+    if (!hasActiveFilters && transferableFilteredAssets.length > 200) {
+      const ok = window.confirm(
+        `Bạn chưa bật bộ lọc nên đang chọn toàn bộ ${transferableFilteredAssets.length} tài sản hoạt động.\n\nBạn có muốn tiếp tục đưa toàn bộ vào phiếu điều chuyển không?`
+      );
+      if (!ok) return;
+    }
+    setBulkTransferAssets(transferableFilteredAssets);
+    setIsBulkTransferOpen(true);
+  };
 
   // Export to Excel (cleaned of model, serial, supplier, invoice, etc.)
   const handleExportExcel = () => {
@@ -532,6 +666,29 @@ export default function AssetList({ setActiveTab }) {
             <button className="btn btn-secondary" onClick={handleExportExcel}>
               <FileSpreadsheet size={16} />
               Xuất Excel ({filteredAssets.length} mã)
+            </button>
+          )}
+          {canBulkTransfer && transferableFilteredAssets.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleOpenBulkTransfer}
+              style={{
+                borderColor: '#93c5fd',
+                background: selectedTransferAssets.length > 0 ? '#1d4ed8' : '#eff6ff',
+                color: selectedTransferAssets.length > 0 ? '#ffffff' : '#1d4ed8',
+                fontWeight: 700
+              }}
+              title={
+                selectedTransferAssets.length > 0
+                  ? `Điều chuyển ${selectedTransferAssets.length} tài sản đã tích chọn`
+                  : `Điều chuyển hàng loạt ${transferableFilteredAssets.length} tài sản đang khớp bộ lọc`
+              }
+            >
+              <ArrowLeftRight size={16} />
+              {selectedTransferAssets.length > 0
+                ? `Điều chuyển đã chọn (${selectedTransferAssets.length})`
+                : `Điều chuyển theo bộ lọc (${transferableFilteredAssets.length})`}
             </button>
           )}
           {permissions?.canCreateAsset && (
@@ -822,7 +979,10 @@ export default function AssetList({ setActiveTab }) {
           <div>
             {(() => {
               const normLocValue =
-                selectedLocation === 'ALL' || selectedLocation === 'UNASSIGNED'
+                selectedLocation === 'ALL' ||
+                selectedLocation === 'UNASSIGNED' ||
+                selectedLocation === 'WAREHOUSE' ||
+                selectedLocation === 'WAREHOUSE_UNASSIGNED'
                   ? selectedLocation
                   : normalizeLocationPath(selectedLocation);
               const hasExactRoomOption =
@@ -840,12 +1000,12 @@ export default function AssetList({ setActiveTab }) {
                   <option value="ALL">-- Vị trí / Phòng (Tất cả) --</option>
                   {!hasExactRoomOption && normLocValue && (
                     <option value={normLocValue}>
-                      Khu vực: {selectedLocation}
+                      Khu vực: {normLocValue === 'WAREHOUSE' || normLocValue === 'WAREHOUSE_UNASSIGNED' ? 'Kho' : selectedLocation}
                     </option>
                   )}
                   {availableRoomOptions.map(room => (
                     <option key={room.value} value={room.value} title={room.fullPath}>
-                      {room.label} ({room.count})
+                      {room.isKhoOption ? `📦 ${room.label}` : room.label} ({room.count})
                     </option>
                   ))}
                   {unassignedRoomCount > 0 && (
@@ -993,11 +1153,72 @@ export default function AssetList({ setActiveTab }) {
         </div>
       </div>
 
+      {/* Thanh thao tác chọn hàng loạt để điều chuyển */}
+      {canBulkTransfer && selectedTransferAssets.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            padding: '10px 16px',
+            marginBottom: 12,
+            borderRadius: 10,
+            background: '#eff6ff',
+            border: '1px solid #93c5fd'
+          }}
+        >
+          <div style={{ fontSize: '0.85rem', color: '#1e3a8a', fontWeight: 600 }}>
+            Đã chọn <strong>{selectedTransferAssets.length}</strong> mã tài sản (Tổng <strong>{selectedTransferTotalQty}</strong> hiện vật)
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {selectedTransferAssets.length < transferableFilteredAssets.length && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleSelectAllFiltered}
+                style={{ fontWeight: 600 }}
+              >
+                Chọn tất cả {transferableFilteredAssets.length} mã đang lọc
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleClearSelectedTransfer}
+            >
+              Bỏ chọn
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleOpenBulkTransfer}
+            >
+              <ArrowLeftRight size={14} />
+              Điều chuyển hàng loạt ({selectedTransferAssets.length})
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Asset Table */}
       <div className="table-container">
         <table className="table">
           <thead>
             <tr>
+              {canBulkTransfer && (
+                <th style={{ width: '38px', textAlign: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={allPageSelected}
+                    onChange={handleToggleSelectPage}
+                    disabled={paginatedTransferableAssets.length === 0}
+                    title={allPageSelected ? 'Bỏ chọn toàn bộ trang này' : 'Chọn tất cả tài sản hợp lệ trên trang này'}
+                    style={{ width: 15, height: 15, cursor: 'pointer' }}
+                  />
+                </th>
+              )}
               <th style={{ width: '40px', textAlign: 'center' }}>STT</th>
               <th>Mã tài sản</th>
               <th
@@ -1038,7 +1259,7 @@ export default function AssetList({ setActiveTab }) {
           <tbody>
             {filteredAssets.length === 0 ? (
               <tr>
-                <td colSpan="12" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                <td colSpan={canBulkTransfer ? 13 : 12} style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
                   {assets.length === 0
                     ? 'Chưa có tài sản nào. Hãy nhập tài sản mới để bắt đầu.'
                     : 'Không tìm thấy tài sản nào phù hợp với điều kiện tìm kiếm hiện tại.'}
@@ -1047,12 +1268,27 @@ export default function AssetList({ setActiveTab }) {
             ) : (
               paginatedAssets.map((asset, index) => {
                 const displayYear = asset.importYear || asset.purchaseYear || (asset.purchaseDate ? String(asset.purchaseDate).slice(0, 4) : '---');
+                const isTransferable = isAssetActiveInCatalog(asset);
+                const isChecked = selectedTransferIds.has(asset.id);
 
                 return (
                   <tr
                     key={asset.id}
                     className={highlightedAssetIds?.includes(asset.id) ? 'row-flash-highlight' : ''}
+                    style={isChecked ? { background: '#eff6ff' } : undefined}
                   >
+                    {canBulkTransfer && (
+                      <td style={{ textAlign: 'center' }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          disabled={!isTransferable}
+                          onChange={() => handleToggleSelectAsset(asset.id)}
+                          title={isTransferable ? 'Chọn tài sản để điều chuyển hàng loạt' : 'Tài sản đã thanh lý / thu hồi không thể điều chuyển'}
+                          style={{ width: 15, height: 15, cursor: isTransferable ? 'pointer' : 'not-allowed' }}
+                        />
+                      </td>
+                    )}
                     <td style={{ textAlign: 'center', color: '#64748b', fontSize: '0.8rem' }}>
                       {startIndex + index + 1}
                     </td>
@@ -1579,6 +1815,20 @@ export default function AssetList({ setActiveTab }) {
             </div>
           )}
         </Modal>
+      )}
+
+      {/* Bulk Transfer Modal */}
+      {canBulkTransfer && (
+        <TransferCreateModal
+          isOpen={isBulkTransferOpen}
+          onClose={() => setIsBulkTransferOpen(false)}
+          initialAssets={bulkTransferAssets}
+          modalTitle={`Điều Chuyển Hàng Loạt (${bulkTransferAssets.length} tài sản)`}
+          onSubmitted={() => {
+            setSelectedTransferIds(new Set());
+            setBulkTransferAssets([]);
+          }}
+        />
       )}
     </div>
   );

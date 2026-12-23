@@ -16,6 +16,10 @@ import {
 } from './locationTreeHelper.js';
 import {
   isAssetActiveInCatalog,
+  isAssetVisibleInCatalog,
+  isQttbDepartment,
+  isWarehouseDepartment,
+  isWarehouseAsset,
   getActiveTransferOriginInfo,
   extractYearFromDate
 } from './c53LedgerHelper.js';
@@ -124,9 +128,10 @@ export function findMatchingDepartment(deptRef, departments = [], assets = []) {
 }
 
 /**
- * Kiểm tra 1 item (tài sản hoặc phiếu) có khớp Phòng/Khoa đang lọc hay không
+ * Kiểm tra 1 item (tài sản hoặc phiếu) có khớp Phòng/Khoa đang lọc hay không.
+ * Riêng Phòng QTTB (P.QTTB - CSVC) tự động bao gồm tài sản thuộc Kho (đồng bộ với Form C53-HD).
  */
-export function matchesDepartmentFilter(itemDeptId, itemDeptName, selectedDept, departments = []) {
+export function matchesDepartmentFilter(itemDeptId, itemDeptName, selectedDept, departments = [], asset = null) {
   if (!selectedDept || selectedDept === 'ALL') return true;
 
   const normSelected = cleanText(selectedDept).toLowerCase();
@@ -145,6 +150,19 @@ export function matchesDepartmentFilter(itemDeptId, itemDeptName, selectedDept, 
       return true;
     }
   }
+
+  if (isQttbDepartment(matchedDept || selectedDept)) {
+    if (asset ? isWarehouseAsset(asset) : isWarehouseDepartment(itemDeptId, itemDeptName)) {
+      return true;
+    }
+  }
+
+  if (isWarehouseDepartment('', selectedDept)) {
+    if (asset ? isWarehouseAsset(asset) : isWarehouseDepartment(itemDeptId, itemDeptName)) {
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -300,7 +318,14 @@ export function matchesLocationAndCampusFilter(asset, { location = 'ALL', campus
     }
   }
 
+  if (location === 'WAREHOUSE') {
+    return isWarehouseAsset(asset);
+  }
+  if (location === 'WAREHOUSE_UNASSIGNED') {
+    return isWarehouseAsset(asset) && isUnassignedLocationPath(asset.locationPath);
+  }
   if (location === 'UNASSIGNED') {
+    if (isWarehouseAsset(asset)) return false;
     if (isFrequentlyTransferredCategory(asset) || !isUnassignedLocationPath(asset.locationPath)) return false;
   } else if (location && location !== 'ALL') {
     if (isFrequentlyTransferredCategory(asset) || !isAssetAtLocation(asset.locationPath, location)) return false;
@@ -326,8 +351,14 @@ export function matchesSharedAssetFilter(asset, filters = {}, options = {}) {
   } = options;
 
   const viewingArchived = isViewingArchivedAssetStatuses(f);
-  if (!skipCatalogCheck && !viewingArchived && !isAssetActiveInCatalog(asset)) {
-    return false;
+  const isQttbSelected =
+    !skipDept &&
+    Boolean(f.dept && f.dept !== 'ALL') &&
+    isQttbDepartment(findMatchingDepartment(f.dept, departments) || f.dept);
+
+  if (!skipCatalogCheck && !viewingArchived) {
+    const visible = isQttbSelected ? isAssetVisibleInCatalog(asset) : isAssetActiveInCatalog(asset);
+    if (!visible) return false;
   }
 
   // Quick filter chips
@@ -361,7 +392,7 @@ export function matchesSharedAssetFilter(asset, filters = {}, options = {}) {
 
   // Department Filter
   if (!skipDept && f.dept && f.dept !== 'ALL') {
-    if (!matchesDepartmentFilter(asset.departmentId, asset.departmentName, f.dept, departments)) {
+    if (!matchesDepartmentFilter(asset.departmentId, asset.departmentName, f.dept, departments, asset)) {
       return false;
     }
   }
@@ -440,7 +471,10 @@ export function matchesC53RowFilter(row, liveAsset, filters = {}, options = {}) 
   // Location & Campus luôn kiểm tra theo locationPath của dòng C53 (vì 1 tài sản điều chuyển có track riêng ở từng vị trí)
   const rowPseudoLocAsset = {
     locationPath: row.locationPath || liveAsset?.locationPath || '',
-    assetCategory: row.assetCategory || liveAsset?.assetCategory || ''
+    assetCategory: row.assetCategory || liveAsset?.assetCategory || '',
+    departmentId: liveAsset?.departmentId || '',
+    departmentName: liveAsset?.departmentName || (/\bkho\b/i.test(row.roomLabel || '') ? 'Kho' : ''),
+    status: liveAsset?.status || ''
   };
   if (!matchesLocationAndCampusFilter(rowPseudoLocAsset, { location: f.location, campus: f.campus })) {
     return false;
@@ -538,8 +572,11 @@ export function getActiveSharedFilterChips(filters = {}, activeLedgerYear = new 
     chips.push({ key: 'campus', label: 'Cơ sở', value: f.campus });
   }
   if (f.location && f.location !== 'ALL') {
-    let locDisplay = f.location === 'UNASSIGNED' ? 'Chưa phân bổ vị trí' : f.location;
-    if (f.location !== 'UNASSIGNED') {
+    let locDisplay =
+      f.location === 'UNASSIGNED'
+        ? 'Chưa phân bổ vị trí'
+        : (f.location === 'WAREHOUSE' || f.location === 'WAREHOUSE_UNASSIGNED' ? 'Kho' : f.location);
+    if (f.location !== 'UNASSIGNED' && f.location !== 'WAREHOUSE' && f.location !== 'WAREHOUSE_UNASSIGNED') {
       const parts = parseLocationParts(f.location);
       if (parts.length > 1) {
         locDisplay = `${parts[0]} › ... › ${parts[parts.length - 1]}`;

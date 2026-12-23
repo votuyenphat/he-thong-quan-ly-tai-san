@@ -74,6 +74,7 @@ import {
   detectStaleDepartmentNames,
   syncDepartmentReferences
 } from '../utils/departmentSyncHelper';
+import { safeLocalStorageSet, safeLocalStorageSetJSON } from '../utils/storageHelper';
 
 const AssetContext = createContext();
 
@@ -318,7 +319,7 @@ export function AssetProvider({ children }) {
 
     if (hasDirtyData) {
       setAssets(healed);
-      localStorage.setItem('qlts_assets', JSON.stringify(healed));
+      safeLocalStorageSetJSON('qlts_assets', healed);
     }
   }, [assets, c53Events, locations]);
 
@@ -328,27 +329,27 @@ export function AssetProvider({ children }) {
       const deduplicated = deduplicateAndMergeLocationTree(locations);
       if (JSON.stringify(deduplicated) !== JSON.stringify(locations)) {
         setLocations(deduplicated);
-        localStorage.setItem('qlts_locations', JSON.stringify(deduplicated));
+        safeLocalStorageSetJSON('qlts_locations', deduplicated);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync back to localStorage
-  useEffect(() => { localStorage.setItem('qlts_assets', JSON.stringify(assets)); }, [assets]);
-  useEffect(() => { localStorage.setItem('qlts_departments', JSON.stringify(departments)); }, [departments]);
-  useEffect(() => { localStorage.setItem('qlts_locations', JSON.stringify(locations)); }, [locations]);
-  useEffect(() => { localStorage.setItem('qlts_transfers', JSON.stringify(transfers)); }, [transfers]);
-  useEffect(() => { localStorage.setItem('qlts_recalls', JSON.stringify(recalls)); }, [recalls]);
-  useEffect(() => { localStorage.setItem('qlts_liquidations', JSON.stringify(liquidations)); }, [liquidations]);
-  useEffect(() => { localStorage.setItem('qlts_inventory_sessions', JSON.stringify(inventorySessions)); }, [inventorySessions]);
-  useEffect(() => { localStorage.setItem('qlts_audit_logs', JSON.stringify(auditLogs)); }, [auditLogs]);
-  useEffect(() => { localStorage.setItem('qlts_c53_events', JSON.stringify(c53Events)); }, [c53Events]);
-  useEffect(() => { localStorage.setItem('qlts_c53_config', JSON.stringify(c53Config)); }, [c53Config]);
-  useEffect(() => { localStorage.setItem('qlts_trash', JSON.stringify(trash)); }, [trash]);
-  useEffect(() => { localStorage.setItem('qlts_asset_types', JSON.stringify(assetTypeOptions)); }, [assetTypeOptions]);
-  useEffect(() => { localStorage.setItem('qlts_conditions', JSON.stringify(conditionOptions)); }, [conditionOptions]);
-  useEffect(() => { localStorage.setItem('qlts_statuses', JSON.stringify(statusOptions)); }, [statusOptions]);
+  // Sync back to localStorage (an toàn, tự dọn cache phụ nếu vượt quota 5MB)
+  useEffect(() => { safeLocalStorageSetJSON('qlts_assets', assets); }, [assets]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_departments', departments); }, [departments]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_locations', locations); }, [locations]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_transfers', transfers); }, [transfers]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_recalls', recalls); }, [recalls]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_liquidations', liquidations); }, [liquidations]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_inventory_sessions', inventorySessions); }, [inventorySessions]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_audit_logs', auditLogs); }, [auditLogs]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_c53_events', c53Events); }, [c53Events]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_c53_config', c53Config); }, [c53Config]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_trash', trash); }, [trash]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_asset_types', assetTypeOptions); }, [assetTypeOptions]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_conditions', conditionOptions); }, [conditionOptions]);
+  useEffect(() => { safeLocalStorageSetJSON('qlts_statuses', statusOptions); }, [statusOptions]);
 
   // ========================================================
   // HỆ THỐNG ĐỒNG BỘ DỮ LIỆU ĐA THIẾT BỊ (SUPABASE CLOUD & LOCAL SYNC)
@@ -377,7 +378,7 @@ export function AssetProvider({ children }) {
     if (!serverData) return;
     isIncomingSyncRef.current = true;
     hasPendingLocalChangesRef.current = false;
-    localStorage.setItem('qlts_pending_push', '0');
+    safeLocalStorageSet('qlts_pending_push', '0');
 
     if (Array.isArray(serverData.assets)) {
       setAssets(sanitizeAssetList(serverData.assets));
@@ -426,7 +427,7 @@ export function AssetProvider({ children }) {
     }
     const t = serverData.lastUpdated || Date.now();
     lastSyncTimeRef.current = t;
-    localStorage.setItem('qlts_last_updated', String(t));
+    safeLocalStorageSet('qlts_last_updated', String(t));
     setLastSyncTime(t);
     setSyncStatus('synced');
     setSyncError(null);
@@ -497,8 +498,8 @@ export function AssetProvider({ children }) {
             await pushServerData(payload);
           }
           hasPendingLocalChangesRef.current = false;
-          localStorage.setItem('qlts_pending_push', '0');
-          localStorage.setItem('qlts_last_updated', String(pushTs));
+          safeLocalStorageSet('qlts_pending_push', '0');
+          safeLocalStorageSet('qlts_last_updated', String(pushTs));
           setLastSyncTime(pushTs);
           setSyncStatus('synced');
         } else if (serverHasData) {
@@ -531,7 +532,7 @@ export function AssetProvider({ children }) {
             } else {
               await pushServerData(healedPayload);
             }
-            localStorage.setItem('qlts_last_updated', String(pushTs));
+            safeLocalStorageSet('qlts_last_updated', String(pushTs));
             setLastSyncTime(pushTs);
           }
         } else if (localAssetsCount > 0 || localDeptsCount > 0) {
@@ -562,8 +563,8 @@ export function AssetProvider({ children }) {
             await pushServerData(payload);
           }
           hasPendingLocalChangesRef.current = false;
-          localStorage.setItem('qlts_pending_push', '0');
-          localStorage.setItem('qlts_last_updated', String(pushTs));
+          safeLocalStorageSet('qlts_pending_push', '0');
+          safeLocalStorageSet('qlts_last_updated', String(pushTs));
           setLastSyncTime(pushTs);
           setSyncStatus('synced');
         } else {
@@ -604,15 +605,15 @@ export function AssetProvider({ children }) {
     const changeTs = Date.now();
     hasPendingLocalChangesRef.current = true;
     lastSyncTimeRef.current = changeTs;
-    localStorage.setItem('qlts_pending_push', '1');
-    localStorage.setItem('qlts_last_updated', String(changeTs));
+    safeLocalStorageSet('qlts_pending_push', '1');
+    safeLocalStorageSet('qlts_last_updated', String(changeTs));
 
     const timer = setTimeout(async () => {
       try {
         setSyncStatus('syncing');
         const pushTs = Date.now();
         lastSyncTimeRef.current = pushTs;
-        localStorage.setItem('qlts_last_updated', String(pushTs));
+        safeLocalStorageSet('qlts_last_updated', String(pushTs));
 
         const payload = {
           assets,
@@ -638,8 +639,8 @@ export function AssetProvider({ children }) {
             const finalTs = res.lastUpdated || pushTs;
             lastSyncTimeRef.current = finalTs;
             hasPendingLocalChangesRef.current = false;
-            localStorage.setItem('qlts_pending_push', '0');
-            localStorage.setItem('qlts_last_updated', String(finalTs));
+            safeLocalStorageSet('qlts_pending_push', '0');
+            safeLocalStorageSet('qlts_last_updated', String(finalTs));
             setLastSyncTime(finalTs);
             setSyncStatus('synced');
             setSyncError(null);
@@ -650,8 +651,8 @@ export function AssetProvider({ children }) {
             const finalTs = res.lastUpdated || pushTs;
             lastSyncTimeRef.current = finalTs;
             hasPendingLocalChangesRef.current = false;
-            localStorage.setItem('qlts_pending_push', '0');
-            localStorage.setItem('qlts_last_updated', String(finalTs));
+            safeLocalStorageSet('qlts_pending_push', '0');
+            safeLocalStorageSet('qlts_last_updated', String(finalTs));
             setLastSyncTime(finalTs);
             setSyncStatus('synced');
             setSyncError(null);
@@ -842,8 +843,8 @@ export function AssetProvider({ children }) {
       }
 
       hasPendingLocalChangesRef.current = false;
-      localStorage.setItem('qlts_pending_push', '0');
-      localStorage.setItem('qlts_last_updated', String(lastSyncTimeRef.current));
+      safeLocalStorageSet('qlts_pending_push', '0');
+      safeLocalStorageSet('qlts_last_updated', String(lastSyncTimeRef.current));
       setSyncStatus('synced');
       setSyncError(null);
       return { success: true };
@@ -1732,9 +1733,10 @@ export function AssetProvider({ children }) {
       const baseTs = Date.now() + idx * 4;
 
       if (remainQty <= 0) {
+        const recalledPlacementId = `pl-kho-${baseTs}`;
         const recalledAsset = sanitizeAsset({
           ...src,
-          placementId: `pl-kho-${baseTs}`,
+          placementId: recalledPlacementId,
           quantity: recQty,
           status: 'Đã thu hồi',
           departmentId: 'KHO_TONG',
@@ -1756,6 +1758,31 @@ export function AssetProvider({ children }) {
         });
         workingAssets[targetIdx] = recalledAsset;
         touchedIds.push(recalledAsset.id);
+
+        const khoInNote = `Thu hồi ${recQty} ${unit} từ ${src.departmentName || 'Đơn vị'} (${dateVN})${reasonSuffix}`;
+        generatedEvents.push({
+          id: `ev-${baseTs}-kho-in`,
+          refSlipId: refSlipId || '',
+          date: effDate,
+          year: evYear,
+          type: 'TRANSFER_IN',
+          assetId: recalledAsset.id,
+          placementId: recalledPlacementId,
+          assetSnapshot: buildC53AssetSnapshot(recalledAsset),
+          departmentId: 'KHO_TONG',
+          departmentName: 'Kho Tổng Quản Lý',
+          locationPath: 'Kho Tổng Quản Lý',
+          fromDepartmentId: src.departmentId,
+          fromDepartmentName: src.departmentName,
+          fromLocation: src.locationPath,
+          deltaQty: recQty,
+          prevQty: 0,
+          newQty: recQty,
+          reasonType: 'Thu hồi về kho',
+          noteText: khoInNote,
+          actor,
+          createdAt: baseTs + 1
+        });
       } else {
         const updatedSrc = sanitizeAsset({
           ...src,

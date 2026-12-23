@@ -452,7 +452,9 @@ export default function InventorySlipGenerator() {
   const selectedLocationPath = useMemo(() => {
     const sharedLoc = sharedFilters?.location || 'ALL';
     if (!sharedLoc || sharedLoc === 'ALL') return 'ALL';
-    if (sharedLoc === 'UNASSIGNED') return 'UNASSIGNED';
+    if (sharedLoc === 'UNASSIGNED' || sharedLoc === 'WAREHOUSE' || sharedLoc === 'WAREHOUSE_UNASSIGNED') {
+      return sharedLoc;
+    }
     const normShared = normalizeLocationPath(sharedLoc);
     const matched = scopeLocations.find(
       loc => normalizeLocationPath(loc.fullPath) === normShared
@@ -953,8 +955,9 @@ export default function InventorySlipGenerator() {
                 value={selectedLocationPath}
                 onChange={(e) => {
                   const val = e.target.value;
+                  const isSpecialLoc = val === 'ALL' || val === 'UNASSIGNED' || val === 'WAREHOUSE' || val === 'WAREHOUSE_UNASSIGNED';
                   updateSharedFilter({
-                    location: val === 'ALL' ? 'ALL' : (val === 'UNASSIGNED' ? 'UNASSIGNED' : normalizeLocationPath(val))
+                    location: isSpecialLoc ? val : normalizeLocationPath(val)
                   });
                   setCurrentPage(1);
                 }}
@@ -962,11 +965,16 @@ export default function InventorySlipGenerator() {
                 <option value="ALL">Tất cả phòng của đơn vị ({scopeLocations.length} phòng)</option>
                 {selectedLocationPath !== 'ALL' &&
                   selectedLocationPath !== 'UNASSIGNED' &&
+                  selectedLocationPath !== 'WAREHOUSE' &&
+                  selectedLocationPath !== 'WAREHOUSE_UNASSIGNED' &&
                   !scopeLocations.some(loc => loc.fullPath === selectedLocationPath) && (
                     <option value={selectedLocationPath}>
                       Khu vực: {selectedLocationPath}
                     </option>
                   )}
+                {(selectedLocationPath === 'WAREHOUSE' || selectedLocationPath === 'WAREHOUSE_UNASSIGNED') && (
+                  <option value={selectedLocationPath}>Kho</option>
+                )}
                 {selectedLocationPath === 'UNASSIGNED' && (
                   <option value="UNASSIGNED">Chưa phân bổ vị trí</option>
                 )}

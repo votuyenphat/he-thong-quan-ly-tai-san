@@ -11,6 +11,7 @@ import {
   cleanText,
   sortDepartments,
   isKhoaDepartment,
+  removeVietnameseDiacritics,
   ASSET_CATEGORIES,
   UNCLASSIFIED_CATEGORY_LABEL
 } from '../utils/normalize';
@@ -28,6 +29,8 @@ import {
   DEFAULT_C53_COMMITTEE,
   defaultInspectionTimeText,
   getDefaultRepresentative,
+  isQttbDepartment,
+  isWarehouseDepartment,
   computeDepartmentC53Form,
   printC53Form,
   exportC53ToExcel,
@@ -118,18 +121,23 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     });
 
     const sorted = sortDepartments(Array.from(map.values()), assets);
+    const hasQttbDept = sorted.some(d => isQttbDepartment(d));
+    // Nếu có Phòng QTTB thì ẩn đơn vị Kho rời khỏi danh sách chọn (vì tài sản Kho tự động gộp vào P.QTTB)
+    const consolidated = hasQttbDept
+      ? sorted.filter(d => !isWarehouseDepartment(d.id, d.name))
+      : sorted;
 
     if (!isSuperAdmin) {
       const uId = cleanText(currentUser?.departmentId).toLowerCase();
       const uName = cleanText(currentUser?.departmentName || currentUser?.department).toLowerCase();
-      return sorted.filter(
+      return consolidated.filter(
         d =>
           (uId && cleanText(d.id).toLowerCase() === uId) ||
           (uName && cleanText(d.name).toLowerCase() === uName)
       );
     }
 
-    return sorted;
+    return consolidated;
   }, [departments, assets, c53Events, isSuperAdmin, currentUser]);
 
   const { phongList, khoaList } = useMemo(() => {
@@ -154,10 +162,12 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   // Nhận chuyển hướng mở nhanh đúng Phòng/Khoa từ Danh mục tài sản hoặc Cây Phòng/Ban
   useEffect(() => {
     if (c53TargetDept && allDepartments.length > 0) {
-      const found = findMatchingDepartment(c53TargetDept, allDepartments, assets);
-      if (found) {
-        updateSharedFilter({ dept: found.name, location: 'ALL', campus: 'ALL', slipScope: '' });
-        setLocalFallbackDeptKey(found.id || found.name);
+      const matched =
+        findMatchingDepartment(c53TargetDept, allDepartments, assets) ||
+        (isWarehouseDepartment('', c53TargetDept) ? allDepartments.find(d => isQttbDepartment(d)) : null);
+      if (matched) {
+        updateSharedFilter({ dept: matched.name, location: 'ALL', campus: 'ALL', slipScope: '' });
+        setLocalFallbackDeptKey(matched.id || matched.name);
         setViewingSnapshot(null);
       }
       setC53TargetDept('');
@@ -177,7 +187,9 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const activeDept = useMemo(() => {
     const sharedDept = sharedFilters?.dept;
     if (isSuperAdmin && sharedDept && sharedDept !== 'ALL') {
-      const matched = findMatchingDepartment(sharedDept, allDepartments, assets);
+      const matched =
+        findMatchingDepartment(sharedDept, allDepartments, assets) ||
+        (isWarehouseDepartment('', sharedDept) ? allDepartments.find(d => isQttbDepartment(d)) : null);
       if (matched) return matched;
     }
     if (localFallbackDeptKey) {
@@ -188,13 +200,21 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     }
     const sharedLoc = sharedFilters?.location;
     if (sharedLoc && sharedLoc !== 'ALL' && sharedLoc !== 'UNASSIGNED') {
+      if (sharedLoc === 'WAREHOUSE' || sharedLoc === 'WAREHOUSE_UNASSIGNED') {
+        const qttbDept = allDepartments.find(d => isQttbDepartment(d));
+        if (qttbDept) return qttbDept;
+      }
       const normTarget = normalizeLocationPath(sharedLoc);
       const assetAtLoc = (assets || []).find(a => {
         const aLoc = normalizeLocationPath(a?.locationPath);
         return aLoc && (aLoc === normTarget || aLoc.startsWith(`${normTarget} > `));
       });
       if (assetAtLoc?.departmentName) {
-        const matchedLocDept = findMatchingDepartment(assetAtLoc.departmentName, allDepartments, assets);
+        const matchedLocDept =
+          findMatchingDepartment(assetAtLoc.departmentName, allDepartments, assets) ||
+          (isWarehouseDepartment(assetAtLoc.departmentId, assetAtLoc.departmentName)
+            ? allDepartments.find(d => isQttbDepartment(d))
+            : null);
         if (matchedLocDept) return matchedLocDept;
       }
     }
@@ -345,13 +365,30 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     let unassignedCount = 0;
     const allUnitRows = [...(baseFormResult.flatRows || []), ...(baseFormResult.personalRows || [])];
     allUnitRows.forEach(r => {
+      const liveAsset = assetByIdMap.get(r.assetId);
+      const isWhRow =
+        (liveAsset && isWarehouseDepartment(liveAsset.departmentId, liveAsset.departmentName)) ||
+        /^kho(\s|$|-|\()/i.test(removeVietnameseDiacritics(cleanText(r.roomLabel || '')).toLowerCase());
+
       if (isUnassignedLocationPath(r.locationPath)) {
-        unassignedCount += 1;
+        if (isWhRow) {
+          const existingWh = roomMap.get('WAREHOUSE_UNASSIGNED');
+          if (existingWh) existingWh.count += 1;
+          else roomMap.set('WAREHOUSE_UNASSIGNED', { value: 'WAREHOUSE_UNASSIGNED', label: 'Kho', fullPath: 'Kho', isKho: true, count: 1 });
+        } else {
+          unassignedCount += 1;
+        }
         return;
       }
       const parts = parseLocationParts(r.locationPath);
       if (parts.length === 0) {
-        unassignedCount += 1;
+        if (isWhRow) {
+          const existingWh = roomMap.get('WAREHOUSE_UNASSIGNED');
+          if (existingWh) existingWh.count += 1;
+          else roomMap.set('WAREHOUSE_UNASSIGNED', { value: 'WAREHOUSE_UNASSIGNED', label: 'Kho', fullPath: 'Kho', isKho: true, count: 1 });
+        } else {
+          unassignedCount += 1;
+        }
         return;
       }
       const fullPath = parts.join(' > ');
@@ -362,13 +399,17 @@ export default function InventoryFormC53Page({ setActiveTab }) {
         campus && campus.toLowerCase() !== leaf.toLowerCase() && !leaf.toLowerCase().includes(`(${campus.toLowerCase()})`)
           ? `${leaf} (${campus})`
           : leaf;
+      const isKho = isWhRow || /^kho(\s|$|-|\()/i.test(removeVietnameseDiacritics(cleanText(leaf)).toLowerCase());
       const existing = roomMap.get(normPath);
       if (existing) existing.count += 1;
-      else roomMap.set(normPath, { value: normPath, label: displayLabel, fullPath, count: 1 });
+      else roomMap.set(normPath, { value: normPath, label: displayLabel, fullPath, isKho, count: 1 });
     });
-    const list = Array.from(roomMap.values()).sort((a, b) => a.label.localeCompare(b.label, 'vi', { numeric: true }));
+    const list = Array.from(roomMap.values()).sort((a, b) => {
+      if (Boolean(a.isKho) !== Boolean(b.isKho)) return a.isKho ? -1 : 1;
+      return a.label.localeCompare(b.label, 'vi', { numeric: true });
+    });
     return { rooms: list, unassignedCount };
-  }, [baseFormResult.flatRows, baseFormResult.personalRows]);
+  }, [baseFormResult.flatRows, baseFormResult.personalRows, assetByIdMap]);
 
   const hasSubAttributeFilters = useMemo(() => {
     return hasActiveSharedAssetFilters({ ...sharedFilters, dept: 'ALL' });
@@ -980,7 +1021,10 @@ export default function InventoryFormC53Page({ setActiveTab }) {
           <div>
             {(() => {
               const curLoc = sharedFilters?.location || 'ALL';
-              const normLoc = curLoc === 'ALL' || curLoc === 'UNASSIGNED' ? curLoc : normalizeLocationPath(curLoc);
+              const normLoc =
+                curLoc === 'ALL' || curLoc === 'UNASSIGNED' || curLoc === 'WAREHOUSE' || curLoc === 'WAREHOUSE_UNASSIGNED'
+                  ? curLoc
+                  : normalizeLocationPath(curLoc);
               const hasRoomOpt =
                 normLoc === 'ALL' ||
                 normLoc === 'UNASSIGNED' ||
@@ -998,11 +1042,13 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                 >
                   <option value="ALL">-- Lọc Vị trí / Phòng (Tất cả) --</option>
                   {!hasRoomOpt && normLoc && (
-                    <option value={normLoc}>Khu vực: {curLoc}</option>
+                    <option value={normLoc}>
+                      Khu vực: {normLoc === 'WAREHOUSE' || normLoc === 'WAREHOUSE_UNASSIGNED' ? 'Kho' : curLoc}
+                    </option>
                   )}
                   {c53RoomOptions.rooms.map(r => (
                     <option key={r.value} value={r.value} title={r.fullPath}>
-                      {r.label} ({r.count})
+                      {r.isKho ? `📦 ${r.label}` : r.label} ({r.count})
                     </option>
                   ))}
                   {c53RoomOptions.unassignedCount > 0 && (
@@ -1072,6 +1118,23 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               />
               Hiển thị cột Nguyên giá (VNĐ)
             </label>
+
+            {isQttbDepartment(displayDept) && (
+              <span
+                style={{
+                  padding: '3px 10px',
+                  borderRadius: 14,
+                  fontWeight: 700,
+                  fontSize: '0.78rem',
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  border: '1px solid #93c5fd'
+                }}
+                title="Tài sản ở Kho (Kho Tổng / đơn vị Kho / Trong kho) được tự động gộp chung vào biên bản của P.QTTB"
+              >
+                Đã gộp tài sản Kho
+              </span>
+            )}
 
             {!isPersonalMode && personalRows.length > 0 && (
               <button

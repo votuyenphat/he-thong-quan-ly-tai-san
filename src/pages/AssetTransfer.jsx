@@ -2,14 +2,11 @@
 import React, { useState, useMemo } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
-import { generateTransferCode, formatDate } from '../utils/formatters';
+import { formatDate } from '../utils/formatters';
 import { printElement } from '../utils/printHelpers';
-import { cleanText, canonicalStatus, isFrequentlyTransferredCategory, getAssetDisplayLocation } from '../utils/normalize';
-import { inferDepartmentLocationPath } from '../utils/locationTreeHelper';
-import { getTodayISO, isAssetActiveInCatalog } from '../utils/c53LedgerHelper';
-import Modal from '../components/common/Modal';
-import LocationTreeSelector from '../components/common/LocationTreeSelector';
+import { cleanText } from '../utils/normalize';
 import SharedFilterBar from '../components/common/SharedFilterBar';
+import TransferCreateModal from '../components/common/TransferCreateModal';
 import {
   hasActiveSharedAssetFilters,
   matchesDepartmentFilter,
@@ -21,25 +18,15 @@ import {
   CheckCircle,
   Clock,
   Printer,
-  FileText,
-  MapPin,
-  Building,
-  User,
   ShieldCheck,
-  XCircle,
-  Search,
-  X,
-  Trash2,
-  RotateCcw
+  Trash2
 } from 'lucide-react';
 
 export default function AssetTransfer() {
   const {
     assets,
-    locations,
     departments,
     transfers,
-    createTransfer,
     approveTransfer,
     deleteTransfer,
     sharedFilters,
@@ -49,103 +36,6 @@ export default function AssetTransfer() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedPrintTransfer, setSelectedPrintTransfer] = useState(null);
-
-  // Transfer Form State - Multi asset support
-  const [selectedItems, setSelectedItems] = useState([]);
-  const [assetSearchTerm, setAssetSearchTerm] = useState('');
-  const [isSearchFocused, setIsSearchFocused] = useState(false);
-  const [toDeptId, setToDeptId] = useState(departments[0]?.id || '');
-  const [toLocation, setToLocation] = useState(''); // Để trống không gợi ý theo yêu cầu
-  const [receiver, setReceiver] = useState('');
-  const [reason, setReason] = useState('');
-  const [updateDate, setUpdateDate] = useState(getTodayISO());
-
-  const targetToDept = departments.find(d => d.id === toDeptId);
-
-  // Gợi ý thông minh danh sách tài sản (loại trừ tài sản đã thanh lý, giới hạn theo phòng nếu là QL phòng & lọc theo bộ lọc đồng bộ)
-  const hasSharedFilter = hasActiveSharedAssetFilters(sharedFilters);
-  const filteredAssetSuggestions = useMemo(() => {
-    let available = assets.filter(a => {
-      if (!permissions?.isSuperAdmin) {
-        const userDeptId = currentUser?.departmentId;
-        const userDeptName = currentUser?.departmentName || currentUser?.department;
-        const matchDeptId = userDeptId && a.departmentId && cleanText(a.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
-        const matchDeptName = userDeptName && a.departmentName && cleanText(a.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
-        if (!matchDeptId && !matchDeptName) return false;
-      }
-      if (hasSharedFilter) {
-        return matchesSharedAssetFilter(a, sharedFilters, {
-          skipDept: !permissions?.isSuperAdmin,
-          skipSearch: true,
-          departments,
-          movementFlagsByAssetId
-        });
-      }
-      return isAssetActiveInCatalog(a);
-    });
-
-    if (!assetSearchTerm.trim()) {
-      return available.slice(0, 8);
-    }
-    const q = cleanText(assetSearchTerm).toLowerCase();
-    return available.filter(a =>
-      cleanText(a.code).toLowerCase().includes(q) ||
-      cleanText(a.name).toLowerCase().includes(q) ||
-      cleanText(a.departmentName).toLowerCase().includes(q) ||
-      cleanText(a.currentUser).toLowerCase().includes(q) ||
-      cleanText(a.locationPath).toLowerCase().includes(q) ||
-      cleanText(a.brand).toLowerCase().includes(q)
-    ).slice(0, 10);
-  }, [assets, assetSearchTerm, permissions?.isSuperAdmin, currentUser, hasSharedFilter, sharedFilters, departments, movementFlagsByAssetId]);
-
-  // Thêm tài sản vào danh sách điều chuyển
-  const handleAddItem = (asset) => {
-    setSelectedItems(prev => {
-      const existing = prev.find(i => i.assetId === asset.id);
-      if (existing) {
-        const maxQty = Number(asset.quantity) || 1;
-        return prev.map(i => i.assetId === asset.id ? { ...i, quantity: Math.min(maxQty, i.quantity + 1) } : i);
-      }
-      return [
-        ...prev,
-        {
-          assetId: asset.id,
-          assetCode: asset.code,
-          assetName: asset.name,
-          quantity: 1,
-          maxQuantity: Number(asset.quantity) || 1,
-          unit: asset.unit || 'cái',
-          departmentId: asset.departmentId,
-          departmentName: asset.departmentName,
-          assetCategory: asset.assetCategory || '',
-          fromLocation: getAssetDisplayLocation(asset) || 'Chưa phân vị trí',
-          fromUser: asset.currentUser || asset.responsiblePerson || '',
-          condition: asset.condition || 'Tốt',
-          brand: asset.brand || ''
-        }
-      ];
-    });
-    setAssetSearchTerm('');
-    setIsSearchFocused(false);
-  };
-
-  // Xóa tài sản khỏi danh sách chọn
-  const handleRemoveItem = (assetId) => {
-    setSelectedItems(prev => prev.filter(i => i.assetId !== assetId));
-  };
-
-  // Cập nhật số lượng của tài sản được chọn
-  const handleUpdateItemQuantity = (assetId, deltaOrValue, isDirect = false) => {
-    setSelectedItems(prev => prev.map(i => {
-      if (i.assetId === assetId) {
-        let newQty = isDirect ? Number(deltaOrValue) : i.quantity + deltaOrValue;
-        if (isNaN(newQty) || newQty < 1) newQty = 1;
-        if (newQty > i.maxQuantity) newQty = i.maxQuantity;
-        return { ...i, quantity: newQty };
-      }
-      return i;
-    }));
-  };
 
   // Lọc danh sách phiếu: theo quyền phòng ban và bộ lọc đồng bộ toàn hệ thống
   const hasNonDeptSharedFilter = useMemo(
@@ -207,72 +97,7 @@ export default function AssetTransfer() {
   }, [transfers, assets, departments, permissions?.isSuperAdmin, currentUser, sharedFilters, hasNonDeptSharedFilter, movementFlagsByAssetId]);
 
   const handleOpenCreateModal = () => {
-    setSelectedItems([]);
-    setAssetSearchTerm('');
-    setIsSearchFocused(false);
-    setToDeptId(departments[0]?.id || '');
-    setToLocation(''); // Vị trí phòng ốc mới chi tiết để trống không gợi ý
-    setReceiver(departments[0]?.manager || '');
-    setReason('');
-    setUpdateDate(getTodayISO());
     setIsModalOpen(true);
-  };
-
-  const handleCreateTransferSubmit = (e) => {
-    e.preventDefault();
-    if (selectedItems.length === 0) {
-      alert('Vui lòng tìm kiếm và chọn ít nhất 1 tài sản cần điều chuyển!');
-      return;
-    }
-    const allSelectedAreFreqTransfer =
-      selectedItems.length > 0 &&
-      selectedItems.every(i => isFrequentlyTransferredCategory(i.assetCategory));
-    if (!allSelectedAreFreqTransfer && !toLocation.trim()) {
-      alert('Vui lòng chọn hoặc nhập vị trí phòng ốc mới chi tiết!');
-      return;
-    }
-
-    const code = generateTransferCode(transfers);
-    const primary = selectedItems[0];
-    const totalQty = selectedItems.reduce((sum, i) => sum + (Number(i.quantity) || 1), 0);
-    const assetNameDisplay = selectedItems.length === 1 
-      ? primary.assetName 
-      : `${primary.assetName} (+${selectedItems.length - 1} tài sản khác)`;
-    const assetCodeDisplay = selectedItems.length === 1 
-      ? primary.assetCode 
-      : `${primary.assetCode} (+${selectedItems.length - 1})`;
-
-    const resolvedToLocation = allSelectedAreFreqTransfer
-      ? (cleanText(toLocation) || inferDepartmentLocationPath(targetToDept?.name || '', assets, locations))
-      : cleanText(toLocation);
-
-    const newTransfer = {
-      code,
-      assetId: primary.assetId,
-      assetCode: assetCodeDisplay,
-      assetName: assetNameDisplay,
-      quantity: totalQty,
-      unit: primary.unit || 'cái',
-      items: selectedItems.map(i => ({ ...i })),
-      fromDepartmentId: primary.departmentId,
-      fromDepartmentName: primary.departmentName,
-      fromLocation: primary.fromLocation,
-      toDepartmentId: targetToDept?.id || '',
-      toDepartmentName: targetToDept?.name || '',
-      toLocation: resolvedToLocation,
-      sender: primary.fromUser || currentUser?.name || 'Cán bộ bàn giao',
-      receiver: receiver.trim() || 'Cán bộ tiếp nhận',
-      reason: reason.trim() || 'Điều chuyển vị trí công tác phục vụ đào tạo',
-      date: updateDate || getTodayISO(),
-      updateDate: updateDate || getTodayISO()
-    };
-
-    createTransfer(newTransfer);
-    setIsModalOpen(false);
-    setReason('');
-    setSelectedItems([]);
-    setAssetSearchTerm('');
-    setToLocation('');
   };
 
   const handleApprove = (tId) => {
@@ -402,7 +227,7 @@ export default function AssetTransfer() {
                         </div>
                         {t.items && t.items.length > 1 && (
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
-                            {t.items.map((it, idx) => (
+                            {t.items.slice(0, 6).map((it, idx) => (
                               <span key={idx} style={{
                                 background: '#f1f5f9',
                                 color: '#475569',
@@ -414,6 +239,19 @@ export default function AssetTransfer() {
                                 {it.assetCode} ({it.quantity})
                               </span>
                             ))}
+                            {t.items.length > 6 && (
+                              <span style={{
+                                background: '#eff6ff',
+                                color: '#1d4ed8',
+                                fontSize: '0.7rem',
+                                fontWeight: 600,
+                                padding: '1px 6px',
+                                borderRadius: 3,
+                                border: '1px solid #bfdbfe'
+                              }}>
+                                +{t.items.length - 6} tài sản khác
+                              </span>
+                            )}
                           </div>
                         )}
                       </td>
@@ -498,419 +336,11 @@ export default function AssetTransfer() {
         </div>
       </div>
 
-      {/* Modal: Tạo Phiếu Điều Chuyển */}
-      <Modal
+      {/* Modal: Tạo Phiếu Điều Chuyển (Hỗ trợ lọc & chọn hàng loạt) */}
+      <TransferCreateModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        title={permissions?.isSuperAdmin ? 'Lập Phiếu Điều Chuyển Tài Sản (Thực Hiện Ngay)' : 'Lập Phiếu Đề Xuất Điều Chuyển Tài Sản'}
-        size="lg"
-        footer={
-          <>
-            <button className="btn btn-secondary" onClick={() => setIsModalOpen(false)}>Hủy</button>
-            <button className="btn btn-primary" onClick={handleCreateTransferSubmit}>
-              {permissions?.isSuperAdmin ? <CheckCircle size={16} /> : <ArrowLeftRight size={16} />}
-              {permissions?.isSuperAdmin ? 'Xác Nhận Điều Chuyển Ngay' : 'Gửi Phiếu Chờ Phê Duyệt'}
-            </button>
-          </>
-        }
-      >
-        <form onSubmit={handleCreateTransferSubmit}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 16 }}>
-            <div style={{
-              padding: '10px 14px',
-              borderRadius: 8,
-              fontSize: '0.8rem',
-              fontWeight: 600,
-              background: permissions?.isSuperAdmin ? '#f0fdf4' : '#fffbeb',
-              color: permissions?.isSuperAdmin ? '#15803d' : '#b45309',
-              border: permissions?.isSuperAdmin ? '1px solid #bbf7d0' : '1px solid #fde68a'
-            }}>
-              {permissions?.isSuperAdmin
-                ? '⚡ Quyền Super Admin: Phiếu sẽ được duyệt tự động và cập nhật ngay vị trí mới cho tài sản (bỏ qua bước chờ duyệt).'
-                : '⏳ Tài khoản phòng ban: Phiếu điều chuyển sau khi gửi sẽ ở trạng thái "Chờ duyệt" cho đến khi Super Admin phê duyệt.'}
-            </div>
-
-            {/* Bộ tìm kiếm & thêm tài sản vào danh sách điều chuyển */}
-            <div className="form-group" style={{ position: 'relative' }}>
-              <label className="form-label">
-                Tìm kiếm & chọn tài sản cần điều chuyển (*)
-              </label>
-
-              <div style={{ position: 'relative' }}>
-                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                  <Search
-                    size={16}
-                    style={{
-                      position: 'absolute',
-                      left: 12,
-                      color: '#64748b',
-                      pointerEvents: 'none'
-                    }}
-                  />
-                  <input
-                    type="text"
-                    className="form-input"
-                    style={{ paddingLeft: 36, paddingRight: assetSearchTerm ? 36 : 12 }}
-                    placeholder="Nhập mã tài sản, tên, đơn vị, người sử dụng để tìm kiếm và thêm vào danh sách..."
-                    value={assetSearchTerm}
-                    onChange={(e) => {
-                      setAssetSearchTerm(e.target.value);
-                      setIsSearchFocused(true);
-                    }}
-                    onFocus={() => setIsSearchFocused(true)}
-                  />
-                  {assetSearchTerm && (
-                    <button
-                      type="button"
-                      onClick={() => setAssetSearchTerm('')}
-                      style={{
-                        position: 'absolute',
-                        right: 10,
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                        border: 'none',
-                        background: 'transparent',
-                        color: '#94a3b8',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <X size={15} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Dropdown Gợi ý thông minh */}
-                {isSearchFocused && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: '100%',
-                      left: 0,
-                      right: 0,
-                      zIndex: 50,
-                      marginTop: 4,
-                      background: '#ffffff',
-                      borderRadius: 8,
-                      boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-                      border: '1px solid #cbd5e1',
-                      maxHeight: 280,
-                      overflowY: 'auto'
-                    }}
-                  >
-                    <div style={{
-                      padding: '6px 12px',
-                      background: '#f1f5f9',
-                      fontSize: '0.75rem',
-                      fontWeight: 600,
-                      color: '#475569',
-                      borderBottom: '1px solid #e2e8f0',
-                      display: 'flex',
-                      justifyContent: 'space-between'
-                    }}>
-                      <span>GỢI Ý TÀI SẢN PHÙ HỢP ({filteredAssetSuggestions.length})</span>
-                      <span style={{ cursor: 'pointer', color: '#64748b' }} onClick={() => setIsSearchFocused(false)}>Đóng [X]</span>
-                    </div>
-                    {filteredAssetSuggestions.length === 0 ? (
-                      <div style={{ padding: '16px', textAlign: 'center', color: '#94a3b8', fontSize: '0.85rem' }}>
-                        Không tìm thấy tài sản nào phù hợp với từ khóa "{assetSearchTerm}"
-                      </div>
-                    ) : (
-                      filteredAssetSuggestions.map((a) => {
-                        const isAlreadySelected = selectedItems.some(i => i.assetId === a.id);
-                        return (
-                          <div
-                            key={a.id}
-                            onClick={() => handleAddItem(a)}
-                            style={{
-                              padding: '10px 14px',
-                              borderBottom: '1px solid #f1f5f9',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              flexWrap: 'wrap',
-                              gap: 8,
-                              background: isAlreadySelected ? '#f0fdf4' : '#ffffff',
-                              transition: 'background 0.15s ease'
-                            }}
-                            onMouseEnter={(e) => e.currentTarget.style.background = isAlreadySelected ? '#dcfce7' : '#f8fafc'}
-                            onMouseLeave={(e) => e.currentTarget.style.background = isAlreadySelected ? '#f0fdf4' : '#ffffff'}
-                          >
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              <span style={{ fontWeight: 600, color: '#1e293b', fontSize: '0.875rem' }}>
-                                <span style={{ color: '#2563eb' }}>[{a.code}]</span> {a.name}
-                              </span>
-                              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: '0.75rem', color: '#64748b' }}>
-                                <span>🏢 {a.departmentName || 'Chưa gán đơn vị'}</span>
-                                {!isFrequentlyTransferredCategory(a) && (
-                                  <span>📍 {a.locationPath || 'Chưa xếp'}</span>
-                                )}
-                                <span>👤 {a.currentUser || a.responsiblePerson || 'N/A'}</span>
-                              </div>
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <span style={{
-                                background: '#fef3c7',
-                                color: '#b45309',
-                                fontSize: '0.7rem',
-                                padding: '2px 6px',
-                                borderRadius: 4,
-                                fontWeight: 600
-                              }}>
-                                Có: {a.quantity || 1} {a.unit || 'cái'}
-                              </span>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                style={{
-                                  background: isAlreadySelected ? '#16a34a' : '#2563eb',
-                                  color: '#fff',
-                                  padding: '4px 8px',
-                                  fontSize: '0.75rem'
-                                }}
-                              >
-                                {isAlreadySelected ? '✓ Đã thêm (+1)' : '+ Chọn'}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Bảng danh sách tài sản điều chuyển đã chọn */}
-            <div className="form-group">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <label className="form-label" style={{ marginBottom: 0, fontWeight: 700 }}>
-                  Danh sách tài sản cần điều chuyển ({selectedItems.length})
-                </label>
-                {selectedItems.length > 0 && (
-                  <div style={{
-                    background: '#ecfdf5',
-                    color: '#065f46',
-                    border: '1px solid #a7f3d0',
-                    borderRadius: 20,
-                    padding: '3px 12px',
-                    fontSize: '0.8rem',
-                    fontWeight: 700
-                  }}>
-                    Đã chọn: {selectedItems.length} tài sản • Tổng SL điều chuyển: {selectedItems.reduce((s, i) => s + i.quantity, 0)} cái
-                  </div>
-                )}
-              </div>
-
-              {selectedItems.length === 0 ? (
-                <div style={{
-                  border: '2px dashed #cbd5e1',
-                  borderRadius: 8,
-                  padding: '24px',
-                  textAlign: 'center',
-                  color: '#64748b',
-                  background: '#f8fafc'
-                }}>
-                  <p style={{ margin: 0, fontSize: '0.9rem' }}>
-                    Chưa có tài sản nào được chọn điều chuyển. Vui lòng tìm kiếm và bấm <strong>+ Chọn</strong> ở trên.
-                  </p>
-                  <p style={{ margin: '4px 0 0', fontSize: '0.775rem', color: '#94a3b8' }}>
-                    (Có thể điều chuyển cùng lúc nhiều tài sản và điều chỉnh số lượng cho từng tài sản)
-                  </p>
-                </div>
-              ) : (
-                <div style={{
-                  border: '1px solid #e2e8f0',
-                  borderRadius: 8,
-                  overflowX: 'auto',
-                  overflowY: 'auto',
-                  WebkitOverflowScrolling: 'touch',
-                  maxHeight: 280
-                }}>
-                  <table className="table" style={{ margin: 0, fontSize: '0.825rem' }}>
-                    <thead style={{ background: '#f8fafc', position: 'sticky', top: 0, zIndex: 10 }}>
-                      <tr>
-                        <th style={{ width: '40px', textAlign: 'center' }}>#</th>
-                        <th>Mã & Tên tài sản</th>
-                        <th>Vị trí hiện tại</th>
-                        <th>Người bàn giao</th>
-                        <th style={{ textAlign: 'center', width: '190px' }}>Số lượng chuyển</th>
-                        <th style={{ width: '50px', textAlign: 'center' }}>Xóa</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selectedItems.map((item, index) => (
-                        <tr key={item.assetId}>
-                          <td style={{ textAlign: 'center', color: '#64748b' }}>{index + 1}</td>
-                          <td>
-                            <div style={{ fontWeight: 600, color: '#1e293b' }}>{item.assetName}</div>
-                            <div style={{ fontSize: '0.75rem', color: '#2563eb', fontFamily: 'monospace' }}>
-                              {item.assetCode}
-                            </div>
-                          </td>
-                          <td>
-                            <div style={{ fontSize: '0.775rem', color: '#475569' }}>{item.departmentName}</div>
-                            <div style={{ fontSize: '0.725rem', color: '#64748b' }}>{item.fromLocation}</div>
-                          </td>
-                          <td>
-                            <div style={{ fontSize: '0.8rem', color: '#334155' }}>{item.fromUser || 'Chưa gán'}</div>
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                style={{ padding: '2px 8px', fontWeight: 700, height: 26 }}
-                                onClick={() => handleUpdateItemQuantity(item.assetId, -1)}
-                                disabled={item.quantity <= 1}
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                className="form-input"
-                                style={{
-                                  width: '55px',
-                                  textAlign: 'center',
-                                  padding: '2px 4px',
-                                  fontWeight: 700,
-                                  height: 26
-                                }}
-                                min={1}
-                                max={item.maxQuantity}
-                                value={item.quantity}
-                                onChange={(e) => handleUpdateItemQuantity(item.assetId, e.target.value, true)}
-                              />
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                style={{ padding: '2px 8px', fontWeight: 700, height: 26 }}
-                                onClick={() => handleUpdateItemQuantity(item.assetId, 1)}
-                                disabled={item.quantity >= item.maxQuantity}
-                              >
-                                +
-                              </button>
-                              {item.maxQuantity > 1 && (
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  style={{ padding: '2px 6px', fontSize: '0.7rem', height: 26, whiteSpace: 'nowrap' }}
-                                  onClick={() => handleUpdateItemQuantity(item.assetId, item.maxQuantity, true)}
-                                  title={`Chọn tối đa ${item.maxQuantity}`}
-                                >
-                                  Tất cả ({item.maxQuantity})
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                          <td style={{ textAlign: 'center' }}>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveItem(item.assetId)}
-                              style={{
-                                border: 'none',
-                                background: 'transparent',
-                                color: '#ef4444',
-                                cursor: 'pointer',
-                                padding: 4
-                              }}
-                              title="Xóa khỏi danh sách"
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-
-            {/* Đến đơn vị mới */}
-            <div className="form-grid-2">
-              <div className="form-group">
-                <label className="form-label">Đến Phòng/Ban mới (*)</label>
-                <select
-                  className="form-select"
-                  value={toDeptId}
-                  onChange={(e) => {
-                    setToDeptId(e.target.value);
-                    const d = departments.find(x => x.id === e.target.value);
-                    if (d) setReceiver(d.manager || '');
-                  }}
-                >
-                  {departments.map(d => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Người tiếp nhận bàn giao (*)</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="VD: TS. Phạm Minh Tuấn..."
-                  value={receiver}
-                  onChange={(e) => setReceiver(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            {selectedItems.length > 0 && selectedItems.every(i => isFrequentlyTransferredCategory(i.assetCategory)) ? (
-              <div className="form-group">
-                <label className="form-label">Vị trí phòng ốc mới</label>
-                <div style={{
-                  padding: '9px 12px',
-                  borderRadius: 6,
-                  background: '#f5f3ff',
-                  border: '1px solid #ddd6fe',
-                  color: '#5b21b6',
-                  fontWeight: 600,
-                  fontSize: '0.85rem'
-                }}>
-                  {targetToDept?.name || 'Theo Phòng/Ban tiếp nhận'} (Tài sản hay điều chuyển không cố định vị trí phòng)
-                </div>
-              </div>
-            ) : (
-              <LocationTreeSelector
-                value={toLocation}
-                onChange={setToLocation}
-                required
-                label="Vị trí phòng ốc mới chi tiết (*)"
-                placeholder="VD: Cơ sở 1 > Khu B > Tầng 2 > Giảng đường B2.01"
-              />
-            )}
-
-            <div className="form-grid-2">
-              <div className="form-group">
-                <label className="form-label">Ngày cập nhật điều chuyển (*)</label>
-                <input
-                  type="date"
-                  className="form-input"
-                  value={updateDate}
-                  onChange={(e) => setUpdateDate(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Lý do điều chuyển (*)</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Nêu rõ mục đích điều chuyển, số công văn (nếu có)..."
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-          </div>
-        </form>
-      </Modal>
+      />
 
       {/* Hidden Printable Transfer Slip Template */}
       {selectedPrintTransfer && (

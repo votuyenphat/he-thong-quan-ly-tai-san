@@ -36,6 +36,22 @@ export function isAssetActiveInCatalog(asset) {
   return true;
 }
 
+/**
+ * Kiểm tra tài sản có hiển thị trong Danh mục tài sản & bộ lọc hay không.
+ * Bao gồm toàn bộ tài sản đang hoạt động bình thường VÀ tài sản đang lưu tại Kho
+ * (Kho Tổng Quản Lý / KHO_TONG / đơn vị Kho / Trong kho).
+ */
+export function isAssetVisibleInCatalog(asset) {
+  if (isAssetActiveInCatalog(asset)) return true;
+  if (!asset) return false;
+  const qty = Number(asset.quantity ?? 1);
+  if (qty <= 0) return false;
+  if (asset.hiddenFromCatalog === true) return false;
+  const st = canonicalStatus(asset.status);
+  if (st === 'Đã thanh lý' || cleanText(asset.status) === 'Đã giảm') return false;
+  return isWarehouseAsset(asset);
+}
+
 export function formatDateVN(dateStr) {
   const s = cleanText(dateStr);
   if (!s) return '';
@@ -101,6 +117,54 @@ export function getDefaultRepresentative(dept) {
     repPosition: isKhoa ? 'Trưởng khoa' : 'Trưởng phòng',
     signatureTitle: isKhoa ? 'TRƯỞNG KHOA' : 'TRƯỞNG PHÒNG'
   };
+}
+
+/**
+ * Nhận diện đơn vị là Phòng Quản trị Thiết bị (P.QTTB / Phòng QTTB - CSVC / Phòng Quản trị - Thiết bị)
+ */
+export function isQttbDepartment(deptOrName) {
+  if (!deptOrName) return false;
+  const rawName = typeof deptOrName === 'string'
+    ? deptOrName
+    : cleanText(deptOrName?.name);
+  const rawCode = typeof deptOrName === 'object' ? cleanText(deptOrName?.code) : '';
+  const noDau = removeVietnameseDiacritics(rawName).toLowerCase();
+  const codeNoDau = removeVietnameseDiacritics(rawCode).toLowerCase();
+  if (!noDau && !codeNoDau) return false;
+  return (
+    noDau.includes('qttb') ||
+    noDau.includes('qt-tb') ||
+    noDau.includes('qt tb') ||
+    noDau.includes('quan tri thiet bi') ||
+    noDau.includes('quan tri - thiet bi') ||
+    codeNoDau === 'qttb' ||
+    codeNoDau === 'qttb-csvc' ||
+    codeNoDau === 'qt-tb'
+  );
+}
+
+/**
+ * Nhận diện đơn vị là Kho (Kho Tổng Quản Lý, KHO_TONG, hoặc Phòng/Ban tên "Kho...")
+ * Lưu ý: không khớp nhầm chữ "Khoa" (Khoa CNTT, Khoa Y Dược...).
+ */
+export function isWarehouseDepartment(deptId, deptName) {
+  const idUpper = cleanText(deptId).toUpperCase();
+  if (idUpper === 'KHO_TONG' || idUpper === 'KHO') return true;
+  const noDau = removeVietnameseDiacritics(cleanText(deptName)).toLowerCase();
+  if (!noDau) return false;
+  return /^kho(\s|$|-)/.test(noDau) || noDau === 'nha kho';
+}
+
+/**
+ * Kiểm tra tài sản có thuộc Kho (Kho Tổng Quản Lý / đơn vị Kho / tài sản Trong kho chưa phân bổ đơn vị) hay không
+ */
+export function isWarehouseAsset(asset) {
+  if (!asset) return false;
+  if (isWarehouseDepartment(asset.departmentId, asset.departmentName)) return true;
+  const st = canonicalStatus(asset.status);
+  const dName = cleanText(asset.departmentName).toLowerCase();
+  if (st === 'Trong kho' && (!dName || dName === 'chưa phân bổ')) return true;
+  return false;
 }
 
 /**
@@ -218,14 +282,22 @@ export function computeDepartmentC53Form({
   }
 
   // 1. Gom toàn bộ các dòng theo dõi (tracks) của Phòng/Khoa này từ:
-  //    (a) Tài sản đang hiện diện thực tế trong Danh mục tài sản của phòng
+  //    (a) Tài sản đang hiện diện thực tế trong Danh mục tài sản của phòng (riêng P.QTTB tự động gộp thêm tài sản của Kho)
   //    (b) Lịch sử sự kiện biến động c53Events thuộc phòng này (bao gồm cả tài sản đã rời đi / thanh lý / thu hồi)
   const tracksMap = new Map();
+  const isTargetQttb = isQttbDepartment(dept);
 
   // (a) Tài sản hiện hành của phòng
   (assets || []).forEach(asset => {
-    if (!asset || !isAssetActiveInCatalog(asset)) return;
-    if (!matchesDepartment(asset.departmentId, asset.departmentName, dept)) return;
+    if (!asset) return;
+    const qty = Number(asset.quantity ?? 1);
+    if (qty <= 0 || asset.hiddenFromCatalog === true) return;
+    const st = canonicalStatus(asset.status);
+    if (st === 'Đã thanh lý' || cleanText(asset.status) === 'Đã giảm') return;
+
+    const matchesNormal = isAssetActiveInCatalog(asset) && matchesDepartment(asset.departmentId, asset.departmentName, dept);
+    const matchesMergedWarehouse = isTargetQttb && isWarehouseAsset(asset);
+    if (!matchesNormal && !matchesMergedWarehouse) return;
 
     const key = makeTrackKey(asset);
     tracksMap.set(key, {
@@ -233,6 +305,8 @@ export function computeDepartmentC53Form({
       assetId: asset.id,
       liveAsset: asset,
       liveQty: Math.max(0, Number(asset.quantity) || 0),
+      departmentId: cleanText(asset.departmentId),
+      departmentName: cleanText(asset.departmentName),
       locationPath: cleanText(asset.locationPath),
       snapshot: {
         code: cleanText(asset.code),
@@ -251,10 +325,13 @@ export function computeDepartmentC53Form({
     });
   });
 
-  // (b) Ghép các sự kiện c53Events thuộc phòng này
+  // (b) Ghép các sự kiện c53Events thuộc phòng này (riêng P.QTTB tự động ghép thêm sự kiện của Kho)
   (c53Events || []).forEach(ev => {
     if (!ev) return;
-    if (!matchesDepartment(ev.departmentId, ev.departmentName, dept)) return;
+    const matchesEvDept =
+      matchesDepartment(ev.departmentId, ev.departmentName, dept) ||
+      (isTargetQttb && isWarehouseDepartment(ev.departmentId, ev.departmentName));
+    if (!matchesEvDept) return;
 
     const key = makeTrackKey(ev);
     if (!tracksMap.has(key)) {
@@ -264,6 +341,8 @@ export function computeDepartmentC53Form({
         assetId: ev.assetId,
         liveAsset: null,
         liveQty: 0, // Đã không còn nằm ở vị trí/phòng này trong Danh mục hiện hành
+        departmentId: cleanText(ev.departmentId),
+        departmentName: cleanText(ev.departmentName),
         locationPath: cleanText(ev.locationPath),
         snapshot: {
           code: cleanText(snap.code),
@@ -397,7 +476,16 @@ export function computeDepartmentC53Form({
       track.snapshot.assetCategory
     );
 
-    computedRows.push({
+      const isFromWarehouse =
+        isWarehouseDepartment(track.departmentId, track.departmentName) ||
+        (track.liveAsset && isWarehouseAsset(track.liveAsset));
+      const rawRoomLabel = extractRoomSectionLabel(track.locationPath);
+      const resolvedRoomLabel =
+        isFromWarehouse && rawRoomLabel === 'TRANG THIẾT BỊ'
+          ? (cleanText(track.departmentName).toUpperCase() || 'KHO TỔNG QUẢN LÝ')
+          : rawRoomLabel;
+
+      computedRows.push({
       rowKey: track.trackKey,
       assetId: track.assetId,
       assetCode,
@@ -422,7 +510,7 @@ export function computeDepartmentC53Form({
       note: finalNote,
       autoNote: autoCombinedNote,
       locationPath: track.locationPath,
-      roomLabel: extractRoomSectionLabel(track.locationPath),
+      roomLabel: resolvedRoomLabel,
       isHighlighted,
       eventsInYear
     });

@@ -8,6 +8,7 @@ import { exportToExcel } from '../utils/exportExcel';
 import { ConditionBadge, StatusBadge } from '../components/common/Badge';
 import AssetDetailModal from './AssetDetailModal';
 import QRModal from '../components/common/QRModal';
+import TransferCreateModal from '../components/common/TransferCreateModal';
 import {
   cleanText,
   canonicalStatus,
@@ -26,7 +27,7 @@ import {
   RefreshCw, Search, CheckCircle, Check,
   Globe, Download, Eye, QrCode,
   ChevronLeft, ChevronsLeft, ChevronsRight,
-  ArrowRight
+  ArrowRight, ArrowLeftRight
 } from 'lucide-react';
 
 import {
@@ -742,12 +743,12 @@ export default function LocationTree() {
     const sharedLoc = sharedFilters?.location || 'ALL';
     const sharedCampus = sharedFilters?.campus || 'ALL';
 
-    if (sharedLoc === 'UNASSIGNED') {
+    if (sharedLoc === 'UNASSIGNED' || sharedLoc === 'WAREHOUSE' || sharedLoc === 'WAREHOUSE_UNASSIGNED') {
       return {
         type: 'UNASSIGNED',
-        name: 'Chưa phân bổ vị trí cụ thể',
-        fullPath: 'Chưa phân vị trí',
-        label: 'Chưa phân bổ'
+        name: sharedLoc === 'UNASSIGNED' ? 'Chưa phân bổ vị trí cụ thể' : 'Kho (chưa gắn trên cây 4 cấp)',
+        fullPath: sharedLoc === 'UNASSIGNED' ? 'Chưa phân vị trí' : 'Kho',
+        label: sharedLoc === 'UNASSIGNED' ? 'Chưa phân bổ' : 'Kho'
       };
     }
 
@@ -857,6 +858,7 @@ export default function LocationTree() {
   // Asset detail & QR modals
   const [detailAsset, setDetailAsset] = useState(null);
   const [qrAsset, setQrAsset] = useState(null);
+  const [isBulkTransferOpen, setIsBulkTransferOpen] = useState(false);
 
   const expandAll = useCallback(() => {
     const all = {};
@@ -1267,6 +1269,13 @@ export default function LocationTree() {
     if (permissions?.isSuperAdmin) return filteredAssets;
     return filteredAssets.filter(isOwnDeptAsset);
   }, [filteredAssets, permissions?.canExportExcel, permissions?.isSuperAdmin, isOwnDeptAsset]);
+
+  const transferableLocationAssets = useMemo(() => {
+    if (!permissions?.canProposeTransfer) return EMPTY_ASSETS;
+    return filteredAssets.filter(
+      a => isAssetActiveInCatalog(a) && (permissions?.isSuperAdmin || isOwnDeptAsset(a))
+    );
+  }, [filteredAssets, permissions?.canProposeTransfer, permissions?.isSuperAdmin, isOwnDeptAsset]);
 
   // Export current location assets to Excel (phòng/ban chỉ xuất tài sản thuộc phòng được phân quyền)
   const handleExportLocationExcel = () => {
@@ -1684,6 +1693,28 @@ export default function LocationTree() {
                       >
                         <Download size={14} />
                         {permissions?.isSuperAdmin ? 'Xuất Excel' : `Xuất Excel phòng (${exportableLocationAssets.length})`}
+                      </button>
+                    )}
+
+                    {/* Bulk transfer assets matching current location & filters */}
+                    {permissions?.canProposeTransfer && transferableLocationAssets.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{
+                          height: 32,
+                          padding: '0 10px',
+                          fontSize: '0.8rem',
+                          background: '#eff6ff',
+                          color: '#1d4ed8',
+                          borderColor: '#93c5fd',
+                          fontWeight: 700
+                        }}
+                        onClick={() => setIsBulkTransferOpen(true)}
+                        title={`Điều chuyển hàng loạt ${transferableLocationAssets.length} tài sản đang hiển thị`}
+                      >
+                        <ArrowLeftRight size={14} />
+                        Điều chuyển ({transferableLocationAssets.length})
                       </button>
                     )}
 
@@ -2188,6 +2219,16 @@ export default function LocationTree() {
           isOpen={Boolean(qrAsset)}
           onClose={() => setQrAsset(null)}
           asset={qrAsset}
+        />
+      )}
+
+      {/* Bulk Transfer Modal */}
+      {permissions?.canProposeTransfer && (
+        <TransferCreateModal
+          isOpen={isBulkTransferOpen}
+          onClose={() => setIsBulkTransferOpen(false)}
+          initialAssets={transferableLocationAssets}
+          modalTitle={`Điều Chuyển Hàng Loạt (${transferableLocationAssets.length} tài sản)`}
         />
       )}
     </div>

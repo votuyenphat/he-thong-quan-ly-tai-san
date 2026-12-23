@@ -4,6 +4,63 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { AssetProvider } from './context/AssetContext';
 import { LayoutDashboard, Boxes, Tags, MapPin, Menu } from 'lucide-react';
 
+class AppErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('[AppErrorBoundary]', error, info);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: '#f8fafc',
+          padding: 24
+        }}>
+          <div style={{
+            maxWidth: 540,
+            width: '100%',
+            background: '#ffffff',
+            border: '1px solid #fecaca',
+            borderRadius: 12,
+            padding: 24,
+            boxShadow: '0 10px 25px rgba(0,0,0,0.08)'
+          }}>
+            <h3 style={{ margin: '0 0 8px', color: '#b91c1c', fontSize: '1.1rem', fontWeight: 800 }}>
+              Đã xảy ra lỗi hiển thị giao diện
+            </h3>
+            <p style={{ margin: '0 0 12px', color: '#475569', fontSize: '0.88rem' }}>
+              Chi tiết lỗi: <code style={{ color: '#991b1b', background: '#fef2f2', padding: '2px 6px', borderRadius: 4 }}>
+                {this.state.error?.message || String(this.state.error)}
+              </code>
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => window.location.reload()}
+            >
+              Tải lại trang
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // Layout
 import Navbar from './components/layout/Navbar';
 import Sidebar from './components/layout/Sidebar';
@@ -197,11 +254,13 @@ export default function App() {
   }
 
   return (
-    <AuthProvider>
-      <AssetProvider>
-        <MainApplication />
-        <ToastContainer />
-      </AssetProvider>
-    </AuthProvider>
+    <AppErrorBoundary>
+      <AuthProvider>
+        <AssetProvider>
+          <MainApplication />
+          <ToastContainer />
+        </AssetProvider>
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }

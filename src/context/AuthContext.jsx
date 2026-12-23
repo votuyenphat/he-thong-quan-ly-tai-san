@@ -7,6 +7,7 @@ import {
   subscribeToUserAccountsRealtime 
 } from '../services/supabaseSync';
 import { cleanText } from '../utils/normalize';
+import { safeLocalStorageSetJSON } from '../utils/storageHelper';
 
 const AuthContext = createContext();
 
@@ -163,19 +164,16 @@ export function AuthProvider({ children }) {
 
   // Đồng bộ lưu localStorage khi state thay đổi
   useEffect(() => {
-    localStorage.setItem('qlts_user_accounts', JSON.stringify(userAccounts));
+    safeLocalStorageSetJSON('qlts_user_accounts', userAccounts);
   }, [userAccounts]);
 
   useEffect(() => {
     if (isLoggedIn && currentUser?.email) {
-      localStorage.setItem(
-        AUTH_SESSION_STORAGE_KEY,
-        JSON.stringify({
-          isLoggedIn: true,
-          user: currentUser,
-          updatedAt: new Date().toISOString()
-        })
-      );
+      safeLocalStorageSetJSON(AUTH_SESSION_STORAGE_KEY, {
+        isLoggedIn: true,
+        user: currentUser,
+        updatedAt: new Date().toISOString()
+      });
     } else {
       localStorage.removeItem(AUTH_SESSION_STORAGE_KEY);
     }
