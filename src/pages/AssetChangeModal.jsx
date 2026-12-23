@@ -33,6 +33,15 @@ import {
 const QUICK_INCREASE_OPTIONS = [1, 2, 3, 5, 10, 20, 50];
 const UNIT_SUGGESTIONS = ['Cái', 'Bộ', 'Chiếc', 'Máy', 'Thiết bị', 'Hệ thống', 'Quyển', 'm2'];
 
+const isSameAssetDepartment = (dept, targetAsset) => {
+  if (!dept || !targetAsset) return false;
+  const aId = cleanText(targetAsset.departmentId).toLowerCase();
+  const aName = cleanText(targetAsset.departmentName).toLowerCase();
+  const dId = cleanText(dept.id).toLowerCase();
+  const dName = cleanText(dept.name).toLowerCase();
+  return (aId && dId && aId === dId) || (aName && dName && aName === dName);
+};
+
 const REASON_OPTIONS = [
   { id: 'Điều chuyển', label: 'Điều chuyển đi nơi khác (Chọn nhánh điều chuyển)', icon: ArrowLeftRight, color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe', direction: 'down' },
   { id: 'Thanh lý', label: 'Thanh lý tài sản', icon: FileX, color: '#dc2626', bg: '#fef2f2', border: '#fecaca', direction: 'down' },
@@ -119,10 +128,10 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
       setTargetTotalDraft(String(initQty + 1));
       setUpdateDate(getTodayISO());
       const deptList = departmentsRef.current || [];
-      const defaultOtherDept = deptList.find(d => d.id !== asset.departmentId) || deptList[0];
-      setToDeptId(defaultOtherDept?.id || '');
+      const currentAssetDept = deptList.find(d => isSameAssetDepartment(d, asset)) || deptList[0];
+      setToDeptId(currentAssetDept?.id || '');
       setToLocation('');
-      setReceiver(defaultOtherDept?.manager || '');
+      setReceiver(cleanText(currentAssetDept?.manager) || '');
       setLiquidationMethod('Thanh lý theo quy định');
       setNote('');
       setErrorMsg('');
@@ -158,6 +167,13 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
     [departments, toDeptId]
   );
 
+  const orderedTransferDepts = useMemo(() => {
+    if (!asset) return departments;
+    const current = departments.filter(d => isSameAssetDepartment(d, asset));
+    const others = departments.filter(d => !isSameAssetDepartment(d, asset));
+    return [...current, ...others];
+  }, [departments, asset]);
+
   const selectedNewDept = useMemo(
     () => departments.find(d => d.id === newAssetForm.departmentId) || null,
     [departments, newAssetForm.departmentId]
@@ -178,9 +194,7 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
     }
     setToDeptId(nextId);
     const found = departments.find(d => d.id === nextId);
-    if (found?.manager) {
-      setReceiver(found.manager);
-    }
+    setReceiver(cleanText(found?.manager) || '');
   };
 
   const handleNewAssetDeptChange = (e) => {
@@ -1469,8 +1483,10 @@ export default function AssetChangeModal({ isOpen, onClose, asset, initialReason
                   required
                 >
                   <option value="">-- Chọn Phòng/Khoa nhận --</option>
-                  {departments.map(d => (
-                    <option key={d.id} value={d.id}>{d.name}</option>
+                  {orderedTransferDepts.map(d => (
+                    <option key={d.id} value={d.id}>
+                      {isSameAssetDepartment(d, asset) ? `${d.name} (Phòng/Khoa đang cập nhật)` : d.name}
+                    </option>
                   ))}
                 </select>
               </div>

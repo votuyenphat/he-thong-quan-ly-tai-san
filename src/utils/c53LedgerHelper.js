@@ -194,6 +194,22 @@ export function makeTrackKey(assetOrEvent) {
 }
 
 /**
+ * Trích xuất thứ tự Cơ sở (1, 2, ..., 7...) từ chuỗi văn bản (ghi chú, tiêu đề mục, đường dẫn vị trí).
+ * Hỗ trợ: "Cơ sở 1".."Cơ sở 7", "CS1".."CS7", "Cơ sở chính" (= 1).
+ * Trả về Infinity nếu không chứa thông tin cơ sở.
+ */
+export function extractCampusOrderNumber(text = '') {
+  const noDau = removeVietnameseDiacritics(cleanText(text)).toLowerCase();
+  if (!noDau) return Infinity;
+  const coSoMatch = noDau.match(/\bco\s*so\s*(\d+)\b/);
+  if (coSoMatch) return Number(coSoMatch[1]);
+  const csMatch = noDau.match(/\bcs\s*(\d+)\b/);
+  if (csMatch) return Number(csMatch[1]);
+  if (/\bco\s*so\s*chinh\b/.test(noDau)) return 1;
+  return Infinity;
+}
+
+/**
  * Trích xuất tên Phòng / Khu vực kèm Cơ sở trong ngoặc (...) hiển thị ở tiêu đề mục I, II, III...
  * VD: "Cơ sở 4 > KHU A > KHOA CƠ KHÍ > XƯỞNG Ô TÔ" -> "XƯỞNG Ô TÔ (CƠ SỞ 4)"
  */
@@ -516,8 +532,21 @@ export function computeDepartmentC53Form({
     });
   });
 
-  // Sắp xếp danh mục tài sản theo bảng chữ cái tiếng Việt chuẩn như Mẫu C53-HD (Bàn cắt giấy, Bàn làm việc, Bộ máy tính...)
-  computedRows.sort((a, b) => VI_COLLATOR.compare(a.name, b.name));
+  // Sắp xếp danh mục tài sản: ưu tiên thứ tự Cơ sở 1 -> 7 (theo GHI CHÚ / Vị trí), sau đó theo bảng chữ cái tiếng Việt
+  const getRowCampusOrder = (row) => {
+    const noteOrder = extractCampusOrderNumber(row?.note);
+    if (Number.isFinite(noteOrder)) return noteOrder;
+    const locOrder = extractCampusOrderNumber(row?.locationPath);
+    if (Number.isFinite(locOrder)) return locOrder;
+    return extractCampusOrderNumber(row?.roomLabel);
+  };
+
+  computedRows.sort((a, b) => {
+    const campA = getRowCampusOrder(a);
+    const campB = getRowCampusOrder(b);
+    if (campA !== campB) return campA - campB;
+    return VI_COLLATOR.compare(a.name, b.name);
+  });
 
   // 3. Chia nhóm mục La Mã (I, II, III...):
   // - Các tài sản phân loại "Tài sản cá nhân" được tách khỏi bảng chính C53-HD để xuất riêng ở khung Tài sản cá nhân
@@ -555,7 +584,22 @@ export function computeDepartmentC53Form({
         if (!roomMap.has(rKey)) roomMap.set(rKey, []);
         roomMap.get(rKey).push(r);
       });
-      const sortedRoomEntries = Array.from(roomMap.entries()).sort((a, b) => VI_COLLATOR.compare(a[0], b[0]));
+      const getSectionCampusOrder = ([roomTitle, items]) => {
+        const titleOrder = extractCampusOrderNumber(roomTitle);
+        if (Number.isFinite(titleOrder)) return titleOrder;
+        let minItemOrder = Infinity;
+        for (const item of items) {
+          const o = getRowCampusOrder(item);
+          if (o < minItemOrder) minItemOrder = o;
+        }
+        return minItemOrder;
+      };
+      const sortedRoomEntries = Array.from(roomMap.entries()).sort((a, b) => {
+        const campA = getSectionCampusOrder(a);
+        const campB = getSectionCampusOrder(b);
+        if (campA !== campB) return campA - campB;
+        return VI_COLLATOR.compare(a[0], b[0]);
+      });
       sections = sortedRoomEntries.map(([roomTitle, items], sIdx) => {
         const roman = toRoman(sIdx + 1);
         return {
