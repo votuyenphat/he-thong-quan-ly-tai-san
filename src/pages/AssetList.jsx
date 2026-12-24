@@ -62,7 +62,9 @@ import {
   Tag,
   RefreshCw,
   ArrowUpAZ,
-  ArrowDownZA
+  ArrowDownZA,
+  ChevronUp,
+  ChevronDown
 } from 'lucide-react';
 
 const getAssetQty = (asset) => (
@@ -141,6 +143,7 @@ export default function AssetList({ setActiveTab }) {
 
   const [selectedAsset, setSelectedAsset] = useState(null);
   const [nameSortOrder, setNameSortOrder] = useState('asc'); // 'asc' (A-Z) | 'desc' (Z-A)
+  const [isFiltersCollapsed, setIsFiltersCollapsed] = useState(false);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isQROpen, setIsQROpen] = useState(false);
   const [qrAsset, setQrAsset] = useState(null);
@@ -430,6 +433,11 @@ export default function AssetList({ setActiveTab }) {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
 
+  const goToPage = (pageOrUpdater) => {
+    setCurrentPage(pageOrUpdater);
+    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+  };
+
   // Tự động reset về trang 1 khi thay đổi bộ lọc hoặc kích thước trang
   React.useEffect(() => {
     setCurrentPage(1);
@@ -638,8 +646,9 @@ export default function AssetList({ setActiveTab }) {
 
   return (
     <div className="page-body">
-      {/* Header */}
-      <div className="page-header">
+      <div className="sticky-page-controls">
+        {/* Header */}
+        <div className="page-header">
         <div>
           <h2 className="page-title">
             <Boxes size={26} color="#1e3a8a" />
@@ -810,7 +819,8 @@ export default function AssetList({ setActiveTab }) {
       </div>
 
       {/* Smart Filters Bar */}
-      <div className="card" style={{ marginBottom: 20, padding: '18px 20px' }}>
+      {!isFiltersCollapsed && (
+      <div className="card" style={{ marginBottom: 20, padding: '14px 18px' }}>
         {/* Quick Filter Chips */}
         <div style={{
           display: 'flex',
@@ -1152,6 +1162,7 @@ export default function AssetList({ setActiveTab }) {
           </div>
         </div>
       </div>
+      )}
 
       {/* Thanh thao tác chọn hàng loạt để điều chuyển */}
       {canBulkTransfer && selectedTransferAssets.length > 0 && (
@@ -1163,7 +1174,7 @@ export default function AssetList({ setActiveTab }) {
             flexWrap: 'wrap',
             gap: 10,
             padding: '10px 16px',
-            marginBottom: 12,
+            marginTop: 10,
             borderRadius: 10,
             background: '#eff6ff',
             border: '1px solid #93c5fd'
@@ -1201,6 +1212,17 @@ export default function AssetList({ setActiveTab }) {
           </div>
         </div>
       )}
+
+      <button
+        type="button"
+        className="sticky-collapse-pill no-print"
+        onClick={() => setIsFiltersCollapsed(prev => !prev)}
+        title={isFiltersCollapsed ? 'Mở rộng thanh bộ lọc' : 'Thu gọn thanh bộ lọc để xem nhiều dòng hơn'}
+      >
+        {isFiltersCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+        <span>{isFiltersCollapsed ? `Mở bộ lọc (${filteredAssets.length} mã)` : 'Thu gọn bộ lọc'}</span>
+      </button>
+      </div>
 
       {/* Asset Table */}
       <div className="table-container">
@@ -1561,7 +1583,7 @@ export default function AssetList({ setActiveTab }) {
                 className="btn btn-secondary btn-sm"
                 style={{ padding: '6px 8px', opacity: validCurrentPage === 1 ? 0.4 : 1, cursor: validCurrentPage === 1 ? 'not-allowed' : 'pointer' }}
                 disabled={validCurrentPage === 1}
-                onClick={() => setCurrentPage(1)}
+                onClick={() => goToPage(1)}
                 title="Trang đầu"
               >
                 <ChevronsLeft size={16} />
@@ -1573,7 +1595,7 @@ export default function AssetList({ setActiveTab }) {
                 className="btn btn-secondary btn-sm"
                 style={{ padding: '6px 8px', opacity: validCurrentPage === 1 ? 0.4 : 1, cursor: validCurrentPage === 1 ? 'not-allowed' : 'pointer' }}
                 disabled={validCurrentPage === 1}
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                onClick={() => goToPage(p => Math.max(1, p - 1))}
                 title="Trang trước"
               >
                 <ChevronLeft size={16} />
@@ -1593,7 +1615,7 @@ export default function AssetList({ setActiveTab }) {
                   <button
                     key={p}
                     type="button"
-                    onClick={() => setCurrentPage(p)}
+                    onClick={() => goToPage(p)}
                     style={{
                       minWidth: 32,
                       height: 32,
@@ -1619,7 +1641,7 @@ export default function AssetList({ setActiveTab }) {
                 className="btn btn-secondary btn-sm"
                 style={{ padding: '6px 8px', opacity: validCurrentPage === totalPages ? 0.4 : 1, cursor: validCurrentPage === totalPages ? 'not-allowed' : 'pointer' }}
                 disabled={validCurrentPage === totalPages}
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                onClick={() => goToPage(p => Math.min(totalPages, p + 1))}
                 title="Trang sau"
               >
                 <ChevronRight size={16} />
@@ -1631,7 +1653,7 @@ export default function AssetList({ setActiveTab }) {
                 className="btn btn-secondary btn-sm"
                 style={{ padding: '6px 8px', opacity: validCurrentPage === totalPages ? 0.4 : 1, cursor: validCurrentPage === totalPages ? 'not-allowed' : 'pointer' }}
                 disabled={validCurrentPage === totalPages}
-                onClick={() => setCurrentPage(totalPages)}
+                onClick={() => goToPage(totalPages)}
                 title="Trang cuối"
               >
                 <ChevronsRight size={16} />

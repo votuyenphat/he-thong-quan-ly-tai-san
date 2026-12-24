@@ -846,6 +846,11 @@ export default function LocationTree() {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
 
+  const goToPage = (pageOrUpdater) => {
+    setCurrentPage(pageOrUpdater);
+    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+  };
+
   // Edit / Add / Delete state for location nodes & assets
   const [editingNode, setEditingNode] = useState(null); // { id, oldName, oldFullPath, normPath, ancestorPath, depth }
   const [addingTo, setAddingTo] = useState(null); // { parentId, parentFullPath, parentNormPath, depth }
@@ -1846,7 +1851,7 @@ export default function LocationTree() {
                           className="btn btn-secondary btn-sm"
                           style={{ padding: '6px 8px', opacity: validCurrentPage === 1 ? 0.4 : 1, cursor: validCurrentPage === 1 ? 'not-allowed' : 'pointer' }}
                           disabled={validCurrentPage === 1}
-                          onClick={() => setCurrentPage(1)}
+                          onClick={() => goToPage(1)}
                           title="Trang đầu"
                         >
                           <ChevronsLeft size={16} />
@@ -1858,7 +1863,7 @@ export default function LocationTree() {
                           className="btn btn-secondary btn-sm"
                           style={{ padding: '6px 8px', opacity: validCurrentPage === 1 ? 0.4 : 1, cursor: validCurrentPage === 1 ? 'not-allowed' : 'pointer' }}
                           disabled={validCurrentPage === 1}
-                          onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                          onClick={() => goToPage(p => Math.max(1, p - 1))}
                           title="Trang trước"
                         >
                           <ChevronLeft size={16} />
@@ -1878,7 +1883,7 @@ export default function LocationTree() {
                             <button
                               key={p}
                               type="button"
-                              onClick={() => setCurrentPage(p)}
+                              onClick={() => goToPage(p)}
                               style={{
                                 minWidth: 32,
                                 height: 32,
@@ -1904,7 +1909,7 @@ export default function LocationTree() {
                           className="btn btn-secondary btn-sm"
                           style={{ padding: '6px 8px', opacity: validCurrentPage === totalPages ? 0.4 : 1, cursor: validCurrentPage === totalPages ? 'not-allowed' : 'pointer' }}
                           disabled={validCurrentPage === totalPages}
-                          onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                          onClick={() => goToPage(p => Math.min(totalPages, p + 1))}
                           title="Trang sau"
                         >
                           <ChevronRight size={16} />
@@ -1916,7 +1921,7 @@ export default function LocationTree() {
                           className="btn btn-secondary btn-sm"
                           style={{ padding: '6px 8px', opacity: validCurrentPage === totalPages ? 0.4 : 1, cursor: validCurrentPage === totalPages ? 'not-allowed' : 'pointer' }}
                           disabled={validCurrentPage === totalPages}
-                          onClick={() => setCurrentPage(totalPages)}
+                          onClick={() => goToPage(totalPages)}
                           title="Trang cuối"
                         >
                           <ChevronsRight size={16} />

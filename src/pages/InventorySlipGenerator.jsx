@@ -70,7 +70,9 @@ import {
   RotateCcw,
   Search,
   Save,
-  CheckCircle2
+  CheckCircle2,
+  ChevronUp,
+  ChevronDown
 } from 'lucide-react';
 
 export default function InventorySlipGenerator() {
@@ -106,6 +108,7 @@ export default function InventorySlipGenerator() {
   const [customKeywordInput, setCustomKeywordInput] = useState('');
   const [assetFilterSearch, setAssetFilterSearch] = useState('');
   const [lastSavedMessage, setLastSavedMessage] = useState('');
+  const [isControlsCollapsed, setIsControlsCollapsed] = useState(false);
 
   const hasUnsavedFilterChanges = useMemo(
     () => !areSlipExclusionConfigsEqual(draftExclusionConfig, exclusionConfig),
@@ -288,6 +291,11 @@ export default function InventorySlipGenerator() {
   const inventoryYear = Number(sharedFilters?.inventoryYear) || initialParams.year;
   const [viewMode, setViewMode] = useState('paged'); // 'paged' | 'all'
   const [currentPage, setCurrentPage] = useState(1);
+
+  const goToPage = (pageOrUpdater) => {
+    setCurrentPage(pageOrUpdater);
+    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+  };
 
   const hasAnySharedAssetFilter = useMemo(
     () => hasActiveSharedAssetFilters(sharedFilters),
@@ -769,8 +777,9 @@ export default function InventorySlipGenerator() {
 
   return (
     <div className="page-body">
-      {/* Page Header */}
-      <div className="page-header no-print">
+      <div className="sticky-page-controls no-print">
+        {/* Page Header */}
+        <div className="page-header no-print">
         <div>
           <h2 className="page-title">
             <Tags size={26} color="#1e3a8a" />
@@ -844,12 +853,15 @@ export default function InventorySlipGenerator() {
       <SharedFilterBar onAfterClear={() => setCurrentPage(1)} />
 
       {/* Khung chọn 100% bằng danh sách thả xuống (Chọn chứ không điền) */}
+      {!isControlsCollapsed && (
+      <>
       <div
         className="card no-print"
         style={{
           marginBottom: 20,
           border: '1px solid #bfdbfe',
-          background: 'linear-gradient(180deg, #ffffff 0%, #f8fbff 100%)'
+          background: 'linear-gradient(180deg, #ffffff 0%, #f8fbff 100%)',
+          padding: '16px 20px'
         }}
       >
         <div
@@ -1113,12 +1125,140 @@ export default function InventorySlipGenerator() {
             </button>
           </div>
         </div>
+      </div>
+
+      {/* KPI Quick Summary Cards */}
+      <div className="dashboard-grid-kpi no-print" style={{ marginBottom: 20 }}>
+        <div className="card" style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 10,
+              background: '#eff6ff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0
+            }}
+          >
+            <Boxes size={20} color="#1e3a8a" />
+          </div>
+          <div>
+            <div style={{ fontSize: '0.76rem', color: '#64748b', fontWeight: 600 }}>Đầu mục tài sản sẽ in</div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#0f172a' }}>
+              {matchedAssets.length}{' '}
+              <span style={{ fontSize: '0.8rem', fontWeight: 500, color: '#64748b' }}>
+                / {totalRawAssets} danh mục
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 10,
+              background: '#dcfce7',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0
+            }}
+          >
+            <CopyCheck size={20} color="#15803d" />
+          </div>
+          <div>
+            <div style={{ fontSize: '0.76rem', color: '#64748b', fontWeight: 600 }}>Tổng số phiếu tạo tự động</div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#15803d' }}>
+              {slips.length}{' '}
+              <span style={{ fontSize: '0.8rem', fontWeight: 500, color: '#64748b' }}>phiếu (= tổng SL)</span>
+            </div>
+          </div>
+        </div>
+
+        <div
+          className="card"
+          onClick={() => {
+            setDraftExclusionConfig(exclusionConfig);
+            setShowExclusionPanel(true);
+            setExclusionPanelTab('excluded');
+            setLastSavedMessage('');
+          }}
+          style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }}
+          title="Bấm để xem chi tiết danh sách tài sản đã loại trừ không in tem"
+        >
+          <div
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 10,
+              background: '#fef3c7',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0
+            }}
+          >
+            <Filter size={20} color="#b45309" />
+          </div>
+          <div>
+            <div style={{ fontSize: '0.76rem', color: '#64748b', fontWeight: 600 }}>Đã lọc bỏ không in tem</div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#b45309' }}>
+              {excludedSlipCount}{' '}
+              <span style={{ fontSize: '0.8rem', fontWeight: 500, color: '#64748b' }}>
+                phiếu ({excludedAssets.length} mục)
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 10,
+              background: '#f1f5f9',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0
+            }}
+          >
+            <FileText size={20} color="#334155" />
+          </div>
+          <div>
+            <div style={{ fontSize: '0.76rem', color: '#64748b', fontWeight: 600 }}>Số trang in A4 ước tính</div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: '#334155' }}>
+              {slips.length === 0 ? 0 : totalPages}{' '}
+              <span style={{ fontSize: '0.8rem', fontWeight: 500, color: '#64748b' }}>trang (3 cột)</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      </>
+      )}
+
+      <button
+        type="button"
+        className="sticky-collapse-pill no-print"
+        onClick={() => setIsControlsCollapsed(prev => !prev)}
+        title={isControlsCollapsed ? 'Mở rộng bộ lọc và thống kê' : 'Thu gọn bộ lọc để xem nhiều phiếu hơn'}
+      >
+        {isControlsCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+        <span>{isControlsCollapsed ? `Mở bộ lọc (${slips.length} phiếu)` : 'Thu gọn bộ lọc'}</span>
+      </button>
+      </div>
 
         {/* Khối quản lý Bộ lọc loại trừ tài sản không in tem: hiển thị toàn bộ tài sản của khoa + tìm kiếm + chọn + Lưu lại */}
         {showExclusionPanel && (
           <div
+            className="card no-print"
             style={{
-              marginTop: 16,
+              marginBottom: 20,
               padding: '16px',
               background: '#f8fafc',
               borderRadius: '12px',
@@ -1602,120 +1742,6 @@ export default function InventorySlipGenerator() {
             </div>
           </div>
         )}
-      </div>
-
-      {/* KPI Quick Summary Cards */}
-      <div className="dashboard-grid-kpi no-print" style={{ marginBottom: 20 }}>
-        <div className="card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 10,
-              background: '#eff6ff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0
-            }}
-          >
-            <Boxes size={20} color="#1e3a8a" />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.76rem', color: '#64748b', fontWeight: 600 }}>Đầu mục tài sản sẽ in</div>
-            <div style={{ fontSize: '1.3rem', fontWeight: 800, color: '#0f172a' }}>
-              {matchedAssets.length}{' '}
-              <span style={{ fontSize: '0.8rem', fontWeight: 500, color: '#64748b' }}>
-                / {totalRawAssets} danh mục
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 10,
-              background: '#dcfce7',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0
-            }}
-          >
-            <CopyCheck size={20} color="#15803d" />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.76rem', color: '#64748b', fontWeight: 600 }}>Tổng số phiếu tạo tự động</div>
-            <div style={{ fontSize: '1.3rem', fontWeight: 800, color: '#15803d' }}>
-              {slips.length}{' '}
-              <span style={{ fontSize: '0.8rem', fontWeight: 500, color: '#64748b' }}>phiếu (= tổng SL)</span>
-            </div>
-          </div>
-        </div>
-
-        <div
-          className="card"
-          onClick={() => {
-            setDraftExclusionConfig(exclusionConfig);
-            setShowExclusionPanel(true);
-            setExclusionPanelTab('excluded');
-            setLastSavedMessage('');
-          }}
-          style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }}
-          title="Bấm để xem chi tiết danh sách tài sản đã loại trừ không in tem"
-        >
-          <div
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 10,
-              background: '#fef3c7',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0
-            }}
-          >
-            <Filter size={20} color="#b45309" />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.76rem', color: '#64748b', fontWeight: 600 }}>Đã lọc bỏ không in tem</div>
-            <div style={{ fontSize: '1.3rem', fontWeight: 800, color: '#b45309' }}>
-              {excludedSlipCount}{' '}
-              <span style={{ fontSize: '0.8rem', fontWeight: 500, color: '#64748b' }}>
-                phiếu ({excludedAssets.length} mục)
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 10,
-              background: '#f1f5f9',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0
-            }}
-          >
-            <FileText size={20} color="#334155" />
-          </div>
-          <div>
-            <div style={{ fontSize: '0.76rem', color: '#64748b', fontWeight: 600 }}>Số trang in A4 ước tính</div>
-            <div style={{ fontSize: '1.3rem', fontWeight: 800, color: '#334155' }}>
-              {slips.length === 0 ? 0 : totalPages}{' '}
-              <span style={{ fontSize: '0.8rem', fontWeight: 500, color: '#64748b' }}>trang (3 cột)</span>
-            </div>
-          </div>
-        </div>
-      </div>
 
       {/* Bản xem trước trang giấy A4 */}
       <div className="card" style={{ background: '#f1f5f9', border: '1px solid #cbd5e1' }}>
@@ -1788,7 +1814,7 @@ export default function InventorySlipGenerator() {
                     type="button"
                     className="btn btn-secondary btn-sm"
                     disabled={safePage <= 1}
-                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                    onClick={() => goToPage(p => Math.max(1, p - 1))}
                   >
                     <ChevronLeft size={15} />
                     Trang trước
@@ -1800,7 +1826,7 @@ export default function InventorySlipGenerator() {
                     type="button"
                     className="btn btn-secondary btn-sm"
                     disabled={safePage >= totalPages}
-                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                    onClick={() => goToPage(p => Math.min(totalPages, p + 1))}
                   >
                     Trang sau
                     <ChevronRight size={15} />

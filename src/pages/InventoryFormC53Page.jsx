@@ -56,7 +56,9 @@ import {
   History,
   CheckCircle,
   Edit3,
-  Search
+  Search,
+  ChevronUp,
+  ChevronDown
 } from 'lucide-react';
 
 export default function InventoryFormC53Page({ setActiveTab }) {
@@ -79,6 +81,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   } = useAssets();
   const { currentUser, permissions } = useAuth();
   const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
+  const [isControlsCollapsed, setIsControlsCollapsed] = useState(false);
 
   const activeLedgerYear = Number(c53Config?.activeLedgerYear) || new Date().getFullYear();
   const activeReportYear =
@@ -740,8 +743,9 @@ export default function InventoryFormC53Page({ setActiveTab }) {
 
   return (
     <div className="page-body">
-      {/* Header */}
-      <div className="page-header no-print">
+      <div className="sticky-page-controls no-print">
+        {/* Header */}
+        <div className="page-header no-print">
         <div>
           <h2 className="page-title">
             <ClipboardCheck size={26} color="#1e3a8a" />
@@ -810,7 +814,8 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       <SharedFilterBar onAfterClear={(key) => { if (key === 'ALL' || key === 'dept') setViewingSnapshot(null); }} />
 
       {/* Thanh điều khiển chọn Phòng/Khoa, Năm lịch sử & Chốt sổ */}
-      <div className="card no-print" style={{ marginBottom: 18, padding: '16px 20px' }}>
+      {!isControlsCollapsed && (
+      <div className="card no-print" style={{ marginBottom: 18, padding: '14px 18px' }}>
         <div style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
@@ -1169,6 +1174,18 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             </span>
           </div>
         </div>
+      </div>
+      )}
+
+      <button
+        type="button"
+        className="sticky-collapse-pill no-print"
+        onClick={() => setIsControlsCollapsed(prev => !prev)}
+        title={isControlsCollapsed ? 'Mở rộng thanh điều khiển C53-HD' : 'Thu gọn thanh điều khiển để xem biên bản rộng hơn'}
+      >
+        {isControlsCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+        <span>{isControlsCollapsed ? `Mở thanh điều khiển (${activeFlatRows.length} dòng)` : 'Thu gọn thanh điều khiển'}</span>
+      </button>
       </div>
 
       {/* Khung Xem Trước Tờ Giấy A4 Chuẩn Mẫu Số C53-HD */}

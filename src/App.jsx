@@ -1,5 +1,5 @@
 // src/App.jsx
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AssetProvider } from './context/AssetContext';
 import { LayoutDashboard, Boxes, Tags, MapPin, Menu } from 'lucide-react';
@@ -102,6 +102,9 @@ function MainApplication() {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const setActiveTab = (nextTab) => {
+    if (nextTab === activeTab) {
+      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    }
     setActiveTabState(nextTab);
     try {
       const url = new URL(window.location.href);
@@ -115,6 +118,10 @@ function MainApplication() {
       // ignore URL update errors
     }
   };
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [activeTab]);
 
   if (!isLoggedIn || !currentUser) {
     return <LoginScreen />;
