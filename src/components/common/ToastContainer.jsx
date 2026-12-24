@@ -7,30 +7,30 @@ const TOAST_THEMES = {
   success: {
     icon: CheckCircle2,
     defaultTitle: 'Thao tác thành công',
-    accent: '#10b981',
-    iconBg: '#dcfce7',
-    iconColor: '#15803d'
+    accent: '#25603b',
+    iconBg: '#eaf4ec',
+    iconColor: '#25603b'
   },
   info: {
     icon: Info,
     defaultTitle: 'Thông tin hệ thống',
-    accent: '#2563eb',
-    iconBg: '#dbeafe',
-    iconColor: '#1d4ed8'
+    accent: '#28567a',
+    iconBg: '#ebf2f7',
+    iconColor: '#28567a'
   },
   warning: {
     icon: AlertTriangle,
     defaultTitle: 'Lưu ý',
-    accent: '#f59e0b',
-    iconBg: '#fef3c7',
-    iconColor: '#b45309'
+    accent: '#9a5b13',
+    iconBg: '#fcf3e4',
+    iconColor: '#9a5b13'
   },
   error: {
     icon: AlertCircle,
     defaultTitle: 'Cảnh báo lỗi',
-    accent: '#ef4444',
-    iconBg: '#fee2e2',
-    iconColor: '#b91c1c'
+    accent: '#a62626',
+    iconBg: '#fceceb',
+    iconColor: '#a62626'
   }
 };
 

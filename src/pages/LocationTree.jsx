@@ -845,10 +845,15 @@ export default function LocationTree() {
   // Phân trang danh mục tài sản vị trí (mặc định 50 tài sản/trang)
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
+  const rightPaneRef = React.useRef(null);
 
   const goToPage = (pageOrUpdater) => {
     setCurrentPage(pageOrUpdater);
-    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    if (rightPaneRef.current && window.innerWidth > 1024) {
+      rightPaneRef.current.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    } else {
+      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    }
   };
 
   // Edit / Add / Delete state for location nodes & assets
@@ -1317,12 +1322,12 @@ export default function LocationTree() {
   const addingDepth = addingTo?.depth;
 
   return (
-    <div className="page-body">
+    <div className="page-body split-pane-page">
       {/* Header */}
       <div className="page-header">
         <div>
           <h2 className="page-title">
-            <MapPin size={26} color="#1e3a8a" />
+            <MapPin size={24} color="var(--muji-crimson)" />
             Cây Vị Trí Địa Lý Thực Tế (4 Cấp)
           </h2>
           <p className="page-subtitle">
@@ -1393,10 +1398,10 @@ export default function LocationTree() {
 
       <SharedFilterBar onAfterClear={() => setCurrentPage(1)} />
 
-      {/* Main Grid: Tree Left | Details Right */}
+      {/* Main Grid: Tree Left (Independent Scroll) | Details Right (Independent Scroll) */}
       <div className="location-layout-grid">
         {/* Left: Tree */}
-        <div className="card" style={{ padding: '16px', maxHeight: '82vh', overflowY: 'auto', minWidth: 0 }}>
+        <div className="card split-pane-scroll" style={{ padding: '16px', minWidth: 0 }}>
           {/* Header of Tree */}
           <div style={{
             display: 'flex',
@@ -1552,8 +1557,12 @@ export default function LocationTree() {
           />
         </div>
 
-        {/* Right: Location Details & Assets Table (Cập nhật tại chỗ, không ép unmount/remount cây DOM) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+        {/* Right: Location Details & Assets Table (Independent Scroll) */}
+        <div
+          ref={rightPaneRef}
+          className="split-pane-scroll split-pane-right"
+          style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}
+        >
           {selectedLocation ? (
             <>
               {/* Location Summary Card */}

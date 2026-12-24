@@ -1,5 +1,5 @@
 // src/components/layout/Sidebar.jsx
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useAssets } from '../../context/AssetContext';
 import {
@@ -26,6 +26,10 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
   const { transfers = [], recalls = [], liquidations = [], trash = [] } = useAssets();
   const [renderBackdrop, setRenderBackdrop] = useState(false);
   const [backdropClosing, setBackdropClosing] = useState(false);
+
+  const navShellRef = useRef(null);
+  const itemRefs = useRef({});
+  const [glider, setGlider] = useState({ top: 0, height: 0, visible: false });
 
   const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
 
@@ -60,6 +64,42 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
       return () => clearTimeout(timer);
     }
   }, [mobileOpen, renderBackdrop]);
+
+  const measureGlider = useCallback(() => {
+    const activeNode = itemRefs.current[activeTab];
+    const shell = navShellRef.current;
+    if (!activeNode || !shell) {
+      setGlider(prev => ({ ...prev, visible: false }));
+      return;
+    }
+    setGlider({
+      top: activeNode.offsetTop,
+      height: activeNode.offsetHeight,
+      visible: true
+    });
+  }, [activeTab]);
+
+  useLayoutEffect(() => {
+    measureGlider();
+    const shell = navShellRef.current;
+    let cancelled = false;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(() => {
+        if (!cancelled) measureGlider();
+      });
+    }
+    window.addEventListener('resize', measureGlider);
+    let ro;
+    if (shell && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => measureGlider());
+      ro.observe(shell);
+    }
+    return () => {
+      cancelled = true;
+      window.removeEventListener('resize', measureGlider);
+      if (ro) ro.disconnect();
+    };
+  }, [measureGlider, pendingCounts, permissions]);
 
   const menuSections = [
     {
@@ -107,33 +147,50 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
         />
       )}
       <aside className={`sidebar no-print ${mobileOpen ? 'mobile-open' : ''}`}>
-        {/* Brand area */}
+        {/* Muji Minimal Brand Header */}
         <div style={{
-          padding: '18px 20px',
-          borderBottom: '1px solid #1e293b',
+          padding: '16px 18px',
+          borderBottom: '1px solid var(--border-light)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 10
+          gap: 10,
+          minHeight: '64px'
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <img 
-              src="/logo.png" 
-              alt="Logo Trường" 
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+            <img
+              src="/logo.png"
+              alt="Logo Trường"
               style={{
-                width: '36px',
-                height: '36px',
+                width: '34px',
+                height: '34px',
                 borderRadius: '50%',
                 objectFit: 'contain',
                 background: '#ffffff',
-                padding: '1px',
-                boxShadow: '0 2px 6px rgba(0,0,0,0.25)',
+                padding: '2px',
+                border: '1px solid var(--border-light)',
+                boxShadow: 'var(--shadow-sm)',
                 flexShrink: 0
-              }} 
+              }}
             />
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: '0.88rem', fontWeight: '800', letterSpacing: '0.01em', color: '#ffffff', lineHeight: 1.25 }}>
-                HỆ THỐNG QUẢN LÝ TÀI SẢN
+              <div style={{
+                fontSize: '0.82rem',
+                fontWeight: 800,
+                letterSpacing: '-0.01em',
+                color: 'var(--text-main)',
+                lineHeight: 1.25
+              }}>
+                QUẢN LÝ TÀI SẢN
+              </div>
+              <div style={{
+                fontSize: '0.67rem',
+                fontWeight: 500,
+                color: 'var(--text-muted)',
+                letterSpacing: '0.02em',
+                marginTop: 1
+              }}>
+                NSG Polytechnic
               </div>
             </div>
           </div>
@@ -144,24 +201,36 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
             onClick={onClose}
             aria-label="Đóng menu"
           >
-            <X size={20} />
+            <X size={19} />
           </button>
         </div>
 
-        {/* Navigation List */}
-        <nav style={{ flex: 1, padding: '16px 12px', overflowY: 'auto' }}>
+        {/* Navigation List with Framer Shared-Layout Sliding Pill */}
+        <nav ref={navShellRef} className="sidebar-nav-shell">
+          <div
+            className="sidebar-active-glider"
+            style={{
+              transform: `translate3d(0, ${glider.top}px, 0)`,
+              height: `${glider.height}px`,
+              opacity: glider.visible ? 1 : 0
+            }}
+            aria-hidden="true"
+          />
+
           {menuSections.map((section, sIdx) => {
             const visibleItems = section.items.filter(item => item.visible);
             if (visibleItems.length === 0) return null;
 
             return (
-              <div key={sIdx} style={{ marginBottom: '20px' }}>
+              <div key={sIdx} style={{ marginBottom: '18px' }}>
                 <div style={{
-                  fontSize: '0.68rem',
-                  fontWeight: '700',
-                  color: '#64748b',
+                  position: 'relative',
+                  zIndex: 1,
+                  fontSize: '0.65rem',
+                  fontWeight: 700,
+                  color: '#8c8579',
                   padding: '0 12px 6px',
-                  letterSpacing: '0.06em'
+                  letterSpacing: '0.09em'
                 }}>
                   {section.title}
                 </div>
@@ -173,6 +242,9 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
                   return (
                     <button
                       key={item.id}
+                      ref={(el) => {
+                        if (el) itemRefs.current[item.id] = el;
+                      }}
                       type="button"
                       className={`sidebar-nav-btn ${isActive ? 'active' : ''}`}
                       onClick={() => {
@@ -182,49 +254,60 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <Icon
-                          size={17}
+                          size={16.5}
+                          strokeWidth={isActive ? 2.2 : 1.8}
                           className="sidebar-nav-icon"
-                          color={isActive ? '#ffffff' : '#94a3b8'}
+                          color={isActive ? '#7f0019' : '#6c665d'}
                         />
                         <span>{item.label}</span>
                       </div>
 
                       {item.badge && (
                         <span style={{
-                          background: '#ef4444',
+                          background: isActive ? 'var(--muji-crimson)' : '#d9534f',
                           color: '#ffffff',
-                          fontSize: '11px',
-                          fontWeight: 'bold',
-                          padding: '1px 6px',
-                          borderRadius: '10px'
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          padding: '1px 7px',
+                          borderRadius: '999px',
+                          lineHeight: 1.4
                         }}>
                           {item.badge}
                         </span>
                       )}
                     </button>
                   );
-              })}
-            </div>
-          );
-        })}
-      </nav>
+                })}
+              </div>
+            );
+          })}
+        </nav>
 
-      {/* Role Footer Notice */}
-      <div style={{
-        padding: '16px 20px',
-        borderTop: '1px solid #1e293b',
-        background: '#0b1120',
-        fontSize: '0.75rem',
-        color: '#94a3b8'
-      }}>
-        <div style={{ color: '#ffffff', fontWeight: '600' }}>
-          {currentUser?.role}
+        {/* Muji Tactile Role Footer Card */}
+        <div style={{
+          padding: '12px 14px',
+          borderTop: '1px solid var(--border-light)',
+          background: 'rgba(255, 255, 255, 0.48)',
+          fontSize: '0.74rem',
+          color: 'var(--text-muted)'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <span style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: 'var(--muji-crimson)',
+              flexShrink: 0
+            }} />
+            <span style={{ color: 'var(--text-main)', fontWeight: 700 }}>
+              {currentUser?.role}
+            </span>
+          </div>
+          <div style={{ fontSize: '0.69rem', color: 'var(--text-muted)', marginTop: '3px', paddingLeft: 14 }}>
+            {currentUser?.description}
+          </div>
         </div>
-        <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '2px' }}>
-          {currentUser?.description}
-        </div>
-      </div>
-    </aside>
+      </aside>
     </>
   );
 }

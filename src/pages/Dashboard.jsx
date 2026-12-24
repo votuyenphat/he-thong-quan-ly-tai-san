@@ -4,6 +4,7 @@ import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { useCountUp } from '../hooks/useCountUp';
 import { formatVND } from '../utils/formatters';
+import { SpotlightCard, SlidingSegmentedControl } from '../components/common/MotionPrimitives';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -130,7 +131,7 @@ export default function Dashboard({ setActiveTab }) {
     return list; // 'all'
   }, [deptStats, deptFilter]);
 
-  // 3. Biểu đồ 1: Dữ liệu Tài sản theo phòng
+  // 3. Biểu đồ 1: Dữ liệu Tài sản theo phòng (Muji Sumi & Cedar palette)
   const chartDeptData = useMemo(() => {
     return {
       labels: filteredDeptStats.map(d => d.name || d.code || 'Chưa đặt tên'),
@@ -138,10 +139,10 @@ export default function Dashboard({ setActiveTab }) {
         {
           label: 'Số lượng tài sản',
           data: filteredDeptStats.map(d => d.count),
-          backgroundColor: '#3b82f6',
-          hoverBackgroundColor: '#2563eb',
+          backgroundColor: '#28567a',
+          hoverBackgroundColor: '#7f0019',
           borderRadius: 6,
-          maxBarThickness: 28,
+          maxBarThickness: 26,
         }
       ]
     };
@@ -157,11 +158,11 @@ export default function Dashboard({ setActiveTab }) {
       plugins: {
         legend: { display: false },
         tooltip: {
-          backgroundColor: '#0f172a',
+          backgroundColor: '#1d1b18',
           titleFont: { size: 12, weight: 'bold' },
           bodyFont: { size: 11 },
           padding: 10,
-          cornerRadius: 8,
+          cornerRadius: 10,
           callbacks: {
             title: (items) => {
               if (!items.length) return '';
@@ -181,9 +182,10 @@ export default function Dashboard({ setActiveTab }) {
       scales: isHorizontal ? {
         x: {
           beginAtZero: true,
-          grid: { color: '#f1f5f9' },
+          grid: { color: '#efece4' },
           ticks: {
             precision: 0,
+            color: '#6c665d',
             font: { size: 11 }
           }
         },
@@ -191,7 +193,7 @@ export default function Dashboard({ setActiveTab }) {
           grid: { display: false },
           ticks: {
             font: { size: 11, weight: 500 },
-            color: '#334155',
+            color: '#1d1b18',
             autoSkip: false,
             callback: function(val, index) {
               const d = filteredDeptStats[index];
@@ -208,7 +210,7 @@ export default function Dashboard({ setActiveTab }) {
             maxRotation: 35,
             minRotation: 0,
             font: { size: 10 },
-            color: '#475569',
+            color: '#6c665d',
             callback: function(val, index) {
               const d = filteredDeptStats[index];
               const name = d ? (d.name || d.code) : this.getLabelForValue(val);
@@ -218,9 +220,10 @@ export default function Dashboard({ setActiveTab }) {
         },
         y: {
           beginAtZero: true,
-          grid: { color: '#f1f5f9' },
+          grid: { color: '#efece4' },
           ticks: {
             precision: 0,
+            color: '#6c665d',
             font: { size: 11 }
           }
         }
@@ -235,7 +238,7 @@ export default function Dashboard({ setActiveTab }) {
     return 270;
   }, [deptChartType, filteredDeptStats.length]);
 
-  // 4. Biểu đồ 2: Tài sản theo loại (Doughnut)
+  // 4. Biểu đồ 2: Tài sản theo loại (Muji Earth & Slate Tones)
   const typeMap = {};
   scopedAssets.forEach(a => {
     const t = cleanText(a.type) || 'Khác';
@@ -247,8 +250,8 @@ export default function Dashboard({ setActiveTab }) {
       {
         data: Object.values(typeMap),
         backgroundColor: [
-          '#1e3a8a', '#2563eb', '#3b82f6', '#60a5fa', '#93c5fd',
-          '#0d9488', '#059669', '#d97706', '#dc2626', '#8b5cf6'
+          '#1d1b18', '#7f0019', '#28567a', '#25603b', '#8c6d46',
+          '#4e7c6a', '#c27829', '#6c665d', '#a62626', '#4a5568'
         ],
         borderWidth: 2,
         borderColor: '#ffffff'
@@ -273,7 +276,7 @@ export default function Dashboard({ setActiveTab }) {
     datasets: [
       {
         data: Object.values(conditionMap),
-        backgroundColor: ['#10b981', '#06b6d4', '#f59e0b', '#f97316', '#ef4444'],
+        backgroundColor: ['#25603b', '#28567a', '#c27829', '#b8532a', '#a62626'],
       }
     ]
   };
@@ -286,11 +289,11 @@ export default function Dashboard({ setActiveTab }) {
       {
         label: 'Quy mô tổng tài sản (Chiếc)',
         data: Object.values(yearTrendMap),
-        borderColor: '#10b981',
-        backgroundColor: 'rgba(16, 185, 129, 0.15)',
+        borderColor: '#25603b',
+        backgroundColor: 'rgba(37, 96, 59, 0.12)',
         tension: 0.35,
         fill: true,
-        pointBackgroundColor: '#10b981'
+        pointBackgroundColor: '#25603b'
       }
     ]
   };
@@ -319,7 +322,7 @@ export default function Dashboard({ setActiveTab }) {
       {
         label: 'Số lượng thiết bị',
         data: Object.values(lifespanGroups),
-        backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#ef4444'],
+        backgroundColor: ['#25603b', '#28567a', '#c27829', '#a62626'],
         borderRadius: 6
       }
     ]
@@ -347,7 +350,7 @@ export default function Dashboard({ setActiveTab }) {
     datasets: [
       {
         data: Object.values(trainingGroups),
-        backgroundColor: ['#10b981', '#f59e0b', '#ef4444'],
+        backgroundColor: ['#25603b', '#c27829', '#a62626'],
         borderWidth: 2,
         borderColor: '#ffffff'
       }
@@ -360,7 +363,7 @@ export default function Dashboard({ setActiveTab }) {
       <div className="page-header">
         <div>
           <h2 className="page-title">
-            <LayoutDashboard size={26} color="#1e3a8a" />
+            <LayoutDashboard size={24} color="var(--muji-crimson)" strokeWidth={2.1} />
             Bảng Điều Khiển Tổng Quan
           </h2>
           <p className="page-subtitle">
@@ -370,15 +373,18 @@ export default function Dashboard({ setActiveTab }) {
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <div style={{
             background: '#ffffff',
-            padding: '8px 16px',
-            borderRadius: '10px',
-            border: '1px solid #e2e8f0',
-            fontSize: '0.85rem',
+            padding: '9px 16px',
+            borderRadius: '12px',
+            border: '1px solid var(--border-light)',
+            fontSize: '0.84rem',
             fontWeight: 600,
-            color: '#1e3a8a',
+            color: 'var(--text-muted)',
             boxShadow: 'var(--shadow-sm)'
           }}>
-            Tổng nguyên giá: <span className="kpi-value-number" style={{ color: '#059669', fontSize: '1rem', fontWeight: 800 }}>{formatVND(animatedTotalValue)}</span>
+            Tổng nguyên giá:{' '}
+            <span className="kpi-value-number" style={{ color: 'var(--text-main)', fontSize: '1rem', fontWeight: 800 }}>
+              {formatVND(animatedTotalValue)}
+            </span>
           </div>
         </div>
       </div>
@@ -386,240 +392,159 @@ export default function Dashboard({ setActiveTab }) {
       {/* Thanh hiển thị bộ lọc đồng bộ */}
       <SharedFilterBar />
 
-      {/* 1. TỔNG QUAN TÀI SẢN (5 Chỉ số KPI) */}
+      {/* 1. TỔNG QUAN TÀI SẢN (5 Chỉ số KPI với Framer Spotlight & Tilt) */}
       <div className="dashboard-grid-kpi">
         {/* Tổng số */}
-        <div
+        <SpotlightCard
+          tilt
           className="card kpi-card stagger-item"
-          style={{ borderLeft: '4px solid #1e3a8a', '--stagger': 0, '--kpi-accent-soft': 'rgba(30, 58, 138, 0.1)' }}
+          style={{ '--stagger': 0, '--kpi-accent': '#1d1b18', '--kpi-accent-soft': '#efece4' }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Tổng số thiết bị</span>
-            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#eff6ff' }}>
-              <Boxes size={18} color="#1e3a8a" />
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Tổng số thiết bị</span>
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#efece4' }}>
+              <Boxes size={17} color="#1d1b18" />
             </span>
           </div>
-          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0f172a', marginTop: 8 }}>
+          <div className="kpi-value-number" style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--text-main)', marginTop: 10 }}>
             {animatedTotalAssets.toLocaleString('vi-VN')}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#10b981', marginTop: 4 }}>
+          <div style={{ fontSize: '0.74rem', color: 'var(--success)', marginTop: 5, fontWeight: 600 }}>
             ● Gồm {animatedTotalCodes.toLocaleString('vi-VN')} danh mục mã TS
           </div>
-        </div>
+        </SpotlightCard>
 
         {/* Đang sử dụng */}
-        <div
+        <SpotlightCard
+          tilt
           className="card kpi-card stagger-item"
-          style={{ borderLeft: '4px solid #10b981', '--stagger': 1, '--kpi-accent-soft': 'rgba(16, 185, 129, 0.12)' }}
+          style={{ '--stagger': 1, '--kpi-accent': '#25603b', '--kpi-accent-soft': '#eaf4ec' }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Đang sử dụng</span>
-            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#dcfce7' }}>
-              <CheckCircle2 size={18} color="#10b981" />
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Đang sử dụng</span>
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#eaf4ec' }}>
+              <CheckCircle2 size={17} color="#25603b" />
             </span>
           </div>
-          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#10b981', marginTop: 8 }}>
+          <div className="kpi-value-number" style={{ fontSize: '1.8rem', fontWeight: 800, color: '#25603b', marginTop: 10 }}>
             {animatedInUse.toLocaleString('vi-VN')}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 5 }}>
             Tỉ lệ: {((inUseCount / (totalAssets || 1)) * 100).toFixed(0)}%
           </div>
-        </div>
+        </SpotlightCard>
 
         {/* Trong kho */}
-        <div
+        <SpotlightCard
+          tilt
           className="card kpi-card stagger-item"
-          style={{ borderLeft: '4px solid #0284c7', '--stagger': 2, '--kpi-accent-soft': 'rgba(2, 132, 199, 0.12)' }}
+          style={{ '--stagger': 2, '--kpi-accent': '#28567a', '--kpi-accent-soft': '#ebf2f7' }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Trong kho</span>
-            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#e0f2fe' }}>
-              <Package size={18} color="#0284c7" />
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Trong kho</span>
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#ebf2f7' }}>
+              <Package size={17} color="#28567a" />
             </span>
           </div>
-          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0284c7', marginTop: 8 }}>
+          <div className="kpi-value-number" style={{ fontSize: '1.8rem', fontWeight: 800, color: '#28567a', marginTop: 10 }}>
             {animatedInStock.toLocaleString('vi-VN')}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 5 }}>
             Sẵn sàng cấp phát
           </div>
-        </div>
+        </SpotlightCard>
 
         {/* Chờ thanh lý */}
-        <div
+        <SpotlightCard
+          tilt
           className="card kpi-card stagger-item"
-          style={{ borderLeft: '4px solid #ea580c', '--stagger': 3, '--kpi-accent-soft': 'rgba(234, 88, 12, 0.12)' }}
+          style={{ '--stagger': 3, '--kpi-accent': '#9a5b13', '--kpi-accent-soft': '#fcf3e4' }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Chờ thanh lý</span>
-            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#ffedd5' }}>
-              <Clock size={18} color="#ea580c" />
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Chờ thanh lý</span>
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#fcf3e4' }}>
+              <Clock size={17} color="#9a5b13" />
             </span>
           </div>
-          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#ea580c', marginTop: 8 }}>
+          <div className="kpi-value-number" style={{ fontSize: '1.8rem', fontWeight: 800, color: '#9a5b13', marginTop: 10 }}>
             {animatedPendingLiq.toLocaleString('vi-VN')}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 5 }}>
             Đã có biên bản đề nghị
           </div>
-        </div>
+        </SpotlightCard>
 
         {/* Đã thanh lý */}
-        <div
+        <SpotlightCard
+          tilt
           className="card kpi-card stagger-item"
-          style={{ borderLeft: '4px solid #64748b', '--stagger': 4, '--kpi-accent-soft': 'rgba(100, 116, 139, 0.12)' }}
+          style={{ '--stagger': 4, '--kpi-accent': '#6c665d', '--kpi-accent-soft': '#efece4' }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.825rem', color: '#64748b', fontWeight: 600 }}>Đã thanh lý</span>
-            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#f1f5f9' }}>
-              <Archive size={18} color="#64748b" />
+            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>Đã thanh lý</span>
+            <span className="kpi-icon-badge" style={{ '--kpi-accent-soft': '#efece4' }}>
+              <Archive size={17} color="#6c665d" />
             </span>
           </div>
-          <div className="kpi-value-number" style={{ fontSize: '1.75rem', fontWeight: 800, color: '#64748b', marginTop: 8 }}>
+          <div className="kpi-value-number" style={{ fontSize: '1.8rem', fontWeight: 800, color: '#6c665d', marginTop: 10 }}>
             {animatedLiquidated.toLocaleString('vi-VN')}
           </div>
-          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 5 }}>
             Đã thu hồi nộp quỹ
           </div>
-        </div>
+        </SpotlightCard>
       </div>
 
       {/* 2. BIỂU ĐỒ 1 & 2 */}
       <div className="dashboard-grid-2">
         {/* Biểu đồ theo phòng */}
-        <div className="card stagger-item" style={{ '--stagger': 5 }}>
+        <SpotlightCard className="card stagger-item" style={{ '--stagger': 5 }}>
           <div style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             flexWrap: 'wrap',
             gap: 8,
-            marginBottom: 12
+            marginBottom: 14
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Building size={18} color="#1e3a8a" />
-              <span style={{ fontWeight: 700, fontSize: '0.95rem', color: '#0f172a' }}>
+              <Building size={18} color="var(--muji-crimson)" />
+              <span style={{ fontWeight: 700, fontSize: '0.96rem', color: 'var(--text-main)' }}>
                 Tài sản theo Phòng/Ban & Khoa
               </span>
               <span style={{
                 fontSize: '0.72rem',
-                padding: '2px 8px',
-                borderRadius: '12px',
-                background: '#eff6ff',
-                color: '#2563eb',
+                padding: '2px 9px',
+                borderRadius: '999px',
+                background: 'var(--bg-muted)',
+                color: 'var(--text-main)',
                 fontWeight: 600
               }}>
                 {filteredDeptStats.length}/{deptStats.length} phòng
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              {/* Lọc danh sách */}
-              <div style={{
-                display: 'inline-flex',
-                background: '#f1f5f9',
-                padding: '2px',
-                borderRadius: '6px',
-                fontSize: '0.75rem'
-              }}>
-                <button
-                  type="button"
-                  onClick={() => setDeptFilter('hasAssets')}
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: '4px',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontWeight: deptFilter === 'hasAssets' ? 700 : 500,
-                    background: deptFilter === 'hasAssets' ? '#ffffff' : 'transparent',
-                    color: deptFilter === 'hasAssets' ? '#1e3a8a' : '#64748b',
-                    boxShadow: deptFilter === 'hasAssets' ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                    transition: 'all 150ms'
-                  }}
-                >
-                  Có tài sản
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDeptFilter('top10')}
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: '4px',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontWeight: deptFilter === 'top10' ? 700 : 500,
-                    background: deptFilter === 'top10' ? '#ffffff' : 'transparent',
-                    color: deptFilter === 'top10' ? '#1e3a8a' : '#64748b',
-                    boxShadow: deptFilter === 'top10' ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                    transition: 'all 150ms'
-                  }}
-                >
-                  Top 10
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDeptFilter('all')}
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: '4px',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontWeight: deptFilter === 'all' ? 700 : 500,
-                    background: deptFilter === 'all' ? '#ffffff' : 'transparent',
-                    color: deptFilter === 'all' ? '#1e3a8a' : '#64748b',
-                    boxShadow: deptFilter === 'all' ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                    transition: 'all 150ms'
-                  }}
-                >
-                  Tất cả
-                </button>
-              </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <SlidingSegmentedControl
+                ariaLabel="Lọc phòng ban"
+                value={deptFilter}
+                onChange={setDeptFilter}
+                options={[
+                  { value: 'hasAssets', label: 'Có tài sản' },
+                  { value: 'top10', label: 'Top 10' },
+                  { value: 'all', label: 'Tất cả' }
+                ]}
+              />
 
-              {/* Chuyển kiểu biểu đồ: Ngang / Dọc */}
-              <div style={{
-                display: 'inline-flex',
-                background: '#f1f5f9',
-                padding: '2px',
-                borderRadius: '6px',
-                fontSize: '0.75rem'
-              }}>
-                <button
-                  type="button"
-                  title="Biểu đồ thanh ngang (dễ đọc tên phòng dài)"
-                  onClick={() => setDeptChartType('horizontal')}
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: '4px',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontWeight: deptChartType === 'horizontal' ? 700 : 500,
-                    background: deptChartType === 'horizontal' ? '#ffffff' : 'transparent',
-                    color: deptChartType === 'horizontal' ? '#1e3a8a' : '#64748b',
-                    boxShadow: deptChartType === 'horizontal' ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                    transition: 'all 150ms'
-                  }}
-                >
-                  Ngang
-                </button>
-                <button
-                  type="button"
-                  title="Biểu đồ cột đứng"
-                  onClick={() => setDeptChartType('vertical')}
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: '4px',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontWeight: deptChartType === 'vertical' ? 700 : 500,
-                    background: deptChartType === 'vertical' ? '#ffffff' : 'transparent',
-                    color: deptChartType === 'vertical' ? '#1e3a8a' : '#64748b',
-                    boxShadow: deptChartType === 'vertical' ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
-                    transition: 'all 150ms'
-                  }}
-                >
-                  Dọc
-                </button>
-              </div>
+              <SlidingSegmentedControl
+                ariaLabel="Kiểu biểu đồ"
+                value={deptChartType}
+                onChange={setDeptChartType}
+                options={[
+                  { value: 'horizontal', label: 'Ngang', title: 'Biểu đồ thanh ngang (dễ đọc tên phòng dài)' },
+                  { value: 'vertical', label: 'Dọc', title: 'Biểu đồ cột đứng' }
+                ]}
+              />
             </div>
           </div>
 
@@ -630,17 +555,17 @@ export default function Dashboard({ setActiveTab }) {
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#64748b',
+              color: 'var(--text-muted)',
               textAlign: 'center',
-              background: '#f8fafc',
-              borderRadius: '8px',
+              background: 'var(--bg-elevated)',
+              borderRadius: '12px',
               padding: '20px'
             }}>
-              <Building size={36} color="#94a3b8" style={{ marginBottom: 10 }} />
-              <p style={{ fontWeight: 600, color: '#334155', margin: '0 0 4px 0', fontSize: '0.9rem' }}>
+              <Building size={36} color="var(--text-light)" style={{ marginBottom: 10 }} />
+              <p style={{ fontWeight: 600, color: 'var(--text-main)', margin: '0 0 4px 0', fontSize: '0.9rem' }}>
                 Chưa có dữ liệu phòng ban trong Cây phòng/ban
               </p>
-              <p style={{ fontSize: '0.8rem', margin: '0 0 12px 0', maxWidth: 300, color: '#64748b' }}>
+              <p style={{ fontSize: '0.8rem', margin: '0 0 12px 0', maxWidth: 300, color: 'var(--text-muted)' }}>
                 Hãy thêm các phòng ban, khoa vào sơ đồ tổ chức để theo dõi thống kê tài sản.
               </p>
               <button
@@ -664,13 +589,13 @@ export default function Dashboard({ setActiveTab }) {
               </div>
             </div>
           )}
-        </div>
+        </SpotlightCard>
 
         {/* Biểu đồ theo loại */}
-        <div className="card stagger-item" style={{ '--stagger': 6 }}>
+        <SpotlightCard className="card stagger-item" style={{ '--stagger': 6 }}>
           <h3 className="card-title">
             <span>Cơ cấu Tài sản theo Loại</span>
-            <Boxes size={18} color="#64748b" />
+            <Boxes size={18} color="var(--text-muted)" />
           </h3>
           <div style={{ height: '270px', display: 'flex', justifyContent: 'center' }}>
             <Doughnut 
@@ -684,13 +609,13 @@ export default function Dashboard({ setActiveTab }) {
               }} 
             />
           </div>
-        </div>
+        </SpotlightCard>
       </div>
 
       {/* 4. BIỂU ĐỒ 3, 4 & 5 */}
       <div className="dashboard-grid-3">
         {/* Biểu đồ theo tình trạng */}
-        <div className="card stagger-item" style={{ '--stagger': 7 }}>
+        <SpotlightCard className="card stagger-item" style={{ '--stagger': 7 }}>
           <h3 className="card-title">Tình trạng Thiết bị</h3>
           <div style={{ height: '240px', display: 'flex', justifyContent: 'center' }}>
             <PolarArea 
@@ -701,10 +626,10 @@ export default function Dashboard({ setActiveTab }) {
               }} 
             />
           </div>
-        </div>
+        </SpotlightCard>
 
         {/* Biểu đồ tăng/giảm theo năm */}
-        <div className="card stagger-item" style={{ '--stagger': 8 }}>
+        <SpotlightCard className="card stagger-item" style={{ '--stagger': 8 }}>
           <h3 className="card-title">Biến động Tăng/Giảm theo Năm</h3>
           <div style={{ height: '240px' }}>
             <Line 
@@ -716,10 +641,10 @@ export default function Dashboard({ setActiveTab }) {
               }} 
             />
           </div>
-        </div>
+        </SpotlightCard>
 
         {/* Biểu đồ sắp hết thời gian sử dụng */}
-        <div className="card stagger-item" style={{ '--stagger': 9 }}>
+        <SpotlightCard className="card stagger-item" style={{ '--stagger': 9 }}>
           <h3 className="card-title">Hạn Sử Dụng & Khấu Hao</h3>
           <div style={{ height: '240px' }}>
             <Bar 
@@ -731,10 +656,10 @@ export default function Dashboard({ setActiveTab }) {
               }} 
             />
           </div>
-        </div>
+        </SpotlightCard>
 
         {/* Biểu đồ Mức độ Đáp ứng Đào tạo */}
-        <div className="card stagger-item" style={{ '--stagger': 10 }}>
+        <SpotlightCard className="card stagger-item" style={{ '--stagger': 10 }}>
           <h3 className="card-title">Mức độ Phù hợp Đào tạo</h3>
           <div style={{ height: '240px', display: 'flex', justifyContent: 'center' }}>
             <Doughnut 
@@ -751,7 +676,7 @@ export default function Dashboard({ setActiveTab }) {
               }} 
             />
           </div>
-        </div>
+        </SpotlightCard>
       </div>
 
       {/* 5. BẢNG THỐNG KÊ THEO PHÒNG */}
@@ -781,7 +706,7 @@ export default function Dashboard({ setActiveTab }) {
             <tbody>
               {deptStats.length === 0 ? (
                 <tr>
-                  <td colSpan="6" style={{ textAlign: 'center', padding: '36px 20px', color: '#64748b' }}>
+                  <td colSpan="6" style={{ textAlign: 'center', padding: '36px 20px', color: 'var(--text-muted)' }}>
                     Chưa có phòng/ban nào trong cây tổ chức. Hãy vào mục <strong>"Quản lý cây phòng ban"</strong> để thiết lập cơ cấu.
                   </td>
                 </tr>
@@ -789,11 +714,11 @@ export default function Dashboard({ setActiveTab }) {
                 deptStats.map(dept => (
                   <tr key={dept.id}>
                     <td>
-                      <span style={{ fontWeight: 700, color: '#1e3a8a' }}>{dept.code}</span>
+                      <span style={{ fontWeight: 700, color: 'var(--muji-crimson)' }}>{dept.code}</span>
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{dept.name}</div>
-                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{dept.location}</div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{dept.location}</div>
                     </td>
                     <td>{dept.manager}</td>
                     <td>{dept.assetManager}</td>
@@ -802,7 +727,7 @@ export default function Dashboard({ setActiveTab }) {
                         {dept.count} tài sản
                       </span>
                     </td>
-                    <td style={{ textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
+                    <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--text-main)' }}>
                       {formatVND(dept.value)}
                     </td>
                   </tr>

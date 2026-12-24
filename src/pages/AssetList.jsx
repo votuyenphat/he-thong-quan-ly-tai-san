@@ -1,5 +1,5 @@
 // src/pages/AssetList.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { useAssets } from '../context/AssetContext';
 import { useAuth } from '../context/AuthContext';
 import { formatVND } from '../utils/formatters';
@@ -49,7 +49,6 @@ import {
   FileX,
   X,
   RotateCcw,
-  Filter,
   ArrowLeftRight,
   ClipboardCheck,
   Calendar,
@@ -64,7 +63,8 @@ import {
   ArrowUpAZ,
   ArrowDownZA,
   ChevronUp,
-  ChevronDown
+  ChevronDown,
+  SlidersHorizontal
 } from 'lucide-react';
 
 const getAssetQty = (asset) => (
@@ -91,7 +91,6 @@ import {
   canonicalAssetCategory,
   isFrequentlyTransferredCategory,
   getAssetDisplayLocation,
-  ASSET_CATEGORIES,
   UNCLASSIFIED_CATEGORY_LABEL,
   sortDepartments,
   sortAssetsAlphabetically,
@@ -144,6 +143,9 @@ export default function AssetList({ setActiveTab }) {
   const [selectedAsset, setSelectedAsset] = useState(null);
   const [nameSortOrder, setNameSortOrder] = useState('asc'); // 'asc' (A-Z) | 'desc' (Z-A)
   const [isFiltersCollapsed, setIsFiltersCollapsed] = useState(false);
+  const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
+  const searchInputRef = useRef(null);
+  const tableContainerRef = useRef(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isQROpen, setIsQROpen] = useState(false);
   const [qrAsset, setQrAsset] = useState(null);
@@ -644,6 +646,84 @@ export default function AssetList({ setActiveTab }) {
     { id: 'liquidated', label: 'Chờ / Đã thanh lý' }
   ];
 
+  const activeAdvancedFilterCount = [
+    selectedMovement !== 'ALL',
+    selectedType !== 'ALL',
+    selectedCondition !== 'ALL',
+    selectedStatus !== 'ALL',
+    selectedYear !== 'ALL',
+    selectedPriceRange !== 'ALL',
+    quickFilter !== 'ALL'
+  ].filter(Boolean).length;
+
+  const priceRangeLabels = {
+    under5m: 'Dưới 5 triệu',
+    '5to20m': '5 - 20 triệu',
+    '20to50m': '20 - 50 triệu',
+    over50m: 'Trên 50 triệu'
+  };
+
+  const movementLabels = {
+    HAS_MOVEMENT: `Có biến động (${activeLedgerYear})`,
+    TRANSFER: 'Điều chuyển (Đến / Đi)',
+    TRANSFER_IN: 'Mới nhận điều chuyển',
+    INCREASE: 'Tăng mới / Bổ sung SL',
+    DECREASE: 'Giảm / Thu hồi / Thanh lý',
+    EDIT: 'Chỉnh sửa thông tin',
+    NO_MOVEMENT: 'Không biến động'
+  };
+
+  const activeFilterChips = [
+    quickFilter !== 'ALL' && {
+      key: 'quickFilter',
+      label: 'Nhanh',
+      value: quickFilterChips.find(c => c.id === quickFilter)?.label || quickFilter,
+      onClear: () => setQuickFilter('ALL')
+    },
+    selectedCampus !== 'ALL' && selectedLocation === 'ALL' && {
+      key: 'campus',
+      label: 'Cơ sở',
+      value: selectedCampus,
+      onClear: () => updateSharedFilter({ campus: 'ALL', slipScope: '' })
+    },
+    selectedMovement !== 'ALL' && {
+      key: 'movement',
+      label: 'Biến động',
+      value: movementLabels[selectedMovement] || selectedMovement,
+      onClear: () => setSelectedMovement('ALL')
+    },
+    selectedType !== 'ALL' && {
+      key: 'type',
+      label: 'Loại',
+      value: selectedType,
+      onClear: () => setSelectedType('ALL')
+    },
+    selectedCondition !== 'ALL' && {
+      key: 'condition',
+      label: 'Tình trạng',
+      value: selectedCondition,
+      onClear: () => setSelectedCondition('ALL')
+    },
+    selectedStatus !== 'ALL' && {
+      key: 'status',
+      label: 'Trạng thái',
+      value: selectedStatus,
+      onClear: () => setSelectedStatus('ALL')
+    },
+    selectedYear !== 'ALL' && {
+      key: 'year',
+      label: 'Năm nhập',
+      value: `Năm ${selectedYear}`,
+      onClear: () => setSelectedYear('ALL')
+    },
+    selectedPriceRange !== 'ALL' && {
+      key: 'price',
+      label: 'Mức giá',
+      value: priceRangeLabels[selectedPriceRange] || selectedPriceRange,
+      onClear: () => setSelectedPriceRange('ALL')
+    }
+  ].filter(Boolean);
+
   return (
     <div className="page-body">
       <div className="sticky-page-controls">
@@ -651,7 +731,7 @@ export default function AssetList({ setActiveTab }) {
         <div className="page-header">
         <div>
           <h2 className="page-title">
-            <Boxes size={26} color="#1e3a8a" />
+            <Boxes size={24} color="var(--muji-crimson)" strokeWidth={2.1} />
             {permissions?.isSuperAdmin 
               ? 'Danh Mục Tài Sản Toàn Đơn Vị' 
               : `Danh Mục Tài Sản - ${currentUser?.departmentName || currentUser?.department || 'Phòng ban'}`}
@@ -665,15 +745,15 @@ export default function AssetList({ setActiveTab }) {
           <button
             className="btn btn-secondary"
             onClick={handleOpenC53Form}
-            style={{ borderColor: '#93c5fd', background: '#eff6ff', color: '#1e3a8a', fontWeight: 700 }}
+            style={{ borderColor: '#d7cfbe', background: 'var(--bg-elevated)', color: 'var(--text-main)', fontWeight: 700 }}
             title="Xem Biên bản kiểm kê Mẫu C53-HD của Phòng/Khoa (tự động đồng bộ theo mọi biến động)"
           >
-            <ClipboardCheck size={16} />
+            <ClipboardCheck size={16} color="var(--muji-crimson)" />
             Biên bản C53-HD
           </button>
           {permissions?.canExportExcel && (
             <button className="btn btn-secondary" onClick={handleExportExcel}>
-              <FileSpreadsheet size={16} />
+              <FileSpreadsheet size={16} color="var(--success)" />
               Xuất Excel ({filteredAssets.length} mã)
             </button>
           )}
@@ -683,9 +763,9 @@ export default function AssetList({ setActiveTab }) {
               className="btn btn-secondary"
               onClick={handleOpenBulkTransfer}
               style={{
-                borderColor: '#93c5fd',
-                background: selectedTransferAssets.length > 0 ? '#1d4ed8' : '#eff6ff',
-                color: selectedTransferAssets.length > 0 ? '#ffffff' : '#1d4ed8',
+                borderColor: selectedTransferAssets.length > 0 ? 'var(--muji-crimson)' : '#d7cfbe',
+                background: selectedTransferAssets.length > 0 ? 'var(--muji-crimson)' : 'var(--bg-elevated)',
+                color: selectedTransferAssets.length > 0 ? '#ffffff' : 'var(--text-main)',
                 fontWeight: 700
               }}
               title={
@@ -709,457 +789,234 @@ export default function AssetList({ setActiveTab }) {
         </div>
       </div>
 
-      {/* Category Tabs: Công cụ dụng cụ / Tài sản hay điều chuyển / Tài sản cá nhân */}
-      <div style={{
-        display: 'flex',
-        gap: 10,
-        flexWrap: 'wrap',
-        marginBottom: 14
-      }}>
-        {[
-          {
-            id: 'ALL',
-            label: 'Tất cả tài sản',
-            count: categoryCounts.ALL,
-            Icon: Boxes,
-            activeBg: '#1e3a8a',
-            activeBorder: '#1e3a8a',
-            activeText: '#ffffff',
-            badgeBg: 'rgba(255,255,255,0.22)',
-            badgeText: '#ffffff',
-            idleIconColor: '#1e3a8a'
-          },
-          {
-            id: 'Công cụ dụng cụ',
-            label: 'Công cụ dụng cụ',
-            count: categoryCounts['Công cụ dụng cụ'],
-            Icon: Wrench,
-            activeBg: '#0e7490',
-            activeBorder: '#0e7490',
-            activeText: '#ffffff',
-            badgeBg: 'rgba(255,255,255,0.22)',
-            badgeText: '#ffffff',
-            idleIconColor: '#0e7490'
-          },
-          {
-            id: 'Tài sản hay điều chuyển',
-            label: 'Tài sản hay điều chuyển',
-            count: categoryCounts['Tài sản hay điều chuyển'],
-            Icon: ArrowLeftRight,
-            activeBg: '#6d28d9',
-            activeBorder: '#6d28d9',
-            activeText: '#ffffff',
-            badgeBg: 'rgba(255,255,255,0.22)',
-            badgeText: '#ffffff',
-            idleIconColor: '#6d28d9'
-          },
-          {
-            id: 'Tài sản cá nhân',
-            label: 'Tài sản cá nhân',
-            count: categoryCounts['Tài sản cá nhân'],
-            Icon: User,
-            activeBg: '#be185d',
-            activeBorder: '#be185d',
-            activeText: '#ffffff',
-            badgeBg: 'rgba(255,255,255,0.22)',
-            badgeText: '#ffffff',
-            idleIconColor: '#be185d'
-          },
-          {
-            id: 'UNCLASSIFIED',
-            label: UNCLASSIFIED_CATEGORY_LABEL,
-            count: categoryCounts.UNCLASSIFIED,
-            Icon: Tag,
-            activeBg: '#475569',
-            activeBorder: '#475569',
-            activeText: '#ffffff',
-            badgeBg: 'rgba(255,255,255,0.22)',
-            badgeText: '#ffffff',
-            idleIconColor: '#64748b'
-          }
-        ].map(tab => {
-          const isActive = selectedCategory === tab.id;
-          const TabIcon = tab.Icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSelectedCategory(tab.id)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '9px 14px',
-                borderRadius: 10,
-                border: `1.5px solid ${isActive ? tab.activeBorder : '#e2e8f0'}`,
-                background: isActive ? tab.activeBg : '#ffffff',
-                color: isActive ? tab.activeText : '#1e293b',
-                fontWeight: 700,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-                boxShadow: isActive ? '0 4px 10px rgba(15, 23, 42, 0.12)' : '0 1px 2px rgba(15, 23, 42, 0.04)',
-                transition: 'all 0.15s ease'
-              }}
-            >
-              <TabIcon size={16} color={isActive ? '#ffffff' : tab.idleIconColor} />
-              <span>{tab.label}</span>
-              <span style={{
-                padding: '1px 8px',
-                borderRadius: 999,
-                fontSize: '0.75rem',
-                fontWeight: 800,
-                background: isActive ? tab.badgeBg : '#f1f5f9',
-                color: isActive ? tab.badgeText : '#334155'
-              }}>
-                {tab.count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Smart Filters Bar */}
+      {/* Airbnb-Inspired Floating Search Pill + Horizontal Category Strip */}
       {!isFiltersCollapsed && (
-      <div className="card" style={{ marginBottom: 20, padding: '14px 18px' }}>
-        {/* Quick Filter Chips */}
-        <div style={{
-          display: 'flex',
-          gap: 8,
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          marginBottom: 14,
-          paddingBottom: 12,
-          borderBottom: '1px solid #f1f5f9'
-        }}>
-          <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#64748b', display: 'flex', alignItems: 'center', gap: 4 }}>
-            <Filter size={13} />
-            Lọc nhanh:
-          </span>
-          {quickFilterChips.map(chip => (
-            <button
-              key={chip.id}
-              type="button"
-              onClick={() => setQuickFilter(chip.id)}
-              style={{
-                border: 'none',
-                borderRadius: '16px',
-                padding: '4px 12px',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-                background: quickFilter === chip.id ? '#1e40af' : '#f1f5f9',
-                color: quickFilter === chip.id ? '#ffffff' : '#475569'
-              }}
-            >
-              {chip.label}
-            </button>
-          ))}
+      <div style={{ marginBottom: 4 }}>
+        {/* 1. Airbnb 3-Segment Floating Search Pill + Filters Button */}
+        <div className="airbnb-search-row">
+          <div className="airbnb-search-pill">
+            {/* Segment 1: Smart Keyword Search */}
+            <div className="airbnb-pill-segment seg-keyword">
+              <span className="airbnb-pill-label">Tìm kiếm</span>
+              <input
+                ref={searchInputRef}
+                type="text"
+                className="airbnb-pill-input"
+                style={{ paddingRight: searchTerm ? 24 : 0 }}
+                placeholder="Tên tài sản, mã TS, nhãn hiệu, người dùng..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  className="airbnb-pill-clear"
+                  onClick={() => setSearchTerm('')}
+                  title="Xóa từ khóa tìm kiếm"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
 
-          {selectedCampus !== 'ALL' && selectedLocation === 'ALL' && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                borderRadius: '16px',
-                padding: '4px 10px',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                background: '#dbeafe',
-                color: '#1e40af',
-                border: '1px solid #93c5fd'
-              }}
-            >
-              Cơ sở: {selectedCampus}
-              <button
-                type="button"
-                onClick={() => updateSharedFilter({ campus: 'ALL', slipScope: '' })}
-                style={{
-                  border: 'none',
-                  background: 'transparent',
-                  color: '#1e40af',
-                  cursor: 'pointer',
-                  padding: 0,
-                  display: 'inline-flex',
-                  alignItems: 'center'
-                }}
-                title="Bỏ lọc theo cơ sở"
-              >
-                <X size={12} />
-              </button>
-            </span>
-          )}
+            <div className="airbnb-pill-divider" />
 
-          {hasActiveFilters && (
+            {/* Segment 2: Department (Đơn vị / Phòng) */}
+            <div className="airbnb-pill-segment seg-dept">
+              <span className="airbnb-pill-label">Đơn vị / Phòng</span>
+              {(() => {
+                const matchedDeptObj = selectedDept !== 'ALL' ? findMatchingDepartment(selectedDept, sortedDepartments, assets) : null;
+                const deptSelectValue = !permissions?.isSuperAdmin
+                  ? (currentUser?.departmentName || currentUser?.department || 'ALL')
+                  : (matchedDeptObj?.name || selectedDept);
+                const hasDeptOption =
+                  deptSelectValue === 'ALL' ||
+                  sortedDepartments.some(d => d.name === deptSelectValue);
+
+                return (
+                  <select
+                    className="airbnb-pill-select"
+                    value={deptSelectValue}
+                    onChange={(e) => handleDeptFilterChange(e.target.value)}
+                    disabled={!permissions?.isSuperAdmin}
+                    title={!permissions?.isSuperAdmin ? `Phạm vi cố định theo đơn vị: ${currentUser?.departmentName || currentUser?.department}` : 'Lọc tài sản theo Phòng/Khoa'}
+                  >
+                    <option value="ALL">Tất cả Phòng / Khoa</option>
+                    {!hasDeptOption && deptSelectValue && (
+                      <option value={deptSelectValue}>{deptSelectValue}</option>
+                    )}
+                    {sortedDepartments.map(d => (
+                      <option key={d.id} value={d.name}>{d.name}</option>
+                    ))}
+                  </select>
+                );
+              })()}
+            </div>
+
+            <div className="airbnb-pill-divider" />
+
+            {/* Segment 3: Location (Vị trí / Kho) */}
+            <div className="airbnb-pill-segment seg-location">
+              <span className="airbnb-pill-label">Vị trí / Khu vực</span>
+              {(() => {
+                const normLocValue =
+                  selectedLocation === 'ALL' ||
+                  selectedLocation === 'UNASSIGNED' ||
+                  selectedLocation === 'WAREHOUSE' ||
+                  selectedLocation === 'WAREHOUSE_UNASSIGNED'
+                    ? selectedLocation
+                    : normalizeLocationPath(selectedLocation);
+                const hasExactRoomOption =
+                  normLocValue === 'ALL' ||
+                  normLocValue === 'UNASSIGNED' ||
+                  availableRoomOptions.some(r => r.value === normLocValue);
+
+                return (
+                  <select
+                    className="airbnb-pill-select"
+                    value={normLocValue}
+                    onChange={(e) => handleLocationFilterChange(e.target.value)}
+                    title="Lọc theo phòng thuộc đơn vị đang chọn"
+                  >
+                    <option value="ALL">Mọi vị trí / phòng</option>
+                    {!hasExactRoomOption && normLocValue && (
+                      <option value={normLocValue}>
+                        Khu vực: {normLocValue === 'WAREHOUSE' || normLocValue === 'WAREHOUSE_UNASSIGNED' ? 'Kho' : selectedLocation}
+                      </option>
+                    )}
+                    {availableRoomOptions.map(room => (
+                      <option key={room.value} value={room.value} title={room.fullPath}>
+                        {room.isKhoOption ? `📦 ${room.label}` : room.label} ({room.count})
+                      </option>
+                    ))}
+                    {unassignedRoomCount > 0 && (
+                      <option value="UNASSIGNED">Chưa phân bổ ({unassignedRoomCount})</option>
+                    )}
+                  </select>
+                );
+              })()}
+            </div>
+
+            {/* Airbnb Search Circle Action Button */}
             <button
               type="button"
-              onClick={resetAllFilters}
-              style={{
-                marginLeft: 'auto',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                border: 'none',
-                background: '#fee2e2',
-                color: '#b91c1c',
-                borderRadius: '14px',
-                padding: '4px 10px',
-                fontSize: '0.775rem',
-                fontWeight: 600,
-                cursor: 'pointer'
+              className="airbnb-search-cta"
+              onClick={() => {
+                if (searchTerm) {
+                  tableContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                } else {
+                  searchInputRef.current?.focus();
+                }
               }}
-              title="Xóa tất cả các điều kiện lọc hiện tại"
+              title="Tìm kiếm tài sản"
+              aria-label="Tìm kiếm tài sản"
             >
-              <RotateCcw size={12} />
-              Xóa bộ lọc
+              <Search size={18} strokeWidth={2.4} />
             </button>
-          )}
+          </div>
+
+          {/* Airbnb "Bộ lọc" Pill Button */}
+          <button
+            type="button"
+            className={`airbnb-filter-trigger-btn ${activeAdvancedFilterCount > 0 ? 'has-filters' : ''}`}
+            onClick={() => setIsFilterModalOpen(true)}
+            title="Mở bộ lọc chi tiết (Biến động, Loại, Tình trạng, Trạng thái, Giá, Năm nhập)"
+          >
+            <SlidersHorizontal size={16} />
+            <span>Bộ lọc</span>
+            {activeAdvancedFilterCount > 0 && (
+              <span className="airbnb-filter-count-badge">{activeAdvancedFilterCount}</span>
+            )}
+          </button>
         </div>
 
-        {/* Dropdowns & Search Input Grid */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-          gap: 12,
-          alignItems: 'center'
-        }}>
-          {/* Smart Search Box */}
-          <div className="col-span-2" style={{ position: 'relative' }}>
-            <Search size={16} color="#64748b" style={{ position: 'absolute', left: 12, top: 12 }} />
-            <input
-              type="text"
-              className="form-input"
-              style={{ paddingLeft: 36, paddingRight: searchTerm ? 32 : 12 }}
-              placeholder="Tìm thông minh theo tên, nhãn hiệu, phòng ban, vị trí, người dùng..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-            {searchTerm && (
+        {/* 2. Airbnb Horizontal Category Icon Strip */}
+        <div className="airbnb-category-bar">
+          <div className="airbnb-category-scroll">
+            {[
+              { id: 'ALL', label: 'Tất cả tài sản', count: categoryCounts.ALL, Icon: Boxes },
+              { id: 'Công cụ dụng cụ', label: 'Công cụ dụng cụ', count: categoryCounts['Công cụ dụng cụ'], Icon: Wrench },
+              { id: 'Tài sản hay điều chuyển', label: 'Hay điều chuyển', count: categoryCounts['Tài sản hay điều chuyển'], Icon: ArrowLeftRight },
+              { id: 'Tài sản cá nhân', label: 'Tài sản cá nhân', count: categoryCounts['Tài sản cá nhân'], Icon: User },
+              { id: 'UNCLASSIFIED', label: UNCLASSIFIED_CATEGORY_LABEL, count: categoryCounts.UNCLASSIFIED, Icon: Tag }
+            ].map(tab => {
+              const isActive = selectedCategory === tab.id;
+              const TabIcon = tab.Icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`airbnb-cat-item ${isActive ? 'active' : ''}`}
+                  onClick={() => setSelectedCategory(tab.id)}
+                >
+                  <span className="airbnb-cat-top-row">
+                    <TabIcon size={17} strokeWidth={isActive ? 2.2 : 1.75} />
+                    <span className="airbnb-cat-count">{tab.count}</span>
+                  </span>
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, paddingBottom: 8 }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+              <strong style={{ color: 'var(--text-main)' }}>{filteredAssets.length}</strong>/{assets.length} mã
+              {' '}•{' '}
+              <strong style={{ color: 'var(--success)' }}>{formatVND(totalFilteredValue)}</strong>
+            </div>
+            {hasActiveFilters && (
               <button
                 type="button"
-                onClick={() => setSearchTerm('')}
+                onClick={resetAllFilters}
                 style={{
-                  position: 'absolute',
-                  right: 10,
-                  top: 10,
-                  border: 'none',
-                  background: 'none',
-                  color: '#94a3b8',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  border: '1px solid rgba(166, 38, 38, 0.2)',
+                  background: 'var(--danger-bg)',
+                  color: 'var(--danger)',
+                  borderRadius: '999px',
+                  padding: '4px 10px',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
                   cursor: 'pointer'
                 }}
+                title="Xóa tất cả bộ lọc"
               >
-                <X size={16} />
+                <RotateCcw size={11} />
+                Xóa lọc
               </button>
             )}
           </div>
-
-          {/* Dept Filter (Phòng/Khoa) */}
-          <div>
-            {(() => {
-              const matchedDeptObj = selectedDept !== 'ALL' ? findMatchingDepartment(selectedDept, sortedDepartments, assets) : null;
-              const deptSelectValue = !permissions?.isSuperAdmin
-                ? (currentUser?.departmentName || currentUser?.department || 'ALL')
-                : (matchedDeptObj?.name || selectedDept);
-              const hasDeptOption =
-                deptSelectValue === 'ALL' ||
-                sortedDepartments.some(d => d.name === deptSelectValue);
-
-              return (
-                <select
-                  className="form-select"
-                  value={deptSelectValue}
-                  onChange={(e) => handleDeptFilterChange(e.target.value)}
-                  disabled={!permissions?.isSuperAdmin}
-                  title={!permissions?.isSuperAdmin ? `Phạm vi cố định theo đơn vị: ${currentUser?.departmentName || currentUser?.department}` : 'Lọc tài sản theo Phòng/Khoa'}
-                >
-                  <option value="ALL">-- Tất cả Phòng/Khoa --</option>
-                  {!hasDeptOption && deptSelectValue && (
-                    <option value={deptSelectValue}>{deptSelectValue}</option>
-                  )}
-                  {sortedDepartments.map(d => (
-                    <option key={d.id} value={d.name}>{d.name}</option>
-                  ))}
-                </select>
-              );
-            })()}
-          </div>
-
-          {/* Location Filter (Phòng thuộc đơn vị đang chọn) */}
-          <div>
-            {(() => {
-              const normLocValue =
-                selectedLocation === 'ALL' ||
-                selectedLocation === 'UNASSIGNED' ||
-                selectedLocation === 'WAREHOUSE' ||
-                selectedLocation === 'WAREHOUSE_UNASSIGNED'
-                  ? selectedLocation
-                  : normalizeLocationPath(selectedLocation);
-              const hasExactRoomOption =
-                normLocValue === 'ALL' ||
-                normLocValue === 'UNASSIGNED' ||
-                availableRoomOptions.some(r => r.value === normLocValue);
-
-              return (
-                <select
-                  className="form-select"
-                  value={normLocValue}
-                  onChange={(e) => handleLocationFilterChange(e.target.value)}
-                  title="Lọc theo phòng thuộc đơn vị đang chọn"
-                >
-                  <option value="ALL">-- Vị trí / Phòng (Tất cả) --</option>
-                  {!hasExactRoomOption && normLocValue && (
-                    <option value={normLocValue}>
-                      Khu vực: {normLocValue === 'WAREHOUSE' || normLocValue === 'WAREHOUSE_UNASSIGNED' ? 'Kho' : selectedLocation}
-                    </option>
-                  )}
-                  {availableRoomOptions.map(room => (
-                    <option key={room.value} value={room.value} title={room.fullPath}>
-                      {room.isKhoOption ? `📦 ${room.label}` : room.label} ({room.count})
-                    </option>
-                  ))}
-                  {unassignedRoomCount > 0 && (
-                    <option value="UNASSIGNED">Chưa phân bổ vị trí ({unassignedRoomCount})</option>
-                  )}
-                </select>
-              );
-            })()}
-          </div>
-
-          {/* Movement / Biến động Filter */}
-          <div>
-            <select
-              className="form-select"
-              value={selectedMovement}
-              onChange={(e) => setSelectedMovement(e.target.value)}
-              title={`Lọc tài sản có biến động trong năm ${activeLedgerYear}`}
-            >
-              <option value="ALL">-- Biến động (Tất cả) --</option>
-              <option value="HAS_MOVEMENT">Có biến động ({activeLedgerYear})</option>
-              <option value="TRANSFER">Điều chuyển (Đến / Đi)</option>
-              <option value="TRANSFER_IN">Mới nhận điều chuyển</option>
-              <option value="INCREASE">Tăng mới / Bổ sung SL</option>
-              <option value="DECREASE">Giảm / Thu hồi / Thanh lý</option>
-              <option value="EDIT">Chỉnh sửa thông tin</option>
-              <option value="NO_MOVEMENT">Không có biến động (Ổn định)</option>
-            </select>
-          </div>
-
-          {/* Asset Category Filter */}
-          <div>
-            <select
-              className="form-select"
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              title="Lọc theo phân loại quản lý tài sản"
-            >
-              <option value="ALL">-- Phân loại (Tất cả) --</option>
-              {ASSET_CATEGORIES.map(cat => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
-              <option value="UNCLASSIFIED">
-                {UNCLASSIFIED_CATEGORY_LABEL}{categoryCounts.UNCLASSIFIED > 0 ? ` (${categoryCounts.UNCLASSIFIED})` : ''}
-              </option>
-            </select>
-          </div>
-
-          {/* Type Filter */}
-          <div>
-            <select
-              className="form-select"
-              value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value)}
-            >
-              <option value="ALL">-- Loại tài sản (Tất cả) --</option>
-              {availableTypes.map(t => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Condition Filter */}
-          <div>
-            <select
-              className="form-select"
-              value={selectedCondition}
-              onChange={(e) => setSelectedCondition(e.target.value)}
-            >
-              <option value="ALL">-- Tình trạng (Tất cả) --</option>
-              {availableConditions.map(c => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Status Filter */}
-          <div>
-            <select
-              className="form-select"
-              value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
-            >
-              <option value="ALL">-- Trạng thái (Tất cả) --</option>
-              {availableStatuses.map(s => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Year Filter */}
-          <div>
-            <select
-              className="form-select"
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(e.target.value)}
-            >
-              <option value="ALL">-- Năm nhập (Tất cả) --</option>
-              {availableYears.map(yr => (
-                <option key={yr} value={yr}>Năm {yr}</option>
-              ))}
-            </select>
-          </div>
-
-          {/* Price Range Filter */}
-          <div>
-            <select
-              className="form-select"
-              value={selectedPriceRange}
-              onChange={(e) => setSelectedPriceRange(e.target.value)}
-            >
-              <option value="ALL">-- Mức giá (Tất cả) --</option>
-              <option value="under5m">Dưới 5 triệu</option>
-              <option value="5to20m">5 - 20 triệu</option>
-              <option value="20to50m">20 - 50 triệu</option>
-              <option value="over50m">Trên 50 triệu</option>
-            </select>
-          </div>
         </div>
 
-        {/* Filter Summary Results Counter */}
-        <div style={{
-          marginTop: 12,
-          paddingTop: 10,
-          borderTop: '1px dashed #e2e8f0',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 8,
-          fontSize: '0.825rem',
-          color: '#64748b'
-        }}>
-          <div>
-            Tìm thấy: <strong style={{ color: '#1e40af' }}>{filteredAssets.length}</strong> / {assets.length} mã tài sản
-            {' '}(<strong style={{ color: '#0f172a' }}>{totalFilteredQuantity}</strong> hiện vật)
-            {filteredAssets.length > 0 && (
-              <span style={{ marginLeft: 8, color: '#64748b' }}>
-                • Trang <strong style={{ color: '#1e3a8a' }}>{validCurrentPage}</strong> / {totalPages} (Tối đa {pageSize} tài sản/trang)
+        {/* 3. Active Removable Filter Chips + Pagination Meta */}
+        <div className="airbnb-results-strip">
+          <div className="airbnb-active-chips">
+            {activeFilterChips.length === 0 ? (
+              <span style={{ fontSize: '0.77rem', color: 'var(--text-muted)' }}>
+                Hiển thị <strong>{totalFilteredQuantity}</strong> hiện vật
+                {filteredAssets.length > 0 && ` • Trang ${validCurrentPage}/${totalPages} (${pageSize} mã/trang)`}
               </span>
+            ) : (
+              activeFilterChips.map(chip => (
+                <span key={chip.key} className="airbnb-chip">
+                  <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>{chip.label}:</span>
+                  <span>{chip.value}</span>
+                  <button type="button" onClick={chip.onClear} title={`Bỏ lọc ${chip.label}`}>
+                    <X size={10} />
+                  </button>
+                </span>
+              ))
             )}
           </div>
-          <div>
-            Tổng giá trị: <strong style={{ color: '#059669', fontSize: '0.9rem' }}>{formatVND(totalFilteredValue)}</strong>
-          </div>
+
+          {activeFilterChips.length > 0 && (
+            <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+              <strong>{totalFilteredQuantity}</strong> hiện vật • Trang {validCurrentPage}/{totalPages}
+            </span>
+          )}
         </div>
       </div>
       )}
@@ -1225,7 +1082,7 @@ export default function AssetList({ setActiveTab }) {
       </div>
 
       {/* Asset Table */}
-      <div className="table-container">
+      <div ref={tableContainerRef} className="table-container">
         <table className="table">
           <thead>
             <tr>
@@ -1852,6 +1709,186 @@ export default function AssetList({ setActiveTab }) {
           }}
         />
       )}
+
+      {/* Airbnb-Style Comprehensive Filter Modal */}
+      <Modal
+        isOpen={isFilterModalOpen}
+        onClose={() => setIsFilterModalOpen(false)}
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <SlidersHorizontal size={18} color="var(--muji-crimson)" />
+            <span>Bộ lọc tài sản</span>
+          </span>
+        }
+        footer={
+          <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--text-main)',
+                fontWeight: 700,
+                fontSize: '0.86rem',
+                textDecoration: 'underline',
+                cursor: 'pointer',
+                padding: '6px 4px'
+              }}
+            >
+              Xóa tất cả bộ lọc
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setIsFilterModalOpen(false)}
+            >
+              Hiển thị {filteredAssets.length} tài sản
+            </button>
+          </div>
+        }
+      >
+        {/* 1. Lọc nhanh nổi bật */}
+        <div className="airbnb-modal-section">
+          <div className="airbnb-modal-section-title">Lọc nhanh nổi bật</div>
+          <div className="airbnb-modal-section-sub">Chọn nhanh nhóm trạng thái tài sản thường tra cứu</div>
+          <div className="airbnb-choice-pills">
+            {quickFilterChips.map(chip => (
+              <button
+                key={chip.id}
+                type="button"
+                className={`airbnb-choice-pill ${quickFilter === chip.id ? 'selected' : ''}`}
+                onClick={() => setQuickFilter(chip.id)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 2. Khoảng giá tài sản */}
+        <div className="airbnb-modal-section">
+          <div className="airbnb-modal-section-title">Khoảng nguyên giá</div>
+          <div className="airbnb-modal-section-sub">Phân loại theo đơn giá mỗi thiết bị</div>
+          <div className="airbnb-price-grid">
+            {[
+              { id: 'ALL', title: 'Tất cả', sub: 'Mọi mức giá' },
+              { id: 'under5m', title: 'Dưới 5 triệu', sub: 'Công cụ / Thiết bị nhỏ' },
+              { id: '5to20m', title: '5 – 20 triệu', sub: 'Thiết bị văn phòng' },
+              { id: '20to50m', title: '20 – 50 triệu', sub: 'Tài sản cố định' },
+              { id: 'over50m', title: 'Trên 50 triệu', sub: 'Thiết bị chuyên sâu' }
+            ].map(tier => (
+              <button
+                key={tier.id}
+                type="button"
+                className={`airbnb-price-card ${selectedPriceRange === tier.id ? 'selected' : ''}`}
+                onClick={() => setSelectedPriceRange(tier.id)}
+              >
+                <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>{tier.title}</span>
+                <span style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>{tier.sub}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 3. Tình trạng & Trạng thái */}
+        <div className="airbnb-modal-section">
+          <div className="airbnb-modal-section-title">Tình trạng thiết bị</div>
+          <div className="airbnb-modal-section-sub">Đánh giá chất lượng vật lý hiện tại</div>
+          <div className="airbnb-choice-pills" style={{ marginBottom: 16 }}>
+            <button
+              type="button"
+              className={`airbnb-choice-pill ${selectedCondition === 'ALL' ? 'selected' : ''}`}
+              onClick={() => setSelectedCondition('ALL')}
+            >
+              Tất cả
+            </button>
+            {availableConditions.map(c => (
+              <button
+                key={c}
+                type="button"
+                className={`airbnb-choice-pill ${selectedCondition === c ? 'selected' : ''}`}
+                onClick={() => setSelectedCondition(c)}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+
+          <div className="airbnb-modal-section-title">Trạng thái sử dụng</div>
+          <div className="airbnb-modal-section-sub">Hiện trạng vận hành hoặc lưu kho</div>
+          <div className="airbnb-choice-pills">
+            <button
+              type="button"
+              className={`airbnb-choice-pill ${selectedStatus === 'ALL' ? 'selected' : ''}`}
+              onClick={() => setSelectedStatus('ALL')}
+            >
+              Tất cả
+            </button>
+            {availableStatuses.map(s => (
+              <button
+                key={s}
+                type="button"
+                className={`airbnb-choice-pill ${selectedStatus === s ? 'selected' : ''}`}
+                onClick={() => setSelectedStatus(s)}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 4. Biến động, Loại & Năm nhập */}
+        <div className="airbnb-modal-section">
+          <div className="airbnb-modal-section-title">Chi tiết sổ sách & Phân loại</div>
+          <div className="airbnb-modal-section-sub">Lọc sâu theo biến động năm {activeLedgerYear}, loại tài sản và năm nhập</div>
+          <div className="form-grid-3">
+            <div>
+              <label className="form-label">Biến động ({activeLedgerYear})</label>
+              <select
+                className="form-select"
+                value={selectedMovement}
+                onChange={(e) => setSelectedMovement(e.target.value)}
+              >
+                <option value="ALL">Tất cả</option>
+                <option value="HAS_MOVEMENT">Có biến động ({activeLedgerYear})</option>
+                <option value="TRANSFER">Điều chuyển (Đến / Đi)</option>
+                <option value="TRANSFER_IN">Mới nhận điều chuyển</option>
+                <option value="INCREASE">Tăng mới / Bổ sung SL</option>
+                <option value="DECREASE">Giảm / Thu hồi / Thanh lý</option>
+                <option value="EDIT">Chỉnh sửa thông tin</option>
+                <option value="NO_MOVEMENT">Không có biến động</option>
+              </select>
+            </div>
+            <div>
+              <label className="form-label">Loại tài sản</label>
+              <select
+                className="form-select"
+                value={selectedType}
+                onChange={(e) => setSelectedType(e.target.value)}
+              >
+                <option value="ALL">Tất cả loại</option>
+                {availableTypes.map(t => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="form-label">Năm nhập</label>
+              <select
+                className="form-select"
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+              >
+                <option value="ALL">Tất cả năm</option>
+                {availableYears.map(yr => (
+                  <option key={yr} value={yr}>Năm {yr}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -183,10 +183,15 @@ export default function DepartmentTree({ setActiveTab }) {
   const setSearchQuery = (val) => updateSharedFilter({ searchTerm: val });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
+  const rightPaneRef = React.useRef(null);
 
   const goToPage = (pageOrUpdater) => {
     setCurrentPage(pageOrUpdater);
-    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    if (rightPaneRef.current && window.innerWidth > 1024) {
+      rightPaneRef.current.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    } else {
+      window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+    }
   };
 
   const filteredDeptAssets = useMemo(() => {
@@ -436,11 +441,11 @@ export default function DepartmentTree({ setActiveTab }) {
   };
 
   return (
-    <div className="page-body">
+    <div className="page-body split-pane-page">
       <div className="page-header">
         <div>
           <h2 className="page-title">
-            <FolderTree size={26} color="#1e3a8a" />
+            <FolderTree size={24} color="var(--muji-crimson)" />
             Sơ Đồ Tổ Chức & Cây Phòng / Ban
           </h2>
           <p className="page-subtitle">
@@ -474,8 +479,8 @@ export default function DepartmentTree({ setActiveTab }) {
       <SharedFilterBar />
 
       <div className="tree-layout-grid">
-        {/* Left: List of departments */}
-        <div className="card" style={{ padding: '16px', minWidth: 0 }}>
+        {/* Left: List of departments (Independent Scroll) */}
+        <div className="card split-pane-scroll" style={{ padding: '16px', minWidth: 0 }}>
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, padding: '10px 12px',
             background: '#eff6ff', borderRadius: '8px', color: '#1e3a8a',
@@ -604,10 +609,11 @@ export default function DepartmentTree({ setActiveTab }) {
           )}
         </div>
 
-        {/* Right: Department Details & Asset List */}
+        {/* Right: Department Details & Asset List (Independent Scroll) */}
         <div
+          ref={rightPaneRef}
           key={activeDept?.id || 'empty-dept'}
-          className="pane-fade-switch"
+          className="pane-fade-switch split-pane-scroll split-pane-right"
           style={{ display: 'flex', flexDirection: 'column', gap: 20, minWidth: 0 }}
         >
           {activeDept ? (

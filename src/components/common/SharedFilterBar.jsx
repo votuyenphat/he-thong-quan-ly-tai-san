@@ -59,9 +59,9 @@ export default function SharedFilterBar({
         gap: 8,
         padding: '10px 14px',
         marginBottom: 16,
-        borderRadius: 10,
-        background: 'linear-gradient(90deg, #eff6ff 0%, #f8fafc 100%)',
-        border: '1px solid #bfdbfe',
+        borderRadius: 12,
+        background: 'var(--bg-elevated)',
+        border: '1px solid var(--border-light)',
         fontSize: '0.82rem',
         ...(style || {})
       }}
@@ -72,11 +72,11 @@ export default function SharedFilterBar({
           alignItems: 'center',
           gap: 6,
           fontWeight: 700,
-          color: '#1e3a8a',
+          color: 'var(--text-main)',
           marginRight: 4
         }}
       >
-        <Filter size={14} />
+        <Filter size={14} color="var(--muji-crimson)" />
         Đang lọc đồng bộ:
       </span>
 
@@ -91,13 +91,13 @@ export default function SharedFilterBar({
             padding: '3px 8px 3px 10px',
             borderRadius: 999,
             background: '#ffffff',
-            border: '1px solid #93c5fd',
-            color: '#1e40af',
+            border: '1px solid var(--border-light)',
+            color: 'var(--text-main)',
             fontWeight: 600,
-            boxShadow: '0 1px 2px rgba(30, 58, 138, 0.06)'
+            boxShadow: 'var(--shadow-sm)'
           }}
         >
-          <span style={{ color: '#64748b', fontWeight: 500 }}>{chip.label}:</span>
+          <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>{chip.label}:</span>
           <span style={{ fontWeight: 700 }}>{chip.value}</span>
           <button
             type="button"
@@ -111,8 +111,8 @@ export default function SharedFilterBar({
               height: 16,
               borderRadius: '50%',
               border: 'none',
-              background: '#dbeafe',
-              color: '#1e40af',
+              background: 'var(--bg-muted)',
+              color: 'var(--text-main)',
               cursor: 'pointer',
               padding: 0
             }}
@@ -130,13 +130,13 @@ export default function SharedFilterBar({
           display: 'inline-flex',
           alignItems: 'center',
           gap: 5,
-          padding: '4px 10px',
+          padding: '4px 11px',
           borderRadius: 999,
-          border: '1px solid #fecaca',
-          background: '#fee2e2',
-          color: '#b91c1c',
+          border: '1px solid rgba(166, 38, 38, 0.22)',
+          background: 'var(--danger-bg)',
+          color: 'var(--danger)',
           fontWeight: 700,
-          fontSize: '0.775rem',
+          fontSize: '0.77rem',
           cursor: 'pointer'
         }}
         title="Xóa toàn bộ bộ lọc đồng bộ trên tất cả các phần"
