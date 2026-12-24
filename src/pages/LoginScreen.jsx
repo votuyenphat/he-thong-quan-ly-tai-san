@@ -14,15 +14,7 @@ import {
 } from 'lucide-react';
 import { showToast } from '../utils/toastBus';
 import schoolLogo from '../assets/logo.png';
-import loginFormXmasBg from '../assets/login-form-xmas-bg.jpg';
-import { isChristmasLoginActive } from '../utils/seasonalTheme';
-import {
-  LoginSnowfallCanvas,
-  SantaHatDecoration,
-  EmailFestiveAccents,
-  PasswordFestiveAccents,
-  SubmitButtonSnowCap
-} from '../components/common/LoginChristmasDecor';
+import StripeDiagonalBackdrop from '../components/common/StripeDiagonalBackdrop';
 
 export default function LoginScreen() {
   const { loginWithPassword, isSyncingUsers, logoutReason, clearLogoutReason } = useAuth();
@@ -33,19 +25,6 @@ export default function LoginScreen() {
   const [errorMsg, setErrorMsg] = useState('');
   const [errorShakeKey, setErrorShakeKey] = useState(0);
   const [connectionState, setConnectionState] = useState('checking'); // 'checking' | 'cloud' | 'local'
-  const [isXmas, setIsXmas] = useState(() => isChristmasLoginActive());
-
-  useEffect(() => {
-    const syncSeasonalTheme = () => {
-      setIsXmas(isChristmasLoginActive());
-    };
-    const timer = window.setInterval(syncSeasonalTheme, 30 * 1000);
-    document.addEventListener('visibilitychange', syncSeasonalTheme);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', syncSeasonalTheme);
-    };
-  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -107,6 +86,13 @@ export default function LoginScreen() {
     }
   };
 
+  const handleForgotPassword = () => {
+    showToast('Vui lòng liên hệ Quản trị viên (Super Admin) để được cấp lại mật khẩu tài khoản nội bộ.', 'info', {
+      title: 'Khôi phục mật khẩu',
+      duration: 4200
+    });
+  };
+
   const effectiveStatus = isSyncingUsers && connectionState === 'checking' ? 'checking' : connectionState;
 
   const statusConfig = {
@@ -125,55 +111,44 @@ export default function LoginScreen() {
   }[effectiveStatus];
 
   return (
-    <div className={`stripe-landing-shell ${isXmas ? 'login-xmas-mode' : ''}`}>
-      {isXmas && <LoginSnowfallCanvas />}
+    <div className="stripe-photo-shell">
+      {/* Nền chéo Stripe 4K + đường line mảnh & hạt sáng chuyển động mượt mà */}
+      <StripeDiagonalBackdrop />
 
-      {/* Stripe Angled Mesh Backdrop */}
-      <div className="stripe-mesh-canvas" aria-hidden="true">
-        <div className="stripe-mesh-grid" />
-        <div className="stripe-mesh-orb orb-1" />
-        <div className="stripe-mesh-orb orb-2" />
-      </div>
+      <main className="stripe-photo-grid">
+        {/* Cột trái: Thông điệp trên nền xanh-tím */}
+        <section className="stripe-photo-hero">
+          <h1 className="stripe-photo-headline">
+            Quản lý hiệu quả.
+            <br />
+            Kiểm kê chính xác.
+          </h1>
+          <p className="stripe-photo-subtitle">
+            Giải pháp số hóa tài sản toàn diện cho nhà trường.
+          </p>
+        </section>
 
-      {/* Minimal Top Status Bar */}
-      <header className="stripe-topbar" style={{ justifyContent: 'flex-end' }}>
-        <div className={`login-status-pill ${statusConfig.cls}`}>
-          <span className={`login-status-dot ${statusConfig.cls}`} />
-          <span>{statusConfig.label}</span>
-        </div>
-      </header>
-
-      {/* Stripe Centered Stage: Only System Title + Elevated Auth Card */}
-      <main className="stripe-centered-stage">
-        <h1 className="stripe-centered-title stagger-item" style={{ '--stagger': 0 }}>
-          <span className="stripe-hero-gradient-text">
-            HỆ THỐNG KIỂM KÊ VÀ QUẢN LÝ TÀI SẢN
-          </span>
-        </h1>
-
-        <section
-          className="stripe-auth-card"
-          style={
-            isXmas
-              ? {
-                  backgroundImage: `linear-gradient(180deg, rgba(255,255,255,0.93) 0%, rgba(244,248,252,0.9) 100%), url(${loginFormXmasBg}), url('/login-form-xmas-bg.jpg')`
-                }
-              : undefined
-          }
-        >
-          <div style={{ textAlign: 'center', marginBottom: 18 }}>
-            <div className="login-brand-logo-wrap" style={{ width: 68, height: 68, marginBottom: 0 }}>
-              {isXmas && <SantaHatDecoration />}
+        {/* Cột phải: Thẻ đăng nhập trắng nổi phong cách Stripe (đã bỏ 'hoặc đăng nhập bằng') */}
+        <section className="stripe-photo-card">
+          <div style={{ textAlign: 'center' }}>
+            <div className="login-brand-logo-wrap" style={{ width: 84, height: 84, marginBottom: 14 }}>
               <img
                 src={schoolLogo}
                 onError={(e) => {
                   e.currentTarget.onerror = null;
                   e.currentTarget.src = '/logo.png';
                 }}
-                alt="Logo"
+                alt="Logo Trường Cao Đẳng Bách Khoa Nam Sài Gòn"
                 className="login-brand-logo"
               />
             </div>
+
+            <h2 className="stripe-photo-card-title">
+              HỆ THỐNG QUẢN LÝ VÀ KIỂM KÊ TÀI SẢN
+            </h2>
+            <p className="stripe-photo-card-subtitle">
+              Trường Cao Đẳng Bách Khoa Nam Sài Gòn
+            </p>
           </div>
 
           {!errorMsg && logoutReason === 'inactivity' && (
@@ -183,7 +158,7 @@ export default function LoginScreen() {
                 border: '1px solid rgba(154, 91, 19, 0.25)',
                 color: 'var(--warning)',
                 padding: '10px 14px',
-                borderRadius: '12px',
+                borderRadius: '10px',
                 fontSize: '0.8rem',
                 marginBottom: '16px',
                 textAlign: 'left',
@@ -208,7 +183,7 @@ export default function LoginScreen() {
                 border: '1px solid rgba(166, 38, 38, 0.24)',
                 color: 'var(--danger)',
                 padding: '10px 14px',
-                borderRadius: '12px',
+                borderRadius: '10px',
                 fontSize: '0.8rem',
                 marginBottom: '16px',
                 textAlign: 'left',
@@ -225,16 +200,15 @@ export default function LoginScreen() {
           <form onSubmit={handlePasswordLogin} style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
             <div className="login-field-group">
               <label htmlFor="login-email" className="login-field-label">
-                Email
+                Địa chỉ Email
               </label>
               <div className="login-input-wrap">
-                {isXmas && <EmailFestiveAccents />}
                 <Mail size={16} className="login-input-icon" />
                 <input
                   id="login-email"
                   type="email"
-                  className="login-input"
-                  placeholder="cntt@truong.edu.vn"
+                  className="login-input stripe-photo-input"
+                  placeholder="Email công tác (ví dụ: cntt@truong.edu.vn)..."
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -245,18 +219,26 @@ export default function LoginScreen() {
             </div>
 
             <div className="login-field-group">
-              <label htmlFor="login-password" className="login-field-label">
-                Mật khẩu
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                <label htmlFor="login-password" className="login-field-label" style={{ marginBottom: 0 }}>
+                  Mật khẩu
+                </label>
+                <button
+                  type="button"
+                  className="stripe-forgot-btn"
+                  onClick={handleForgotPassword}
+                >
+                  Quên mật khẩu?
+                </button>
+              </div>
               <div className="login-input-wrap">
-                {isXmas && <PasswordFestiveAccents />}
                 <Lock size={16} className="login-input-icon" />
                 <input
                   id="login-password"
                   type={showPassword ? 'text' : 'password'}
-                  className="login-input"
+                  className="login-input stripe-photo-input"
                   style={{ paddingRight: 42 }}
-                  placeholder="••••••••"
+                  placeholder="••••••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
@@ -273,17 +255,21 @@ export default function LoginScreen() {
               </div>
             </div>
 
-            <button type="submit" className="login-submit-btn" disabled={loading}>
-              {isXmas && <SubmitButtonSnowCap />}
+            <button type="submit" className="stripe-photo-submit-btn" disabled={loading}>
               <span>{loading ? 'Đang xác thực...' : 'Đăng Nhập'}</span>
               {!loading && <ArrowRight size={17} className="login-submit-arrow" />}
             </button>
           </form>
 
-          <div className="login-footer" style={{ marginTop: 18, paddingTop: 12 }}>
+          <div className="stripe-photo-card-footer">
             <div className="login-security-note">
-              <ShieldCheck size={14} color="#25603b" strokeWidth={2.2} />
-              <span>Bảo mật nội bộ</span>
+              <ShieldCheck size={14} color="#64748b" strokeWidth={2.1} />
+              <span>Hệ thống bảo mật xác thực phân quyền nội bộ</span>
+            </div>
+
+            <div className={`login-status-pill ${statusConfig.cls}`}>
+              <span className={`login-status-dot ${statusConfig.cls}`} />
+              <span>{statusConfig.label}</span>
             </div>
           </div>
         </section>
