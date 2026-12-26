@@ -58,7 +58,8 @@ import {
   formatDateVN,
   getTodayISO,
   extractYearFromDate,
-  matchesDepartment
+  matchesDepartment,
+  makeTrackKey
 } from '../utils/c53LedgerHelper';
 import { formatShortLocation } from '../utils/inventorySlipHelper';
 import {
@@ -1706,6 +1707,221 @@ export function AssetProvider({ children }) {
     }
     if (touchedIds.length > 0) flashAssetHighlight(touchedIds);
     return touchedIds;
+  };
+
+  /**
+   * Đổi đơn vị / Phòng-Ban quản lý cho danh sách tài sản mà KHÔNG làm thay đổi vị trí vật lý (locationPath).
+   * - c53Mode === 'normalize': Chuẩn hóa / sửa nhầm đơn vị quản lý (đồng bộ sự kiện C53 về đơn vị mới, không tạo phiếu điều chuyển, không gắn nhãn QR).
+   * - c53Mode === 'handover': Bàn giao quản lý giữa 2 đơn vị từ năm hiện hành (giữ lịch sử C53 năm trước của đơn vị cũ, ghi TRANSFER_OUT / TRANSFER_IN với noteText trống).
+   */
+  const reassignAssetsDepartment = ({
+    assetIds = [],
+    toDepartmentId = '',
+    toDepartmentName = '',
+    c53Mode = 'normalize',
+    updateResponsible = true,
+    updateCurrentUser = false,
+    customCurrentUser = '',
+    updateDate = '',
+    note = '',
+    scopeLabel = ''
+  } = {}) => {
+    if (!isSuperAdmin) {
+      showToast('Chỉ tài khoản Super Admin mới có quyền đổi đơn vị quản lý hàng loạt.', 'warning', { title: 'Không đủ quyền' });
+      return null;
+    }
+
+    const targetDeptObj = departments.find(
+      d => d.id === toDepartmentId || cleanText(d.name).toLowerCase() === cleanText(toDepartmentName).toLowerCase()
+    );
+    const resolvedDeptId = targetDeptObj?.id || cleanText(toDepartmentId);
+    const resolvedDeptName = targetDeptObj?.name || cleanText(toDepartmentName);
+    if (!resolvedDeptId && !resolvedDeptName) return null;
+
+    const idSet = new Set(assetIds || []);
+    const targetMatchObj = { id: resolvedDeptId, name: resolvedDeptName };
+    const affectedAssets = assets.filter(
+      a => a && idSet.has(a.id) && !matchesDepartment(a.departmentId, a.departmentName, targetMatchObj)
+    );
+
+    if (affectedAssets.length === 0) {
+      showToast(`Các tài sản được chọn hiện đều thuộc "${resolvedDeptName}"`, 'info', { title: 'Không có thay đổi' });
+      return { updatedCount: 0 };
+    }
+
+    const effDate = cleanText(updateDate) || getTodayISO();
+    const evYear = resolveC53EventYear(effDate);
+    const actor = currentUser ? currentUser.name : 'Super Admin';
+    const targetManager = cleanText(targetDeptObj?.manager);
+    const cleanNote = cleanText(note);
+    const baseTs = Date.now();
+    const isHandover = c53Mode === 'handover';
+
+    const affectedMap = new Map();
+    const affectedByTrackKey = new Map();
+    const handoverEvents = [];
+    const touchedIds = [];
+
+    affectedAssets.forEach((a, idx) => {
+      const oldDeptId = a.departmentId || '';
+      const oldDeptName = cleanText(a.departmentName) || 'Chưa gán đơn vị';
+      const oldPlacementId = a.placementId || a.id;
+      const oldTrackKey = makeTrackKey(a);
+      const qty = Math.max(1, Number(a.quantity) || 1);
+      const nextResp = updateResponsible && targetManager ? targetManager : a.responsiblePerson;
+      const nextUser = updateCurrentUser
+        ? (cleanText(customCurrentUser) || targetManager || a.currentUser)
+        : a.currentUser;
+      const newPlacementId = isHandover
+        ? `pl-${baseTs + idx * 2}-ho-${Math.random().toString(36).slice(2, 5)}`
+        : oldPlacementId;
+
+      const updatedAsset = sanitizeAsset({
+        ...a,
+        placementId: newPlacementId,
+        departmentId: resolvedDeptId || a.departmentId,
+        departmentName: resolvedDeptName || a.departmentName,
+        responsiblePerson: nextResp,
+        currentUser: nextUser,
+        ...(isHandover ? { lastUpdatedDate: effDate } : {}),
+        history: [
+          {
+            id: `h-${baseTs + idx * 2}-dept`,
+            date: effDate,
+            action: isHandover ? 'Bàn giao đơn vị quản lý' : 'Đổi đơn vị quản lý',
+            actor,
+            detail: `${isHandover ? 'Bàn giao' : 'Chuẩn hóa'} đơn vị quản lý từ [${oldDeptName}] sang [${resolvedDeptName}] (giữ nguyên vị trí: ${cleanText(a.locationPath) || '---'})${cleanNote ? ` • ${cleanNote}` : ''}`
+          },
+          ...(a.history || [])
+        ]
+      });
+
+      const info = {
+        oldAsset: a,
+        oldDeptObj: { id: oldDeptId, name: oldDeptName },
+        oldTrackKey,
+        updatedAsset
+      };
+      affectedMap.set(a.id, info);
+      if (oldTrackKey && oldTrackKey !== 'unknown') {
+        affectedByTrackKey.set(oldTrackKey, info);
+      }
+      touchedIds.push(a.id);
+
+      if (isHandover) {
+        handoverEvents.push(
+          {
+            id: `ev-${baseTs + idx * 2}-ho-out`,
+            date: effDate,
+            year: evYear,
+            type: 'TRANSFER_OUT',
+            assetId: a.id,
+            placementId: oldPlacementId,
+            assetSnapshot: buildC53AssetSnapshot(a),
+            prevAssetSnapshot: buildC53AssetSnapshot(a),
+            departmentId: oldDeptId,
+            departmentName: oldDeptName,
+            locationPath: a.locationPath,
+            toDepartmentId: resolvedDeptId,
+            toDepartmentName: resolvedDeptName,
+            toLocation: a.locationPath,
+            deltaQty: -qty,
+            prevQty: qty,
+            newQty: 0,
+            reasonType: 'Bàn giao quản lý',
+            noteText: '',
+            actor,
+            createdAt: baseTs + idx * 2
+          },
+          {
+            id: `ev-${baseTs + idx * 2}-ho-in`,
+            date: effDate,
+            year: evYear,
+            type: 'TRANSFER_IN',
+            assetId: updatedAsset.id,
+            placementId: newPlacementId,
+            assetSnapshot: buildC53AssetSnapshot({ ...updatedAsset, notes: '' }),
+            departmentId: resolvedDeptId,
+            departmentName: resolvedDeptName,
+            locationPath: updatedAsset.locationPath,
+            fromDepartmentId: oldDeptId,
+            fromDepartmentName: oldDeptName,
+            fromLocation: a.locationPath,
+            deltaQty: qty,
+            prevQty: 0,
+            newQty: qty,
+            reasonType: 'Nhận bàn giao quản lý',
+            noteText: '',
+            actor,
+            createdAt: baseTs + idx * 2 + 1
+          }
+        );
+      }
+    });
+
+    setAssets(prev => prev.map(a => {
+      const info = affectedMap.get(a.id);
+      return info ? info.updatedAsset : a;
+    }));
+
+    if (isHandover) {
+      if (handoverEvents.length > 0) {
+        setC53Events(prev => [...prev, ...handoverEvents]);
+      }
+    } else {
+      setC53Events(prev => {
+        let changed = false;
+        const next = prev.map(ev => {
+          if (!ev) return ev;
+          const evTrack = makeTrackKey(ev);
+          const info =
+            (evTrack && affectedByTrackKey.get(evTrack)) ||
+            (ev.assetId ? affectedMap.get(ev.assetId) : null);
+          if (!info) return ev;
+
+          const { oldDeptObj, oldTrackKey } = info;
+          const isSameTrack = Boolean(oldTrackKey && evTrack === oldTrackKey);
+          const isOldDeptEvent = matchesDepartment(ev.departmentId, ev.departmentName, oldDeptObj);
+
+          if (ev.type !== 'TRANSFER_OUT' && (isSameTrack || isOldDeptEvent)) {
+            changed = true;
+            return {
+              ...ev,
+              departmentId: resolvedDeptId || ev.departmentId,
+              departmentName: resolvedDeptName || ev.departmentName
+            };
+          }
+          if (ev.type === 'TRANSFER_OUT' && matchesDepartment(ev.toDepartmentId, ev.toDepartmentName, oldDeptObj)) {
+            changed = true;
+            return {
+              ...ev,
+              toDepartmentId: resolvedDeptId || ev.toDepartmentId,
+              toDepartmentName: resolvedDeptName || ev.toDepartmentName
+            };
+          }
+          return ev;
+        });
+        return changed ? next : prev;
+      });
+    }
+
+    if (touchedIds.length > 0) flashAssetHighlight(touchedIds);
+
+    const uniqueSourceDepts = Array.from(
+      new Set(affectedAssets.map(a => cleanText(a.departmentName) || 'Chưa gán').filter(Boolean))
+    );
+    showToast(
+      `Đã đổi đơn vị quản lý cho ${affectedAssets.length} tài sản sang "${resolvedDeptName}" (giữ nguyên vị trí)`,
+      'success',
+      { title: 'Đổi đơn vị quản lý thành công' }
+    );
+    addAuditLog(
+      isHandover ? 'Bàn giao đơn vị quản lý' : 'Đổi đơn vị quản lý',
+      resolvedDeptName,
+      `Cập nhật ${affectedAssets.length} TS${scopeLabel ? ` tại [${scopeLabel}]` : ''} từ [${uniqueSourceDepts.join(', ')}] -> [${resolvedDeptName}] • Chế độ C53: ${isHandover ? `Bàn giao năm ${evYear}` : 'Chuẩn hóa đồng bộ'}${cleanNote ? ` • Ghi chú: ${cleanNote}` : ''}`
+    );
+
+    return { updatedCount: affectedAssets.length, touchedIds };
   };
 
   const executeApprovedRecallBatch = (rawItems, meta, baseAssetsOpt = null) => {
@@ -4220,6 +4436,7 @@ export function AssetProvider({ children }) {
       deleteC53ArchivedSnapshot,
       clearC53ArchivedSnapshots,
       applyAssetMovement,
+      reassignAssetsDepartment,
       trash,
       restoreTrashEntry,
       restoreTrashAsset,

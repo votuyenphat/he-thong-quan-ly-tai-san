@@ -9,6 +9,7 @@ import { ConditionBadge, StatusBadge } from '../components/common/Badge';
 import AssetDetailModal from './AssetDetailModal';
 import QRModal from '../components/common/QRModal';
 import TransferCreateModal from '../components/common/TransferCreateModal';
+import ReassignDepartmentModal from '../components/common/ReassignDepartmentModal';
 import {
   cleanText,
   canonicalStatus,
@@ -21,7 +22,7 @@ import SharedFilterBar from '../components/common/SharedFilterBar';
 import { matchesSharedAssetFilter } from '../utils/sharedFilterHelper';
 
 import {
-  MapPin, Building,
+  MapPin, Building, Building2,
   ChevronRight, Boxes,
   Plus, Edit2, Trash2, Save, X, AlertTriangle,
   RefreshCw, Search, CheckCircle, Check,
@@ -869,6 +870,7 @@ export default function LocationTree() {
   const [detailAsset, setDetailAsset] = useState(null);
   const [qrAsset, setQrAsset] = useState(null);
   const [isBulkTransferOpen, setIsBulkTransferOpen] = useState(false);
+  const [isReassignDeptOpen, setIsReassignDeptOpen] = useState(false);
 
   const expandAll = useCallback(() => {
     const all = {};
@@ -1286,6 +1288,11 @@ export default function LocationTree() {
       a => isAssetActiveInCatalog(a) && (permissions?.isSuperAdmin || isOwnDeptAsset(a))
     );
   }, [filteredAssets, permissions?.canProposeTransfer, permissions?.isSuperAdmin, isOwnDeptAsset]);
+
+  const reassignableLocationAssets = useMemo(() => {
+    if (!permissions?.isSuperAdmin) return EMPTY_ASSETS;
+    return filteredAssets.filter(isAssetActiveInCatalog);
+  }, [filteredAssets, permissions?.isSuperAdmin]);
 
   // Export current location assets to Excel (phòng/ban chỉ xuất tài sản thuộc phòng được phân quyền)
   const handleExportLocationExcel = () => {
@@ -1707,6 +1714,28 @@ export default function LocationTree() {
                       >
                         <Download size={14} />
                         {permissions?.isSuperAdmin ? 'Xuất Excel' : `Xuất Excel phòng (${exportableLocationAssets.length})`}
+                      </button>
+                    )}
+
+                    {/* Bulk reassign managing department while preserving physical location */}
+                    {permissions?.isSuperAdmin && reassignableLocationAssets.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{
+                          height: 32,
+                          padding: '0 10px',
+                          fontSize: '0.8rem',
+                          background: '#ecfdf5',
+                          color: '#065f46',
+                          borderColor: '#6ee7b7',
+                          fontWeight: 700
+                        }}
+                        onClick={() => setIsReassignDeptOpen(true)}
+                        title={`Đổi đơn vị quản lý cho ${reassignableLocationAssets.length} tài sản tại vị trí này (giữ nguyên vị trí phòng)`}
+                      >
+                        <Building2 size={14} />
+                        Đổi đơn vị quản lý ({reassignableLocationAssets.length})
                       </button>
                     )}
 
@@ -2243,6 +2272,17 @@ export default function LocationTree() {
           onClose={() => setIsBulkTransferOpen(false)}
           initialAssets={transferableLocationAssets}
           modalTitle={`Điều Chuyển Hàng Loạt (${transferableLocationAssets.length} tài sản)`}
+        />
+      )}
+
+      {/* Bulk Reassign Managing Department Modal */}
+      {permissions?.isSuperAdmin && (
+        <ReassignDepartmentModal
+          isOpen={isReassignDeptOpen}
+          onClose={() => setIsReassignDeptOpen(false)}
+          targetAssets={reassignableLocationAssets}
+          scopeLabel={selectedLocation?.fullPath || 'Vị trí đang chọn'}
+          modalTitle={`Đổi Đơn Vị Quản Lý (${reassignableLocationAssets.length} tài sản)`}
         />
       )}
     </div>

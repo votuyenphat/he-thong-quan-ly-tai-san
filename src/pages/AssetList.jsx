@@ -12,6 +12,7 @@ import AssetChangeModal from './AssetChangeModal';
 import LocationTreeSelector from '../components/common/LocationTreeSelector';
 import Modal from '../components/common/Modal';
 import TransferCreateModal from '../components/common/TransferCreateModal';
+import ReassignDepartmentModal from '../components/common/ReassignDepartmentModal';
 import { exportToExcel } from '../utils/exportExcel';
 import {
   isAssetActiveInCatalog,
@@ -167,6 +168,8 @@ export default function AssetList({ setActiveTab }) {
   const [selectedTransferIds, setSelectedTransferIds] = useState(() => new Set());
   const [isBulkTransferOpen, setIsBulkTransferOpen] = useState(false);
   const [bulkTransferAssets, setBulkTransferAssets] = useState([]);
+  const [isReassignDeptOpen, setIsReassignDeptOpen] = useState(false);
+  const [reassignDeptAssets, setReassignDeptAssets] = useState([]);
 
   // Delete confirmation with reason & updateDate state
   const [deleteConfirm, setDeleteConfirm] = useState(null);
@@ -529,6 +532,24 @@ export default function AssetList({ setActiveTab }) {
     setIsBulkTransferOpen(true);
   };
 
+  const handleOpenReassignDept = () => {
+    if (!permissions?.isSuperAdmin) return;
+    if (selectedTransferAssets.length > 0) {
+      setReassignDeptAssets(selectedTransferAssets);
+      setIsReassignDeptOpen(true);
+      return;
+    }
+    if (transferableFilteredAssets.length === 0) return;
+    if (!hasActiveFilters && transferableFilteredAssets.length > 200) {
+      const ok = window.confirm(
+        `Bạn chưa bật bộ lọc nên đang chọn toàn bộ ${transferableFilteredAssets.length} tài sản hoạt động.\n\nBạn có muốn tiếp tục đổi đơn vị quản lý cho toàn bộ danh sách này không?`
+      );
+      if (!ok) return;
+    }
+    setReassignDeptAssets(transferableFilteredAssets);
+    setIsReassignDeptOpen(true);
+  };
+
   // Export to Excel (cleaned of model, serial, supplier, invoice, etc.)
   const handleExportExcel = () => {
     const exportData = filteredAssets.map((a, idx) => {
@@ -761,6 +782,29 @@ export default function AssetList({ setActiveTab }) {
             <button className="btn btn-secondary" onClick={handleExportExcel}>
               <FileSpreadsheet size={16} color="var(--success)" />
               Xuất Excel ({filteredAssets.length} mã)
+            </button>
+          )}
+          {permissions?.isSuperAdmin && transferableFilteredAssets.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleOpenReassignDept}
+              style={{
+                borderColor: '#6ee7b7',
+                background: '#ecfdf5',
+                color: '#065f46',
+                fontWeight: 700
+              }}
+              title={
+                selectedTransferAssets.length > 0
+                  ? `Đổi đơn vị quản lý cho ${selectedTransferAssets.length} tài sản đã tích chọn (giữ nguyên vị trí)`
+                  : `Đổi đơn vị quản lý cho ${transferableFilteredAssets.length} tài sản đang khớp bộ lọc (giữ nguyên vị trí)`
+              }
+            >
+              <Building size={16} />
+              {selectedTransferAssets.length > 0
+                ? `Đổi đơn vị QL (${selectedTransferAssets.length})`
+                : `Đổi đơn vị QL (${transferableFilteredAssets.length})`}
             </button>
           )}
           {canBulkTransfer && transferableFilteredAssets.length > 0 && (
@@ -1077,6 +1121,22 @@ export default function AssetList({ setActiveTab }) {
             >
               Bỏ chọn
             </button>
+            {permissions?.isSuperAdmin && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleOpenReassignDept}
+                style={{
+                  borderColor: '#6ee7b7',
+                  background: '#ecfdf5',
+                  color: '#065f46',
+                  fontWeight: 700
+                }}
+              >
+                <Building size={14} />
+                Đổi đơn vị quản lý ({selectedTransferAssets.length})
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-sm"
@@ -1725,6 +1785,25 @@ export default function AssetList({ setActiveTab }) {
           onSubmitted={() => {
             setSelectedTransferIds(new Set());
             setBulkTransferAssets([]);
+          }}
+        />
+      )}
+
+      {/* Bulk Reassign Managing Department Modal */}
+      {permissions?.isSuperAdmin && (
+        <ReassignDepartmentModal
+          isOpen={isReassignDeptOpen}
+          onClose={() => setIsReassignDeptOpen(false)}
+          targetAssets={reassignDeptAssets}
+          scopeLabel={
+            selectedLocation !== 'ALL'
+              ? selectedLocation
+              : (selectedDept !== 'ALL' ? `Đơn vị: ${selectedDept}` : `${reassignDeptAssets.length} tài sản đang lọc`)
+          }
+          modalTitle={`Đổi Đơn Vị Quản Lý (${reassignDeptAssets.length} tài sản)`}
+          onCompleted={() => {
+            setSelectedTransferIds(new Set());
+            setReassignDeptAssets([]);
           }}
         />
       )}
