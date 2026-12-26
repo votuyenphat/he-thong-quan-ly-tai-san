@@ -7,12 +7,14 @@ import {
   canonicalCondition,
   canonicalAssetCategory,
   isFrequentlyTransferredCategory,
+  removeVietnameseDiacritics,
   UNCLASSIFIED_CATEGORY_LABEL
 } from './normalize.js';
 import {
   isAssetAtLocation,
   isUnassignedLocationPath,
-  parseLocationParts
+  parseLocationParts,
+  normalizeLocationPath
 } from './locationTreeHelper.js';
 import {
   isAssetActiveInCatalog,
@@ -629,4 +631,100 @@ export function getActiveSharedFilterChips(filters = {}, activeLedgerYear = new 
   }
 
   return chips;
+}
+
+const VI_NUMERIC_COLLATOR = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
+
+export function getCampusSortRank(campusName = '') {
+  const lower = removeVietnameseDiacritics(cleanText(campusName)).toLowerCase();
+  if (!lower) return 99;
+  if (lower.includes('co so chinh') || lower.includes('tru so chinh') || /^co so 1(\b|$)/.test(lower)) return 0;
+  if (lower.startsWith('co so') || lower.startsWith('phan hieu')) return 1;
+  return 2;
+}
+
+/**
+ * Nhóm danh sách phòng/vị trí theo từng Cơ sở và sắp xếp theo thứ tự Cơ sở (Cơ sở chính -> Cơ sở 2, 3, 4...)
+ */
+export function groupRoomsByCampus(rooms = []) {
+  const groupMap = new Map();
+
+  (rooms || []).forEach(room => {
+    if (!room) return;
+    const isStandaloneWh =
+      room.value === 'WAREHOUSE_UNASSIGNED' ||
+      (room.isKhoOption && parseLocationParts(room.fullPath).length <= 1);
+
+    const parts = parseLocationParts(room.fullPath || room.leafName || '');
+    const campusLabel = isStandaloneWh
+      ? 'KHO QUẢN LÝ'
+      : (cleanText(room.campusName) || parts[0] || 'Khu vực khác');
+    const groupKey = isStandaloneWh ? '__WAREHOUSE__' : campusLabel.toLowerCase();
+
+    if (!groupMap.has(groupKey)) {
+      groupMap.set(groupKey, {
+        key: groupKey,
+        campus: campusLabel,
+        campusValue: isStandaloneWh ? '' : normalizeLocationPath(campusLabel),
+        isWarehouseGroup: isStandaloneWh,
+        items: [],
+        totalCount: 0,
+        hasSubRooms: false
+      });
+    }
+
+    const grp = groupMap.get(groupKey);
+    grp.items.push(room);
+    grp.totalCount += Number(room.count) || 0;
+    if (!isStandaloneWh && parts.length > 1) {
+      grp.hasSubRooms = true;
+    }
+  });
+
+  const groups = Array.from(groupMap.values()).map(grp => {
+    // Khử trùng tên lá nếu trong cùng 1 cơ sở có 2 khu/tòa có cùng tên phòng
+    const leafCounts = new Map();
+    grp.items.forEach(item => {
+      const leaf = cleanText(item.leafName || item.label || '').toLowerCase();
+      if (leaf) leafCounts.set(leaf, (leafCounts.get(leaf) || 0) + 1);
+    });
+
+    const formattedItems = grp.items.map(item => {
+      const leaf = cleanText(item.leafName || item.label || item.fullPath);
+      const leafLower = leaf.toLowerCase();
+      const parts = parseLocationParts(item.fullPath || '');
+      let displayLabel = leaf;
+      if ((leafCounts.get(leafLower) || 0) > 1 && parts.length >= 3) {
+        displayLabel = `${leaf} (${parts[1]})`;
+      } else if ((leafCounts.get(leafLower) || 0) > 1 && parts.length === 2) {
+        displayLabel = `${leaf} (${parts[0]})`;
+      }
+      return {
+        ...item,
+        displayLabel
+      };
+    });
+
+    formattedItems.sort((a, b) => {
+      const aKho = Boolean(a.isKhoOption || a.isKho);
+      const bKho = Boolean(b.isKhoOption || b.isKho);
+      if (aKho !== bKho) return aKho ? -1 : 1;
+      return VI_NUMERIC_COLLATOR.compare(a.displayLabel, b.displayLabel);
+    });
+
+    return {
+      ...grp,
+      items: formattedItems
+    };
+  });
+
+  groups.sort((a, b) => {
+    if (a.isWarehouseGroup !== b.isWarehouseGroup) return a.isWarehouseGroup ? -1 : 1;
+    const rankA = getCampusSortRank(a.campus);
+    const rankB = getCampusSortRank(b.campus);
+    if (rankA !== rankB) return rankA - rankB;
+    return VI_NUMERIC_COLLATOR.compare(a.campus, b.campus);
+  });
+
+  return groups;
 }

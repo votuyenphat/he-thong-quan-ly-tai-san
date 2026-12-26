@@ -18,7 +18,8 @@ import {
 import {
   hasActiveSharedAssetFilters,
   matchesC53RowFilter,
-  findMatchingDepartment
+  findMatchingDepartment,
+  groupRoomsByCampus
 } from '../utils/sharedFilterHelper';
 import {
   parseLocationParts,
@@ -405,7 +406,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
       const isKho = isWhRow || /^kho(\s|$|-|\()/i.test(removeVietnameseDiacritics(cleanText(leaf)).toLowerCase());
       const existing = roomMap.get(normPath);
       if (existing) existing.count += 1;
-      else roomMap.set(normPath, { value: normPath, label: displayLabel, fullPath, isKho, count: 1 });
+      else roomMap.set(normPath, { value: normPath, label: displayLabel, leafName: leaf, campusName: campus, fullPath, isKho, count: 1 });
     });
     const list = Array.from(roomMap.values()).sort((a, b) => {
       if (Boolean(a.isKho) !== Boolean(b.isKho)) return a.isKho ? -1 : 1;
@@ -413,6 +414,11 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     });
     return { rooms: list, unassignedCount };
   }, [baseFormResult.flatRows, baseFormResult.personalRows, assetByIdMap]);
+
+  const c53CampusGroups = useMemo(
+    () => groupRoomsByCampus(c53RoomOptions.rooms),
+    [c53RoomOptions.rooms]
+  );
 
   const hasSubAttributeFilters = useMemo(() => {
     return hasActiveSharedAssetFilters({ ...sharedFilters, dept: 'ALL' });
@@ -1033,7 +1039,8 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               const hasRoomOpt =
                 normLoc === 'ALL' ||
                 normLoc === 'UNASSIGNED' ||
-                c53RoomOptions.rooms.some(r => r.value === normLoc);
+                c53RoomOptions.rooms.some(r => r.value === normLoc) ||
+                c53CampusGroups.some(g => g.hasSubRooms && g.campusValue === normLoc);
               return (
                 <select
                   className="form-select"
@@ -1051,10 +1058,22 @@ export default function InventoryFormC53Page({ setActiveTab }) {
                       Khu vực: {normLoc === 'WAREHOUSE' || normLoc === 'WAREHOUSE_UNASSIGNED' ? 'Kho' : curLoc}
                     </option>
                   )}
-                  {c53RoomOptions.rooms.map(r => (
-                    <option key={r.value} value={r.value} title={r.fullPath}>
-                      {r.isKho ? `📦 ${r.label}` : r.label} ({r.count})
-                    </option>
+                  {c53CampusGroups.map(group => (
+                    <optgroup
+                      key={group.key}
+                      label={group.isWarehouseGroup ? '📦 KHO QUẢN LÝ' : `📍 ${group.campus.toUpperCase()}`}
+                    >
+                      {!group.isWarehouseGroup && group.hasSubRooms && (
+                        <option value={group.campusValue}>
+                          📍 Tất cả vị trí tại {group.campus} ({group.totalCount})
+                        </option>
+                      )}
+                      {group.items.map(r => (
+                        <option key={r.value} value={r.value} title={r.fullPath}>
+                          {r.isKho ? `📦 ${r.displayLabel}` : r.displayLabel} ({r.count})
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                   {c53RoomOptions.unassignedCount > 0 && (
                     <option value="UNASSIGNED">Chưa phân bổ vị trí ({c53RoomOptions.unassignedCount})</option>

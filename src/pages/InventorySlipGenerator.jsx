@@ -12,7 +12,8 @@ import { normalizeLocationPath, parseLocationParts } from '../utils/locationTree
 import {
   hasActiveSharedAssetFilters,
   matchesSharedAssetFilter,
-  findMatchingDepartment
+  findMatchingDepartment,
+  groupRoomsByCampus
 } from '../utils/sharedFilterHelper';
 import {
   SCHOOL_HEADER_TITLE,
@@ -456,6 +457,21 @@ export default function InventorySlipGenerator() {
     return Array.from(locMap.values());
   }, [attributeFilteredAssets, parsedScope, exclusionConfig]);
 
+  const scopeLocationCampusGroups = useMemo(() => {
+    const rooms = scopeLocations.map(loc => {
+      const parts = parseLocationParts(loc.fullPath);
+      return {
+        value: loc.fullPath,
+        fullPath: loc.fullPath,
+        leafName: parts[parts.length - 1] || loc.shortLabel || loc.fullPath,
+        campusName: parts[0] || '',
+        shortLabel: loc.shortLabel,
+        count: loc.slipCount
+      };
+    });
+    return groupRoomsByCampus(rooms);
+  }, [scopeLocations]);
+
   // Giá trị Vị trí / Phòng hiệu lực được đồng bộ từ sharedFilters.location
   const selectedLocationPath = useMemo(() => {
     const sharedLoc = sharedFilters?.location || 'ALL';
@@ -467,7 +483,7 @@ export default function InventorySlipGenerator() {
     const matched = scopeLocations.find(
       loc => normalizeLocationPath(loc.fullPath) === normShared
     );
-    return matched ? matched.fullPath : sharedLoc;
+    return matched ? matched.fullPath : normShared;
   }, [sharedFilters?.location, scopeLocations]);
 
   // Tự động sinh toàn bộ danh sách phiếu kiểm kê + mã QR bên phải (đã lọc bỏ các tài sản không in tem)
@@ -979,7 +995,8 @@ export default function InventorySlipGenerator() {
                   selectedLocationPath !== 'UNASSIGNED' &&
                   selectedLocationPath !== 'WAREHOUSE' &&
                   selectedLocationPath !== 'WAREHOUSE_UNASSIGNED' &&
-                  !scopeLocations.some(loc => loc.fullPath === selectedLocationPath) && (
+                  !scopeLocations.some(loc => loc.fullPath === selectedLocationPath) &&
+                  !scopeLocationCampusGroups.some(g => g.hasSubRooms && g.campusValue === selectedLocationPath) && (
                     <option value={selectedLocationPath}>
                       Khu vực: {selectedLocationPath}
                     </option>
@@ -990,10 +1007,22 @@ export default function InventorySlipGenerator() {
                 {selectedLocationPath === 'UNASSIGNED' && (
                   <option value="UNASSIGNED">Chưa phân bổ vị trí</option>
                 )}
-                {scopeLocations.map((loc, idx) => (
-                  <option key={idx} value={loc.fullPath}>
-                    Phòng / Vị trí: {loc.shortLabel} ({loc.slipCount} phiếu)
-                  </option>
+                {scopeLocationCampusGroups.map(group => (
+                  <optgroup
+                    key={group.key}
+                    label={group.isWarehouseGroup ? '📦 KHO QUẢN LÝ' : `📍 ${group.campus.toUpperCase()}`}
+                  >
+                    {!group.isWarehouseGroup && group.hasSubRooms && (
+                      <option value={group.campusValue}>
+                        📍 Tất cả phòng tại {group.campus} ({group.totalCount} phiếu)
+                      </option>
+                    )}
+                    {group.items.map(loc => (
+                      <option key={loc.value} value={loc.value} title={loc.fullPath}>
+                        {loc.displayLabel} ({loc.count} phiếu)
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>

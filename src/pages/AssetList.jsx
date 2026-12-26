@@ -33,7 +33,8 @@ import {
   matchesDepartmentFilter,
   matchesLocationAndCampusFilter,
   matchesSharedAssetFilter,
-  findMatchingDepartment
+  findMatchingDepartment,
+  groupRoomsByCampus
 } from '../utils/sharedFilterHelper';
 import {
   Search,
@@ -340,6 +341,11 @@ export default function AssetList({ setActiveTab }) {
 
     return { roomOptions: list, unassignedRoomCount: unassignedCount };
   }, [deptScopedAssetsForRooms, isQttbSelected]);
+
+  const availableCampusGroups = useMemo(
+    () => groupRoomsByCampus(availableRoomOptions),
+    [availableRoomOptions]
+  );
 
   const handleDeptFilterChange = (nextDept) => {
     updateSharedFilter({
@@ -869,14 +875,15 @@ export default function AssetList({ setActiveTab }) {
                 const hasExactRoomOption =
                   normLocValue === 'ALL' ||
                   normLocValue === 'UNASSIGNED' ||
-                  availableRoomOptions.some(r => r.value === normLocValue);
+                  availableRoomOptions.some(r => r.value === normLocValue) ||
+                  availableCampusGroups.some(g => g.hasSubRooms && g.campusValue === normLocValue);
 
                 return (
                   <select
                     className="airbnb-pill-select"
                     value={normLocValue}
                     onChange={(e) => handleLocationFilterChange(e.target.value)}
-                    title="Lọc theo phòng thuộc đơn vị đang chọn"
+                    title="Lọc theo phòng thuộc đơn vị đang chọn (chia theo Cơ sở)"
                   >
                     <option value="ALL">Mọi vị trí / phòng</option>
                     {!hasExactRoomOption && normLocValue && (
@@ -884,10 +891,22 @@ export default function AssetList({ setActiveTab }) {
                         Khu vực: {normLocValue === 'WAREHOUSE' || normLocValue === 'WAREHOUSE_UNASSIGNED' ? 'Kho' : selectedLocation}
                       </option>
                     )}
-                    {availableRoomOptions.map(room => (
-                      <option key={room.value} value={room.value} title={room.fullPath}>
-                        {room.isKhoOption ? `📦 ${room.label}` : room.label} ({room.count})
-                      </option>
+                    {availableCampusGroups.map(group => (
+                      <optgroup
+                        key={group.key}
+                        label={group.isWarehouseGroup ? '📦 KHO QUẢN LÝ' : `📍 ${group.campus.toUpperCase()}`}
+                      >
+                        {!group.isWarehouseGroup && group.hasSubRooms && (
+                          <option value={group.campusValue}>
+                            📍 Tất cả vị trí tại {group.campus} ({group.totalCount})
+                          </option>
+                        )}
+                        {group.items.map(room => (
+                          <option key={room.value} value={room.value} title={room.fullPath}>
+                            {room.isKhoOption ? `📦 ${room.displayLabel}` : room.displayLabel} ({room.count})
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                     {unassignedRoomCount > 0 && (
                       <option value="UNASSIGNED">Chưa phân bổ ({unassignedRoomCount})</option>

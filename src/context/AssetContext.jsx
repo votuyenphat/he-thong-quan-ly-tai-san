@@ -1450,7 +1450,8 @@ export function AssetProvider({ children }) {
       receiver,
       reason,
       updateDate,
-      actorName
+      actorName,
+      skipC53Note = false
     } = meta;
 
     const effDate = cleanText(updateDate) || getTodayISO();
@@ -1493,6 +1494,8 @@ export function AssetProvider({ children }) {
 
       const outNote = `Điều chuyển ${moveQty} ${unit} đến ${toDisplay} (${dateVN})${reasonSuffix}`;
       const inNote = `Nhận điều chuyển ${moveQty} ${unit} từ ${fromDisplay} (${dateVN})${reasonSuffix}`;
+      const c53OutNote = skipC53Note ? '' : outNote;
+      const c53InNote = skipC53Note ? '' : inNote;
 
       const transferOriginObj = {
         fromAssetId: src.id,
@@ -1562,7 +1565,7 @@ export function AssetProvider({ children }) {
             prevQty: oldQty,
             newQty: 0,
             reasonType: 'Điều chuyển',
-            noteText: outNote,
+            noteText: c53OutNote,
             actor,
             createdAt: baseTs
           },
@@ -1585,7 +1588,7 @@ export function AssetProvider({ children }) {
             prevQty: 0,
             newQty: moveQty,
             reasonType: 'Nhận điều chuyển',
-            noteText: inNote,
+            noteText: c53InNote,
             actor,
             createdAt: baseTs + 1
           }
@@ -1666,7 +1669,7 @@ export function AssetProvider({ children }) {
             prevQty: oldQty,
             newQty: remainQty,
             reasonType: 'Điều chuyển',
-            noteText: outNote,
+            noteText: c53OutNote,
             actor,
             createdAt: baseTs
           },
@@ -1689,7 +1692,7 @@ export function AssetProvider({ children }) {
             prevQty: 0,
             newQty: moveQty,
             reasonType: 'Nhận điều chuyển',
-            noteText: inNote,
+            noteText: c53InNote,
             actor,
             createdAt: baseTs + 1
           }
@@ -2634,7 +2637,8 @@ export function AssetProvider({ children }) {
         receiver: newTransfer.receiver,
         reason: newTransfer.reason,
         updateDate: effDate,
-        actorName: currentUser ? currentUser.name : 'Super Admin'
+        actorName: currentUser ? currentUser.name : 'Super Admin',
+        skipC53Note: true
       });
 
       showToast(`Đã điều chuyển ngay theo phiếu ${newTransfer.code} & đồng bộ Form C53-HD`, 'success', { title: 'Điều chuyển thành công' });
@@ -2690,7 +2694,8 @@ export function AssetProvider({ children }) {
       receiver: targetTransfer.receiver,
       reason: targetTransfer.reason,
       updateDate: effDate,
-      actorName: currentUser ? currentUser.name : 'Ban Giám hiệu'
+      actorName: currentUser ? currentUser.name : 'Ban Giám hiệu',
+      skipC53Note: true
     });
 
     showToast(`Đã phê duyệt phiếu ${targetTransfer.code} & đồng bộ Form C53-HD`, 'success', { title: 'Phê duyệt điều chuyển' });
