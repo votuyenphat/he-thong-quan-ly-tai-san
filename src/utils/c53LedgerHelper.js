@@ -762,15 +762,15 @@ export function buildC53PrintableHtml({
       <table class="c53-grid-table" style="width: 100%; border-collapse: collapse; font-size: 10pt;">
         <thead>
           <tr>
-            <th rowspan="2" style="width: 32px;">STT</th>
-            <th rowspan="2" style="min-width: 150px;">DANH MỤC TÀI SẢN</th>
-            <th rowspan="2" style="width: 52px;">NĂM<br/>SỬ<br/>DỤNG</th>
-            <th rowspan="2" style="width: 72px;">MÃ SỐ<br/>TSCĐ</th>
-            <th rowspan="2" style="width: 42px;">ĐVT</th>
+            <th rowspan="2" style="width: 34px;">STT</th>
+            <th rowspan="2" style="min-width: 210px;">DANH MỤC TÀI SẢN</th>
+            <th rowspan="2" style="width: 54px;">NĂM<br/>SỬ<br/>DỤNG</th>
+            <th rowspan="2" style="width: 78px;">MÃ SỐ<br/>TSCĐ</th>
+            <th rowspan="2" style="width: 44px;">ĐVT</th>
             <th colspan="3">Theo sổ kế toán</th>
             <th colspan="3">Theo kiểm kê</th>
             <th colspan="3">Chênh lệch</th>
-            <th rowspan="2" style="min-width: 95px;">GHI CHÚ</th>
+            <th rowspan="2" style="min-width: 140px;">GHI CHÚ</th>
           </tr>
           <tr>
             <th style="width: 42px;">Số<br/>lượng</th>
@@ -808,7 +808,7 @@ export function buildC53PrintableHtml({
 }
 
 /**
- * Mở cửa sổ In trực tiếp / Lưu PDF khổ A4 cho Biên bản Kiểm kê C53-HD
+ * Mở cửa sổ In trực tiếp / Lưu PDF khổ A4 ngang (landscape) cho Biên bản Kiểm kê C53-HD
  */
 export function printC53Form(params) {
   const htmlBody = buildC53PrintableHtml(params);
@@ -830,8 +830,8 @@ export function printC53Form(params) {
         <title>${escapeHtml(titlePrefix)} - ${escapeHtml(deptName)} - Năm ${year}</title>
         <style>
           @page {
-            size: A4 portrait;
-            margin: 10mm 8mm;
+            size: A4 landscape;
+            margin: 10mm 10mm;
           }
           body {
             margin: 0;
@@ -1080,6 +1080,10 @@ export function exportC53ToExcel({
               <x:ExcelWorksheet>
                 <x:Name>${escapeHtml(sheetTitle)}</x:Name>
                 <x:WorksheetOptions>
+                  <x:PageSetup>
+                    <x:Layout x:Orientation="Landscape"/>
+                    <x:PageMargins x:Bottom="0.4" x:Left="0.35" x:Right="0.35" x:Top="0.4"/>
+                  </x:PageSetup>
                   <x:DisplayGridlines/>
                 </x:WorksheetOptions>
               </x:ExcelWorksheet>
@@ -1088,6 +1092,9 @@ export function exportC53ToExcel({
         </xml>
         <![endif]-->
         <style>
+          @page {
+            mso-page-orientation: landscape;
+          }
           td, th {
             font-family: 'Times New Roman', Times, serif;
             font-size: 11pt;
@@ -1139,8 +1146,9 @@ export function exportC53ToWord(params) {
         <title>C53-HD ${escapeHtml(deptName)} ${year}</title>
         <style>
           @page Section1 {
-            size: 21cm 29.7cm;
-            margin: 1.2cm 1.0cm 1.2cm 1.2cm;
+            size: 29.7cm 21cm;
+            mso-page-orientation: landscape;
+            margin: 1.0cm 1.0cm 1.0cm 1.0cm;
           }
           div.Section1 { page: Section1; }
           .c53-grid-table {
@@ -1371,6 +1379,10 @@ export function exportPersonalAssetsToExcel({
               <x:ExcelWorksheet>
                 <x:Name>${escapeHtml(sheetTitle)}</x:Name>
                 <x:WorksheetOptions>
+                  <x:PageSetup>
+                    <x:Layout x:Orientation="Landscape"/>
+                    <x:PageMargins x:Bottom="0.4" x:Left="0.35" x:Right="0.35" x:Top="0.4"/>
+                  </x:PageSetup>
                   <x:DisplayGridlines/>
                 </x:WorksheetOptions>
               </x:ExcelWorksheet>
@@ -1379,6 +1391,9 @@ export function exportPersonalAssetsToExcel({
         </xml>
         <![endif]-->
         <style>
+          @page {
+            mso-page-orientation: landscape;
+          }
           td, th {
             font-family: 'Times New Roman', Times, serif;
             font-size: 11pt;

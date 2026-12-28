@@ -1225,8 +1225,8 @@ export default function InventoryFormC53Page({ setActiveTab }) {
           <div
             style={{
               background: '#ffffff',
-              maxWidth: 1080,
-              minWidth: isPersonalMode ? 700 : 860,
+              maxWidth: isPersonalMode ? 820 : 1180,
+              minWidth: isPersonalMode ? 680 : 980,
               margin: '0 auto',
               padding: '28px 32px 36px',
               borderRadius: 6,
