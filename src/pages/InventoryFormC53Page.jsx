@@ -30,7 +30,6 @@ import {
   DEFAULT_C53_COMMITTEE,
   defaultInspectionTimeText,
   getDefaultRepresentative,
-  isQttbDepartment,
   isWarehouseDepartment,
   computeDepartmentC53Form,
   printC53Form,
@@ -125,23 +124,18 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     });
 
     const sorted = sortDepartments(Array.from(map.values()), assets);
-    const hasQttbDept = sorted.some(d => isQttbDepartment(d));
-    // Nếu có Phòng QTTB thì ẩn đơn vị Kho rời khỏi danh sách chọn (vì tài sản Kho tự động gộp vào P.QTTB)
-    const consolidated = hasQttbDept
-      ? sorted.filter(d => !isWarehouseDepartment(d.id, d.name))
-      : sorted;
 
     if (!isSuperAdmin) {
       const uId = cleanText(currentUser?.departmentId).toLowerCase();
       const uName = cleanText(currentUser?.departmentName || currentUser?.department).toLowerCase();
-      return consolidated.filter(
+      return sorted.filter(
         d =>
           (uId && cleanText(d.id).toLowerCase() === uId) ||
           (uName && cleanText(d.name).toLowerCase() === uName)
       );
     }
 
-    return consolidated;
+    return sorted;
   }, [departments, assets, c53Events, isSuperAdmin, currentUser]);
 
   const { phongList, khoaList } = useMemo(() => {
@@ -193,9 +187,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   // Nhận chuyển hướng mở nhanh đúng Phòng/Khoa từ Danh mục tài sản hoặc Cây Phòng/Ban
   useEffect(() => {
     if (c53TargetDept && allDepartments.length > 0) {
-      const matched =
-        findMatchingDepartment(c53TargetDept, allDepartments, assets) ||
-        (isWarehouseDepartment('', c53TargetDept) ? allDepartments.find(d => isQttbDepartment(d)) : null);
+      const matched = findMatchingDepartment(c53TargetDept, allDepartments, assets);
       if (matched) {
         updateSharedFilter({ dept: matched.name, location: 'ALL', campus: 'ALL', slipScope: '' });
         setLocalFallbackDeptKey(matched.id || matched.name);
@@ -218,9 +210,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const activeDept = useMemo(() => {
     const sharedDept = sharedFilters?.dept;
     if (isSuperAdmin && sharedDept && sharedDept !== 'ALL') {
-      const matched =
-        findMatchingDepartment(sharedDept, allDepartments, assets) ||
-        (isWarehouseDepartment('', sharedDept) ? allDepartments.find(d => isQttbDepartment(d)) : null);
+      const matched = findMatchingDepartment(sharedDept, allDepartments, assets);
       if (matched) return matched;
     }
     if (localFallbackDeptKey) {
@@ -231,21 +221,13 @@ export default function InventoryFormC53Page({ setActiveTab }) {
     }
     const sharedLoc = sharedFilters?.location;
     if (sharedLoc && sharedLoc !== 'ALL' && sharedLoc !== 'UNASSIGNED') {
-      if (sharedLoc === 'WAREHOUSE' || sharedLoc === 'WAREHOUSE_UNASSIGNED') {
-        const qttbDept = allDepartments.find(d => isQttbDepartment(d));
-        if (qttbDept) return qttbDept;
-      }
       const normTarget = normalizeLocationPath(sharedLoc);
       const assetAtLoc = (assets || []).find(a => {
         const aLoc = normalizeLocationPath(a?.locationPath);
         return aLoc && (aLoc === normTarget || aLoc.startsWith(`${normTarget} > `));
       });
       if (assetAtLoc?.departmentName) {
-        const matchedLocDept =
-          findMatchingDepartment(assetAtLoc.departmentName, allDepartments, assets) ||
-          (isWarehouseDepartment(assetAtLoc.departmentId, assetAtLoc.departmentName)
-            ? allDepartments.find(d => isQttbDepartment(d))
-            : null);
+        const matchedLocDept = findMatchingDepartment(assetAtLoc.departmentName, allDepartments, assets);
         if (matchedLocDept) return matchedLocDept;
       }
     }
@@ -1169,23 +1151,6 @@ export default function InventoryFormC53Page({ setActiveTab }) {
               />
               Hiển thị cột Nguyên giá (VNĐ)
             </label>
-
-            {isQttbDepartment(displayDept) && (
-              <span
-                style={{
-                  padding: '3px 10px',
-                  borderRadius: 14,
-                  fontWeight: 700,
-                  fontSize: '0.78rem',
-                  background: '#eff6ff',
-                  color: '#1d4ed8',
-                  border: '1px solid #93c5fd'
-                }}
-                title="Tài sản ở Kho (Kho Tổng / đơn vị Kho / Trong kho) được tự động gộp chung vào biên bản của P.QTTB"
-              >
-                Đã gộp tài sản Kho
-              </span>
-            )}
 
             {!isPersonalMode && personalRows.length > 0 && (
               <button

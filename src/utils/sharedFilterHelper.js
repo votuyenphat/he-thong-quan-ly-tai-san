@@ -19,7 +19,6 @@ import {
 import {
   isAssetActiveInCatalog,
   isAssetVisibleInCatalog,
-  isQttbDepartment,
   isWarehouseDepartment,
   isWarehouseAsset,
   getActiveTransferOriginInfo,
@@ -101,6 +100,23 @@ export function isViewingArchivedAssetStatuses(filters = {}) {
   );
 }
 
+export function isAssetInStock(asset) {
+  if (!asset) return false;
+  const st = canonicalStatus(asset.status);
+  if (st === 'Trong kho') return true;
+  return st === 'Đã thu hồi' && isWarehouseAsset(asset);
+}
+
+export function isViewingWarehouseFilters(filters = {}) {
+  const f = filters || {};
+  return (
+    f.quickFilter === 'inStock' ||
+    canonicalStatus(f.status) === 'Trong kho' ||
+    f.location === 'WAREHOUSE' ||
+    f.location === 'WAREHOUSE_UNASSIGNED'
+  );
+}
+
 /**
  * Tìm đối tượng Phòng/Khoa khớp theo ID hoặc Tên (chuẩn hóa NFC, không phân biệt hoa thường)
  */
@@ -131,7 +147,7 @@ export function findMatchingDepartment(deptRef, departments = [], assets = []) {
 
 /**
  * Kiểm tra 1 item (tài sản hoặc phiếu) có khớp Phòng/Khoa đang lọc hay không.
- * Riêng Phòng QTTB (P.QTTB - CSVC) tự động bao gồm tài sản thuộc Kho (đồng bộ với Form C53-HD).
+ * Tài sản Trong kho / Kho Tổng tách riêng, không tự động gộp vào P.QTTB.
  */
 export function matchesDepartmentFilter(itemDeptId, itemDeptName, selectedDept, departments = [], asset = null) {
   if (!selectedDept || selectedDept === 'ALL') return true;
@@ -149,12 +165,6 @@ export function matchesDepartmentFilter(itemDeptId, itemDeptName, selectedDept, 
     const tId = cleanText(matchedDept.id).toLowerCase();
     const tName = cleanText(matchedDept.name).toLowerCase();
     if ((tId && normId === tId) || (tName && normName === tName)) {
-      return true;
-    }
-  }
-
-  if (isQttbDepartment(matchedDept || selectedDept)) {
-    if (asset ? isWarehouseAsset(asset) : isWarehouseDepartment(itemDeptId, itemDeptName)) {
       return true;
     }
   }
@@ -353,19 +363,18 @@ export function matchesSharedAssetFilter(asset, filters = {}, options = {}) {
   } = options;
 
   const viewingArchived = isViewingArchivedAssetStatuses(f);
-  const isQttbSelected =
-    !skipDept &&
-    Boolean(f.dept && f.dept !== 'ALL') &&
-    isQttbDepartment(findMatchingDepartment(f.dept, departments) || f.dept);
+  const viewingWarehouse = isViewingWarehouseFilters(f);
 
   if (!skipCatalogCheck && !viewingArchived) {
-    const visible = isQttbSelected ? isAssetVisibleInCatalog(asset) : isAssetActiveInCatalog(asset);
+    const visible = viewingWarehouse
+      ? isAssetVisibleInCatalog(asset)
+      : isAssetActiveInCatalog(asset);
     if (!visible) return false;
   }
 
   // Quick filter chips
   if (f.quickFilter === 'inUse' && canonicalStatus(asset.status) !== 'Đang sử dụng') return false;
-  if (f.quickFilter === 'inStock' && canonicalStatus(asset.status) !== 'Trong kho') return false;
+  if (f.quickFilter === 'inStock' && !isAssetInStock(asset)) return false;
   if (f.quickFilter === 'hasMovement' && !movementFlagsByAssetId?.get(asset.id)?.hasAny) return false;
   if (f.quickFilter === 'damaged' && !['Hỏng nhẹ', 'Hỏng nặng', 'Không sử dụng được'].includes(canonicalCondition(asset.condition))) return false;
   if (f.quickFilter === 'infinite' && (asset.lifespanYears && Number(asset.lifespanYears) > 0)) return false;
@@ -425,7 +434,12 @@ export function matchesSharedAssetFilter(asset, filters = {}, options = {}) {
 
   // Status Filter
   if (f.status && f.status !== 'ALL') {
-    if (canonicalStatus(asset.status).toLowerCase() !== cleanText(f.status).toLowerCase()) return false;
+    const targetStatus = canonicalStatus(f.status);
+    if (targetStatus === 'Trong kho') {
+      if (!isAssetInStock(asset)) return false;
+    } else if (canonicalStatus(asset.status).toLowerCase() !== cleanText(f.status).toLowerCase()) {
+      return false;
+    }
   }
 
   // Type Filter

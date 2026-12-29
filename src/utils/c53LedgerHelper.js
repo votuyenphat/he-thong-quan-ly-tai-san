@@ -298,10 +298,10 @@ export function computeDepartmentC53Form({
   }
 
   // 1. Gom toàn bộ các dòng theo dõi (tracks) của Phòng/Khoa này từ:
-  //    (a) Tài sản đang hiện diện thực tế trong Danh mục tài sản của phòng (riêng P.QTTB tự động gộp thêm tài sản của Kho)
+  //    (a) Tài sản đang hiện diện thực tế trong Danh mục tài sản của phòng (không gộp tài sản Trong kho / Kho Tổng vào P.QTTB)
   //    (b) Lịch sử sự kiện biến động c53Events thuộc phòng này (bao gồm cả tài sản đã rời đi / thanh lý / thu hồi)
   const tracksMap = new Map();
-  const isTargetQttb = isQttbDepartment(dept);
+  const isTargetWarehouse = isWarehouseDepartment(dept.id, dept.name);
 
   // (a) Tài sản hiện hành của phòng
   (assets || []).forEach(asset => {
@@ -312,8 +312,8 @@ export function computeDepartmentC53Form({
     if (st === 'Đã thanh lý' || cleanText(asset.status) === 'Đã giảm') return;
 
     const matchesNormal = isAssetActiveInCatalog(asset) && matchesDepartment(asset.departmentId, asset.departmentName, dept);
-    const matchesMergedWarehouse = isTargetQttb && isWarehouseAsset(asset);
-    if (!matchesNormal && !matchesMergedWarehouse) return;
+    const matchesDirectWarehouse = isTargetWarehouse && isWarehouseAsset(asset);
+    if (!matchesNormal && !matchesDirectWarehouse) return;
 
     const key = makeTrackKey(asset);
     tracksMap.set(key, {
@@ -341,12 +341,12 @@ export function computeDepartmentC53Form({
     });
   });
 
-  // (b) Ghép các sự kiện c53Events thuộc phòng này (riêng P.QTTB tự động ghép thêm sự kiện của Kho)
+  // (b) Ghép các sự kiện c53Events thuộc phòng này
   (c53Events || []).forEach(ev => {
     if (!ev) return;
     const matchesEvDept =
       matchesDepartment(ev.departmentId, ev.departmentName, dept) ||
-      (isTargetQttb && isWarehouseDepartment(ev.departmentId, ev.departmentName));
+      (isTargetWarehouse && isWarehouseDepartment(ev.departmentId, ev.departmentName));
     if (!matchesEvDept) return;
 
     const key = makeTrackKey(ev);

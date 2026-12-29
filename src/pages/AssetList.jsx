@@ -17,7 +17,6 @@ import { exportToExcel } from '../utils/exportExcel';
 import {
   isAssetActiveInCatalog,
   isAssetVisibleInCatalog,
-  isQttbDepartment,
   isWarehouseAsset,
   getTodayISO,
   getActiveTransferOriginInfo
@@ -31,6 +30,8 @@ import {
 import {
   hasActiveSharedAssetFilters,
   isViewingArchivedAssetStatuses,
+  isViewingWarehouseFilters,
+  isAssetInStock,
   matchesDepartmentFilter,
   matchesLocationAndCampusFilter,
   matchesSharedAssetFilter,
@@ -44,6 +45,7 @@ import {
   Eye,
   FileSpreadsheet,
   Boxes,
+  Package,
   MapPin,
   Building,
   Edit2,
@@ -137,7 +139,6 @@ export default function AssetList({ setActiveTab }) {
   const setSelectedCondition = (val) => updateSharedFilter({ condition: val });
   const setSelectedStatus = (val) => updateSharedFilter({ status: val });
   const setSelectedType = (val) => updateSharedFilter({ type: val });
-  const setSelectedCategory = (val) => updateSharedFilter({ category: val });
   const setSelectedYear = (val) => updateSharedFilter({ year: val });
   const setSelectedPriceRange = (val) => updateSharedFilter({ priceRange: val });
   const setQuickFilter = (val) => updateSharedFilter({ quickFilter: val });
@@ -213,19 +214,13 @@ export default function AssetList({ setActiveTab }) {
   }, [departments, assets]);
 
   const isViewingArchivedStatuses = isViewingArchivedAssetStatuses(sharedFilters);
-  const isQttbSelected = useMemo(() => {
-    if (!permissions?.isSuperAdmin) {
-      return isQttbDepartment(currentUser?.departmentName || currentUser?.department || '');
-    }
-    if (!selectedDept || selectedDept === 'ALL') return false;
-    return isQttbDepartment(findMatchingDepartment(selectedDept, departments, assets) || selectedDept);
-  }, [permissions?.isSuperAdmin, currentUser, selectedDept, departments, assets]);
+  const isViewingWarehouse = isViewingWarehouseFilters(sharedFilters);
 
-  // Danh sách phòng thuộc đơn vị đang chọn (lọc theo quyền & Phòng/Khoa; chỉ gộp & hiện Kho khi chọn P.QTTB)
+  // Danh sách phòng thuộc đơn vị đang chọn (tách riêng Kho / Trong kho, không gộp vào P.QTTB)
   const deptScopedAssetsForRooms = useMemo(() => {
     return (assets || []).filter(a => {
       if (!isViewingArchivedStatuses) {
-        const visible = isQttbSelected ? isAssetVisibleInCatalog(a) : isAssetActiveInCatalog(a);
+        const visible = isViewingWarehouse ? isAssetVisibleInCatalog(a) : isAssetActiveInCatalog(a);
         if (!visible) return false;
       }
       if (!permissions?.isSuperAdmin) {
@@ -246,7 +241,7 @@ export default function AssetList({ setActiveTab }) {
       }
       return true;
     });
-  }, [assets, departments, isViewingArchivedStatuses, isQttbSelected, permissions?.isSuperAdmin, currentUser, selectedDept, selectedCampus]);
+  }, [assets, departments, isViewingArchivedStatuses, isViewingWarehouse, permissions?.isSuperAdmin, currentUser, selectedDept, selectedCampus]);
 
   const { roomOptions: availableRoomOptions, unassignedRoomCount } = useMemo(() => {
     const roomMap = new Map();
@@ -273,7 +268,7 @@ export default function AssetList({ setActiveTab }) {
       if (isFrequentlyTransferredCategory(a)) {
         return;
       }
-      const isWhAsset = isQttbSelected && isWarehouseAsset(a);
+      const isWhAsset = isViewingWarehouse && isWarehouseAsset(a);
       if (isUnassignedLocationPath(a.locationPath)) {
         if (isWhAsset) {
           const whLabel = cleanText(a.departmentName) || 'Kho';
@@ -323,7 +318,7 @@ export default function AssetList({ setActiveTab }) {
     }
 
     const isKhoRoomItem = (item) => {
-      if (!isQttbSelected) return false;
+      if (!isViewingWarehouse) return false;
       if (item.isWarehouse) return true;
       const noDau = removeVietnameseDiacritics(cleanText(item.leafName)).toLowerCase();
       return /^kho(\s|$|-|\()/.test(noDau) || noDau === 'nha kho';
@@ -343,7 +338,7 @@ export default function AssetList({ setActiveTab }) {
     });
 
     return { roomOptions: list, unassignedRoomCount: unassignedCount };
-  }, [deptScopedAssetsForRooms, isQttbSelected]);
+  }, [deptScopedAssetsForRooms, isViewingWarehouse]);
 
   const availableCampusGroups = useMemo(
     () => groupRoomsByCampus(availableRoomOptions),
@@ -385,6 +380,20 @@ export default function AssetList({ setActiveTab }) {
     });
     return counts;
   }, [deptScopedAssetsForRooms]);
+
+  const inStockScopedCount = useMemo(() => {
+    return (assets || []).filter(a => {
+      if (!isAssetVisibleInCatalog(a) || !isAssetInStock(a)) return false;
+      if (!permissions?.isSuperAdmin) {
+        const userDeptId = currentUser?.departmentId;
+        const userDeptName = currentUser?.departmentName || currentUser?.department;
+        const matchDeptId = userDeptId && a.departmentId && cleanText(a.departmentId).toLowerCase() === cleanText(userDeptId).toLowerCase();
+        const matchDeptName = userDeptName && a.departmentName && cleanText(a.departmentName).toLowerCase() === cleanText(userDeptName).toLowerCase();
+        if (!matchDeptId && !matchDeptName) return false;
+      }
+      return true;
+    }).length;
+  }, [assets, permissions?.isSuperAdmin, currentUser]);
 
   // Check if any filter is active
   const hasActiveFilters = hasActiveSharedAssetFilters(sharedFilters);
@@ -1003,14 +1012,17 @@ export default function AssetList({ setActiveTab }) {
               { id: 'Tài sản cá nhân', label: 'Tài sản cá nhân', count: categoryCounts['Tài sản cá nhân'], Icon: User },
               { id: 'UNCLASSIFIED', label: UNCLASSIFIED_CATEGORY_LABEL, count: categoryCounts.UNCLASSIFIED, Icon: Tag }
             ].map(tab => {
-              const isActive = selectedCategory === tab.id;
+              const isActive = quickFilter !== 'inStock' && selectedCategory === tab.id;
               const TabIcon = tab.Icon;
               return (
                 <button
                   key={tab.id}
                   type="button"
                   className={`airbnb-cat-item ${isActive ? 'active' : ''}`}
-                  onClick={() => setSelectedCategory(tab.id)}
+                  onClick={() => updateSharedFilter({
+                    category: tab.id,
+                    ...(quickFilter === 'inStock' ? { quickFilter: 'ALL' } : {})
+                  })}
                 >
                   <span className="airbnb-cat-top-row">
                     <TabIcon size={17} strokeWidth={isActive ? 2.2 : 1.75} />
@@ -1020,6 +1032,31 @@ export default function AssetList({ setActiveTab }) {
                 </button>
               );
             })}
+            <button
+              type="button"
+              className={`airbnb-cat-item ${quickFilter === 'inStock' ? 'active' : ''}`}
+              onClick={() => {
+                if (quickFilter === 'inStock') {
+                  setQuickFilter('ALL');
+                } else {
+                  updateSharedFilter({
+                    quickFilter: 'inStock',
+                    dept: 'ALL',
+                    location: 'ALL',
+                    campus: 'ALL',
+                    category: 'ALL',
+                    status: 'ALL'
+                  });
+                }
+              }}
+              title="Xem tài sản Trong kho / Đã thu hồi về kho (tách riêng, không gộp vào P.QTTB)"
+            >
+              <span className="airbnb-cat-top-row">
+                <Package size={17} strokeWidth={quickFilter === 'inStock' ? 2.2 : 1.75} />
+                <span className="airbnb-cat-count">{inStockScopedCount}</span>
+              </span>
+              <span>Trong kho</span>
+            </button>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0, paddingBottom: 8 }}>

@@ -37,6 +37,7 @@ import {
 import SharedFilterBar from '../components/common/SharedFilterBar';
 import {
   hasActiveSharedAssetFilters,
+  isAssetInStock,
   matchesSharedAssetFilter
 } from '../utils/sharedFilterHelper';
 
@@ -86,7 +87,7 @@ export default function Dashboard({ setActiveTab }) {
   const totalAssetCodes = scopedAssets.length;
   const totalAssets = scopedAssets.reduce((sum, a) => sum + (Number(a.quantity) || 1), 0);
   const inUseCount = scopedAssets.filter(a => canonicalStatus(a.status) === 'Đang sử dụng').reduce((sum, a) => sum + (Number(a.quantity) || 1), 0);
-  const inStockCount = scopedAssets.filter(a => canonicalStatus(a.status) === 'Trong kho').reduce((sum, a) => sum + (Number(a.quantity) || 1), 0);
+  const inStockCount = scopedAssets.filter(isAssetInStock).reduce((sum, a) => sum + (Number(a.quantity) || 1), 0);
   const pendingLiquidationCount = scopedAssets.filter(a => canonicalStatus(a.status) === 'Chờ thanh lý').reduce((sum, a) => sum + (Number(a.quantity) || 1), 0);
   const liquidatedCount = scopedAssets.filter(a => canonicalStatus(a.status) === 'Đã thanh lý').reduce((sum, a) => sum + (Number(a.quantity) || 1), 0);
 
