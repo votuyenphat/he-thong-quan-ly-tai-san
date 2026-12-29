@@ -85,6 +85,7 @@ import InventoryFormC53Page from './pages/InventoryFormC53Page';
 import AssetPublicProfile from './pages/AssetPublicProfile';
 import ForcePasswordChangeModal from './components/common/ForcePasswordChangeModal';
 import ToastContainer from './components/common/ToastContainer';
+import SyncStatusBanner from './components/common/SyncStatusBanner';
 
 const VALID_TABS = new Set([
   'dashboard', 'assets', 'inbound', 'inventory-slips', 'c53-form',
@@ -178,6 +179,7 @@ function MainApplication() {
           setActiveTab={setActiveTab}
           onOpenMobileMenu={() => setMobileOpen(true)}
         />
+        <SyncStatusBanner />
         <div key={activeTab} className="page-transition-stage">
           {renderActivePage()}
         </div>

@@ -45,7 +45,9 @@ import {
   isSupabaseEnabled,
   fetchDataFromSupabase,
   pushDataToSupabase,
-  subscribeToSupabaseRealtime
+  subscribeToSupabaseRealtime,
+  ensureDailySupabaseBackup,
+  SyncConflictError
 } from '../services/supabaseSync';
 import { showToast } from '../utils/toastBus';
 import {
@@ -75,7 +77,13 @@ import {
   detectStaleDepartmentNames,
   syncDepartmentReferences
 } from '../utils/departmentSyncHelper';
-import { safeLocalStorageSet, safeLocalStorageSetJSON } from '../utils/storageHelper';
+import {
+  safeLocalStorageSet,
+  safeLocalStorageSetJSON,
+  loadCachedDatabaseFromIdb,
+  saveCachedDatabaseToIdb,
+  clearCachedDatabaseInIdb
+} from '../utils/storageHelper';
 
 const AssetContext = createContext();
 
@@ -108,48 +116,55 @@ export function AssetProvider({ children }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load from localStorage or defaults
+  // Load from legacy localStorage (chỉ dùng nếu chưa di chuyển sang IndexedDB) hoặc khởi tạo rỗng khi đã có IndexedDB
+  const hasIdbReady = localStorage.getItem('qlts_idb_ready') === '1';
+
   const [assets, setAssets] = useState(() => {
     const s = localStorage.getItem('qlts_assets');
-    const raw = s ? JSON.parse(s) : INITIAL_ASSETS;
-    return sanitizeAssetList(raw);
+    if (s) return sanitizeAssetList(JSON.parse(s));
+    return hasIdbReady ? [] : sanitizeAssetList(INITIAL_ASSETS);
   });
-
 
   const [departments, setDepartments] = useState(() => {
     const s = localStorage.getItem('qlts_departments');
-    return s ? JSON.parse(s) : INITIAL_DEPARTMENTS;
+    if (s) return JSON.parse(s);
+    return hasIdbReady ? [] : INITIAL_DEPARTMENTS;
   });
 
   const [locations, setLocations] = useState(() => {
     const s = localStorage.getItem('qlts_locations');
-    const parsed = s ? JSON.parse(s) : INITIAL_LOCATIONS;
-    return deduplicateAndMergeLocationTree(parsed);
+    if (s) return deduplicateAndMergeLocationTree(JSON.parse(s));
+    return hasIdbReady ? [] : deduplicateAndMergeLocationTree(INITIAL_LOCATIONS);
   });
 
   const [transfers, setTransfers] = useState(() => {
     const s = localStorage.getItem('qlts_transfers');
-    return s ? JSON.parse(s) : INITIAL_TRANSFERS;
+    if (s) return JSON.parse(s);
+    return hasIdbReady ? [] : INITIAL_TRANSFERS;
   });
 
   const [recalls, setRecalls] = useState(() => {
     const s = localStorage.getItem('qlts_recalls');
-    return s ? JSON.parse(s) : INITIAL_RECALLS;
+    if (s) return JSON.parse(s);
+    return hasIdbReady ? [] : INITIAL_RECALLS;
   });
 
   const [liquidations, setLiquidations] = useState(() => {
     const s = localStorage.getItem('qlts_liquidations');
-    return s ? JSON.parse(s) : INITIAL_LIQUIDATIONS;
+    if (s) return JSON.parse(s);
+    return hasIdbReady ? [] : INITIAL_LIQUIDATIONS;
   });
 
   const [inventorySessions, setInventorySessions] = useState(() => {
     const s = localStorage.getItem('qlts_inventory_sessions');
-    return s ? JSON.parse(s) : INITIAL_INVENTORY_SESSIONS;
+    if (s) return JSON.parse(s);
+    return hasIdbReady ? [] : INITIAL_INVENTORY_SESSIONS;
   });
 
   const [auditLogs, setAuditLogs] = useState(() => {
     const s = localStorage.getItem('qlts_audit_logs');
-    return s ? JSON.parse(s) : INITIAL_AUDIT_LOGS;
+    if (s) return JSON.parse(s);
+    return hasIdbReady ? [] : INITIAL_AUDIT_LOGS;
   });
 
   // Sự kiện biến động sổ kiểm kê hằng năm (Mẫu C53-HD) & Cấu hình lưu trữ lịch sử theo năm
@@ -276,9 +291,9 @@ export function AssetProvider({ children }) {
     return Array.from(new Set((raw || []).map(canonicalStatus).filter(Boolean)));
   });
 
-  // Tự động kiểm tra và chuẩn hóa (auto-heal) toàn bộ dữ liệu tài sản (bao gồm điền Năm xuất kho = Năm nhập kho nếu trống
-  // và khôi phục vị trí Phòng/Khoa cho "Tài sản hay điều chuyển" nếu bị trống)
+  // Tự động kiểm tra và chuẩn hóa (auto-heal) toàn bộ dữ liệu tài sản (chỉ chạy sau khi initSync xong)
   useEffect(() => {
+    if (!isInitializedRef.current) return;
     let hasDirtyData = false;
     const eventLocByAssetId = new Map();
     if (Array.isArray(c53Events)) {
@@ -320,34 +335,11 @@ export function AssetProvider({ children }) {
 
     if (hasDirtyData) {
       setAssets(healed);
-      safeLocalStorageSetJSON('qlts_assets', healed);
     }
   }, [assets, c53Events, locations]);
 
-  useEffect(() => {
-    // Auto-heal duplicate locations in localStorage
-    if (Array.isArray(locations) && locations.length > 0) {
-      const deduplicated = deduplicateAndMergeLocationTree(locations);
-      if (JSON.stringify(deduplicated) !== JSON.stringify(locations)) {
-        setLocations(deduplicated);
-        safeLocalStorageSetJSON('qlts_locations', deduplicated);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Sync back to localStorage (an toàn, tự dọn cache phụ nếu vượt quota 5MB)
-  useEffect(() => { safeLocalStorageSetJSON('qlts_assets', assets); }, [assets]);
-  useEffect(() => { safeLocalStorageSetJSON('qlts_departments', departments); }, [departments]);
-  useEffect(() => { safeLocalStorageSetJSON('qlts_locations', locations); }, [locations]);
-  useEffect(() => { safeLocalStorageSetJSON('qlts_transfers', transfers); }, [transfers]);
-  useEffect(() => { safeLocalStorageSetJSON('qlts_recalls', recalls); }, [recalls]);
-  useEffect(() => { safeLocalStorageSetJSON('qlts_liquidations', liquidations); }, [liquidations]);
-  useEffect(() => { safeLocalStorageSetJSON('qlts_inventory_sessions', inventorySessions); }, [inventorySessions]);
-  useEffect(() => { safeLocalStorageSetJSON('qlts_audit_logs', auditLogs); }, [auditLogs]);
-  useEffect(() => { safeLocalStorageSetJSON('qlts_c53_events', c53Events); }, [c53Events]);
+  // Cấu hình nhẹ giữ ở localStorage (< 5KB); dữ liệu lớn lưu vào IndexedDB trong effect đồng bộ
   useEffect(() => { safeLocalStorageSetJSON('qlts_c53_config', c53Config); }, [c53Config]);
-  useEffect(() => { safeLocalStorageSetJSON('qlts_trash', trash); }, [trash]);
   useEffect(() => { safeLocalStorageSetJSON('qlts_asset_types', assetTypeOptions); }, [assetTypeOptions]);
   useEffect(() => { safeLocalStorageSetJSON('qlts_conditions', conditionOptions); }, [conditionOptions]);
   useEffect(() => { safeLocalStorageSetJSON('qlts_statuses', statusOptions); }, [statusOptions]);
@@ -355,16 +347,22 @@ export function AssetProvider({ children }) {
   // ========================================================
   // HỆ THỐNG ĐỒNG BỘ DỮ LIỆU ĐA THIẾT BỊ (SUPABASE CLOUD & LOCAL SYNC)
   // ========================================================
-  const [syncStatus, setSyncStatus] = useState('syncing'); // 'synced' | 'syncing' | 'offline' | 'error'
+  const [syncStatus, setSyncStatus] = useState('syncing'); // 'synced' | 'syncing' | 'offline' | 'error' | 'conflict'
   const [lastSyncTime, setLastSyncTime] = useState(null);
   const [syncError, setSyncError] = useState(null);
+  const [hasPendingUnsynced, setHasPendingUnsynced] = useState(false);
+  const [syncConflictInfo, setSyncConflictInfo] = useState(null);
   const [syncEngine, setSyncEngine] = useState(() => isSupabaseEnabled() ? 'supabase' : 'local');
   const [engineReloadKey, setEngineReloadKey] = useState(0);
+  const [incomingSyncTick, setIncomingSyncTick] = useState(0);
 
   const isIncomingSyncRef = useRef(false);
   const isInitializedRef = useRef(false);
   const lastSyncTimeRef = useRef(Number(localStorage.getItem('qlts_last_updated') || 0));
-  const hasPendingLocalChangesRef = useRef(localStorage.getItem('qlts_pending_push') === '1');
+  const serverKnownLastUpdatedRef = useRef(0);
+  const hasPendingLocalChangesRef = useRef(false);
+  const latestPayloadRef = useRef(null);
+  const isPushingRef = useRef(false);
 
   // Kích hoạt nạp lại engine đồng bộ khi người dùng đổi cấu hình
   const reconnectSyncEngine = useCallback(() => {
@@ -374,49 +372,45 @@ export function AssetProvider({ children }) {
     setEngineReloadKey(k => k + 1);
   }, []);
 
-  // Áp dụng dữ liệu từ máy chủ trung tâm / Supabase vào React state
-  const applyServerData = useCallback((serverData) => {
+  // Áp dụng dữ liệu từ máy chủ trung tâm / Supabase (hoặc cache IndexedDB) vào React state
+  const applyServerData = useCallback((serverData, options = {}) => {
     if (!serverData) return;
+    const { fromCache = false } = options;
     isIncomingSyncRef.current = true;
-    hasPendingLocalChangesRef.current = false;
-    safeLocalStorageSet('qlts_pending_push', '0');
+    if (!fromCache) {
+      hasPendingLocalChangesRef.current = false;
+      setHasPendingUnsynced(false);
+      setSyncConflictInfo(null);
+      safeLocalStorageSet('qlts_pending_push', '0');
+    }
 
-    if (Array.isArray(serverData.assets)) {
-      setAssets(sanitizeAssetList(serverData.assets));
-    }
-    if (Array.isArray(serverData.departments)) {
-      setDepartments(serverData.departments);
-    }
-    if (Array.isArray(serverData.locations)) {
-      setLocations(deduplicateAndMergeLocationTree(serverData.locations));
-    }
-    if (Array.isArray(serverData.transfers)) {
-      setTransfers(serverData.transfers);
-    }
-    if (Array.isArray(serverData.recalls)) {
-      setRecalls(serverData.recalls);
-    }
-    if (Array.isArray(serverData.liquidations)) {
-      setLiquidations(serverData.liquidations);
-    }
-    if (Array.isArray(serverData.inventorySessions)) {
-      setInventorySessions(serverData.inventorySessions);
-    }
-    if (Array.isArray(serverData.auditLogs)) {
-      setAuditLogs(serverData.auditLogs);
-    }
-    if (Array.isArray(serverData.c53Events)) {
-      setC53Events(serverData.c53Events);
-    }
+    const nextAssets = Array.isArray(serverData.assets) ? sanitizeAssetList(serverData.assets) : null;
+    const nextDepartments = Array.isArray(serverData.departments) ? serverData.departments : null;
+    const nextLocations = Array.isArray(serverData.locations) ? deduplicateAndMergeLocationTree(serverData.locations) : null;
+    const nextTransfers = Array.isArray(serverData.transfers) ? serverData.transfers : null;
+    const nextRecalls = Array.isArray(serverData.recalls) ? serverData.recalls : null;
+    const nextLiquidations = Array.isArray(serverData.liquidations) ? serverData.liquidations : null;
+    const nextInventorySessions = Array.isArray(serverData.inventorySessions) ? serverData.inventorySessions : null;
+    const nextAuditLogs = Array.isArray(serverData.auditLogs) ? serverData.auditLogs : null;
+    const nextC53Events = Array.isArray(serverData.c53Events) ? serverData.c53Events : null;
+    const nextTrash = Array.isArray(serverData.trash) ? pruneExpiredTrash(serverData.trash) : null;
+
+    if (nextAssets) setAssets(nextAssets);
+    if (nextDepartments) setDepartments(nextDepartments);
+    if (nextLocations) setLocations(nextLocations);
+    if (nextTransfers) setTransfers(nextTransfers);
+    if (nextRecalls) setRecalls(nextRecalls);
+    if (nextLiquidations) setLiquidations(nextLiquidations);
+    if (nextInventorySessions) setInventorySessions(nextInventorySessions);
+    if (nextAuditLogs) setAuditLogs(nextAuditLogs);
+    if (nextC53Events) setC53Events(nextC53Events);
     if (serverData.c53Config && typeof serverData.c53Config === 'object') {
       setC53Config(prev => normalizeC53Config({
         ...prev,
         ...serverData.c53Config
       }));
     }
-    if (Array.isArray(serverData.trash)) {
-      setTrash(pruneExpiredTrash(serverData.trash));
-    }
+    if (nextTrash) setTrash(nextTrash);
     if (Array.isArray(serverData.assetTypeOptions) && serverData.assetTypeOptions.length > 0) {
       setAssetTypeOptions(Array.from(new Set(serverData.assetTypeOptions.map(cleanText).filter(Boolean))));
     }
@@ -426,28 +420,59 @@ export function AssetProvider({ children }) {
     if (Array.isArray(serverData.statusOptions) && serverData.statusOptions.length > 0) {
       setStatusOptions(Array.from(new Set(serverData.statusOptions.map(canonicalStatus).filter(Boolean))));
     }
+
     const t = serverData.lastUpdated || Date.now();
     lastSyncTimeRef.current = t;
-    safeLocalStorageSet('qlts_last_updated', String(t));
-    setLastSyncTime(t);
-    setSyncStatus('synced');
-    setSyncError(null);
+    if (!fromCache) {
+      serverKnownLastUpdatedRef.current = Number(serverData.lastUpdated) || t;
+      safeLocalStorageSet('qlts_last_updated', String(t));
+      setLastSyncTime(t);
+      setSyncStatus('synced');
+      setSyncError(null);
+      saveCachedDatabaseToIdb({
+        assets: nextAssets || [],
+        departments: nextDepartments || [],
+        locations: nextLocations || [],
+        transfers: nextTransfers || [],
+        recalls: nextRecalls || [],
+        liquidations: nextLiquidations || [],
+        inventorySessions: nextInventorySessions || [],
+        auditLogs: nextAuditLogs || [],
+        c53Events: nextC53Events || [],
+        trash: nextTrash || [],
+        lastUpdated: t,
+        hasPendingPush: false
+      }).then((ok) => {
+        if (ok) safeLocalStorageSet('qlts_idb_ready', '1');
+      });
+    }
 
-    // Giải phóng cờ isIncomingSyncRef ngay sau chu kỳ render hiện tại để không bao giờ chặn thao tác lưu kế tiếp của người dùng
-    setTimeout(() => {
-      isIncomingSyncRef.current = false;
-    }, 0);
+    // Đảm bảo commit này chạy qua Effect #2 với isIncomingSyncRef.current === true (không dùng setTimeout dễ bị race)
+    setIncomingSyncTick(n => n + 1);
   }, []);
 
-  // 1. Khởi tạo ban đầu: Kết nối Supabase Cloud hoặc Server LAN và đồng bộ 2 chiều
+  // 1. Khởi tạo ban đầu: Nạp cache IndexedDB, kết nối Supabase Cloud hoặc Server LAN và đồng bộ 2 chiều an toàn
   useEffect(() => {
     let mounted = true;
 
     async function initSync() {
       setSyncStatus('syncing');
+      let cachedSnap = null;
       try {
-        let serverData = null;
+        cachedSnap = await loadCachedDatabaseFromIdb();
+        if (!mounted) return;
 
+        // Hiển thị nhanh dữ liệu từ IndexedDB (nếu có) trước khi nhận phản hồi từ Server
+        if (
+          cachedSnap &&
+          ((Array.isArray(cachedSnap.assets) && cachedSnap.assets.length > 0) ||
+            (Array.isArray(cachedSnap.departments) && cachedSnap.departments.length > 0))
+        ) {
+          applyServerData(cachedSnap, { fromCache: true });
+          safeLocalStorageSet('qlts_idb_ready', '1');
+        }
+
+        let serverData = null;
         if (syncEngine === 'supabase') {
           serverData = await fetchDataFromSupabase();
         } else {
@@ -462,31 +487,35 @@ export function AssetProvider({ children }) {
           (serverData.lastUpdated && serverData.lastUpdated > 0)
         );
 
-        // Kiểm tra xem trình duyệt hiện tại đã có dữ liệu hoặc thay đổi cục bộ chưa kịp đẩy lên máy chủ không
-        const localSavedAssets = localStorage.getItem('qlts_assets');
-        const localAssetsCount = localSavedAssets ? JSON.parse(localSavedAssets).length : 0;
-        const localSavedDepts = localStorage.getItem('qlts_departments');
-        const localDeptsCount = localSavedDepts ? JSON.parse(localSavedDepts).length : 0;
-        const localPendingPush = localStorage.getItem('qlts_pending_push') === '1';
-        const localLastTs = Number(localStorage.getItem('qlts_last_updated') || 0);
+        const cachedAssetsCount = Array.isArray(cachedSnap?.assets) ? cachedSnap.assets.length : 0;
+        const cachedDeptsCount = Array.isArray(cachedSnap?.departments) ? cachedSnap.departments.length : 0;
+        const hasValidPendingSnapshot =
+          cachedSnap?.hasPendingPush === true &&
+          (cachedAssetsCount > 0 || cachedDeptsCount > 0);
+        const localLastTs = Number(cachedSnap?.lastUpdated || 0);
         const serverLastTs = Number(serverData?.lastUpdated || 0);
 
-        if (localPendingPush && localLastTs > serverLastTs && (localAssetsCount > 0 || localDeptsCount > 0)) {
-          // Trình duyệt có thay đổi mới hơn vừa lưu trước khi tải lại trang -> Đẩy bản mới nhất lên Cloud/Server
+        if (hasValidPendingSnapshot && localLastTs > serverLastTs) {
+          // Chỉ đẩy bản cục bộ lên khi IndexedDB đã lưu trọn vẹn thay đổi chưa đồng bộ mới hơn Server
           const pushTs = Date.now();
           lastSyncTimeRef.current = pushTs;
+          const preservedAuditLogs =
+            Array.isArray(cachedSnap.auditLogs) && cachedSnap.auditLogs.length > 0
+              ? cachedSnap.auditLogs
+              : (Array.isArray(serverData?.auditLogs) ? serverData.auditLogs : auditLogs);
+
           const payload = {
-            assets,
-            departments,
-            locations,
-            transfers,
-            recalls,
-            liquidations,
-            inventorySessions,
-            auditLogs,
-            c53Events,
+            assets: cachedSnap.assets || assets,
+            departments: cachedSnap.departments || departments,
+            locations: cachedSnap.locations || locations,
+            transfers: cachedSnap.transfers || transfers,
+            recalls: cachedSnap.recalls || recalls,
+            liquidations: cachedSnap.liquidations || liquidations,
+            inventorySessions: cachedSnap.inventorySessions || inventorySessions,
+            auditLogs: preservedAuditLogs,
+            c53Events: cachedSnap.c53Events || c53Events,
             c53Config,
-            trash,
+            trash: cachedSnap.trash || trash,
             assetTypeOptions,
             conditionOptions,
             statusOptions,
@@ -494,17 +523,22 @@ export function AssetProvider({ children }) {
           };
 
           if (syncEngine === 'supabase') {
-            await pushDataToSupabase(payload);
+            const res = await pushDataToSupabase(payload, {
+              expectedLastUpdated: serverLastTs > 0 ? serverLastTs : null
+            });
+            serverKnownLastUpdatedRef.current = Number(res?.lastUpdated) || pushTs;
           } else {
             await pushServerData(payload);
           }
-          hasPendingLocalChangesRef.current = false;
-          safeLocalStorageSet('qlts_pending_push', '0');
-          safeLocalStorageSet('qlts_last_updated', String(pushTs));
-          setLastSyncTime(pushTs);
-          setSyncStatus('synced');
+          if (!mounted) return;
+          applyServerData(payload);
         } else if (serverHasData) {
-          // Máy chủ/Cloud đã có dữ liệu -> nạp dữ liệu vào thiết bị này
+          // Máy chủ/Cloud đã có dữ liệu -> nạp dữ liệu mới nhất vào thiết bị này
+          serverKnownLastUpdatedRef.current = Number(serverData?.lastUpdated) || 0;
+          if (syncEngine === 'supabase') {
+            ensureDailySupabaseBackup(serverData);
+          }
+
           const rawServerAssets = Array.isArray(serverData.assets) ? serverData.assets : [];
           const healedServerAssets = sanitizeAssetList(rawServerAssets);
           const needsServerBackfill = rawServerAssets.some(
@@ -529,29 +563,32 @@ export function AssetProvider({ children }) {
               lastUpdated: pushTs
             };
             if (syncEngine === 'supabase') {
-              await pushDataToSupabase(healedPayload);
+              const res = await pushDataToSupabase(healedPayload, {
+                expectedLastUpdated: serverLastTs > 0 ? serverLastTs : null
+              });
+              serverKnownLastUpdatedRef.current = Number(res?.lastUpdated) || pushTs;
             } else {
               await pushServerData(healedPayload);
             }
             safeLocalStorageSet('qlts_last_updated', String(pushTs));
             setLastSyncTime(pushTs);
           }
-        } else if (localAssetsCount > 0 || localDeptsCount > 0) {
-          // Máy chủ trống nhưng máy này đã có dữ liệu sẵn -> tự động đẩy lên làm dữ liệu gốc
+        } else if (cachedAssetsCount > 0 || cachedDeptsCount > 0) {
+          // Máy chủ trống nhưng thiết bị đã có dữ liệu hợp lệ -> đẩy lên làm dữ liệu gốc
           const pushTs = Date.now();
           lastSyncTimeRef.current = pushTs;
           const payload = {
-            assets,
-            departments,
-            locations,
-            transfers,
-            recalls,
-            liquidations,
-            inventorySessions,
-            auditLogs,
-            c53Events,
+            assets: cachedSnap.assets || assets,
+            departments: cachedSnap.departments || departments,
+            locations: cachedSnap.locations || locations,
+            transfers: cachedSnap.transfers || transfers,
+            recalls: cachedSnap.recalls || recalls,
+            liquidations: cachedSnap.liquidations || liquidations,
+            inventorySessions: cachedSnap.inventorySessions || inventorySessions,
+            auditLogs: cachedSnap.auditLogs || auditLogs,
+            c53Events: cachedSnap.c53Events || c53Events,
             c53Config,
-            trash,
+            trash: cachedSnap.trash || trash,
             assetTypeOptions,
             conditionOptions,
             statusOptions,
@@ -559,15 +596,13 @@ export function AssetProvider({ children }) {
           };
 
           if (syncEngine === 'supabase') {
-            await pushDataToSupabase(payload);
+            const res = await pushDataToSupabase(payload, { force: true });
+            serverKnownLastUpdatedRef.current = Number(res?.lastUpdated) || pushTs;
           } else {
             await pushServerData(payload);
           }
-          hasPendingLocalChangesRef.current = false;
-          safeLocalStorageSet('qlts_pending_push', '0');
-          safeLocalStorageSet('qlts_last_updated', String(pushTs));
-          setLastSyncTime(pushTs);
-          setSyncStatus('synced');
+          if (!mounted) return;
+          applyServerData(payload);
         } else {
           const nowTs = Date.now();
           lastSyncTimeRef.current = nowTs;
@@ -577,8 +612,16 @@ export function AssetProvider({ children }) {
       } catch (err) {
         console.warn(`[Sync][${syncEngine}] Lỗi kết nối khởi tạo:`, err.message);
         if (mounted) {
-          setSyncStatus('offline');
-          setSyncError(err.message);
+          if (err instanceof SyncConflictError || err?.code === 'SYNC_CONFLICT') {
+            hasPendingLocalChangesRef.current = true;
+            setHasPendingUnsynced(true);
+            setSyncConflictInfo({ serverLastUpdated: err.serverLastUpdated || 0 });
+            setSyncStatus('conflict');
+            setSyncError(err.message);
+          } else {
+            setSyncStatus('offline');
+            setSyncError(err.message);
+          }
         }
       } finally {
         if (mounted) {
@@ -595,74 +638,133 @@ export function AssetProvider({ children }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applyServerData, syncEngine, engineReloadKey]);
 
-  // 2. Tự động đẩy thay đổi lên máy chủ / Supabase khi người dùng thao tác (Debounce 300ms)
+  // Hàm đẩy dữ liệu an toàn kèm Optimistic Locking (dùng chung cho auto-push và retry)
+  const executePush = useCallback(async (basePayload, { force = false } = {}) => {
+    if (!basePayload || isPushingRef.current) return { skipped: true };
+    isPushingRef.current = true;
+    let shouldFollowUp = false;
+    try {
+      setSyncStatus('syncing');
+      const pushTs = Date.now();
+      lastSyncTimeRef.current = pushTs;
+      safeLocalStorageSet('qlts_last_updated', String(pushTs));
+      const pushPayload = { ...basePayload, lastUpdated: pushTs };
+
+      const res = syncEngine === 'supabase'
+        ? await pushDataToSupabase(pushPayload, {
+            expectedLastUpdated: !force && serverKnownLastUpdatedRef.current > 0 ? serverKnownLastUpdatedRef.current : null,
+            force
+          })
+        : await pushServerData(pushPayload);
+
+      if (res && res.status === 'ok') {
+        const finalTs = Number(res.lastUpdated) || pushTs;
+        serverKnownLastUpdatedRef.current = finalTs;
+
+        // Chỉ xóa cờ pending nếu không có thay đổi mới hơn phát sinh trong lúc đang gửi
+        if (lastSyncTimeRef.current <= pushTs) {
+          lastSyncTimeRef.current = finalTs;
+          hasPendingLocalChangesRef.current = false;
+          setHasPendingUnsynced(false);
+          setSyncConflictInfo(null);
+          safeLocalStorageSet('qlts_pending_push', '0');
+          safeLocalStorageSet('qlts_last_updated', String(finalTs));
+          saveCachedDatabaseToIdb({
+            assets: pushPayload.assets,
+            departments: pushPayload.departments,
+            locations: pushPayload.locations,
+            transfers: pushPayload.transfers,
+            recalls: pushPayload.recalls,
+            liquidations: pushPayload.liquidations,
+            inventorySessions: pushPayload.inventorySessions,
+            auditLogs: pushPayload.auditLogs,
+            c53Events: pushPayload.c53Events,
+            trash: pushPayload.trash,
+            lastUpdated: finalTs,
+            hasPendingPush: false
+          });
+        } else {
+          shouldFollowUp = true;
+        }
+        setLastSyncTime(finalTs);
+        setSyncStatus('synced');
+        setSyncError(null);
+        return { success: true };
+      }
+      return { success: false };
+    } catch (err) {
+      if (err instanceof SyncConflictError || err?.code === 'SYNC_CONFLICT') {
+        setSyncConflictInfo({ serverLastUpdated: err.serverLastUpdated || 0 });
+        setSyncStatus('conflict');
+        setSyncError(err.message);
+      } else {
+        setSyncStatus('offline');
+        setSyncError(err.message);
+      }
+      return { success: false, error: err.message };
+    } finally {
+      isPushingRef.current = false;
+      if (shouldFollowUp && latestPayloadRef.current) {
+        setTimeout(() => {
+          if (hasPendingLocalChangesRef.current && !isPushingRef.current) {
+            executePush(latestPayloadRef.current);
+          }
+        }, 150);
+      }
+    }
+  }, [syncEngine]);
+
+  // 2. Tự động lưu IndexedDB & đẩy thay đổi lên máy chủ / Supabase khi người dùng thao tác (Debounce 300ms)
   useEffect(() => {
     if (!isInitializedRef.current) return;
-    if (isIncomingSyncRef.current) {
-      isIncomingSyncRef.current = false;
-      return;
-    }
+    if (isIncomingSyncRef.current) return;
 
     const changeTs = Date.now();
     hasPendingLocalChangesRef.current = true;
+    setHasPendingUnsynced(true);
     lastSyncTimeRef.current = changeTs;
     safeLocalStorageSet('qlts_pending_push', '1');
     safeLocalStorageSet('qlts_last_updated', String(changeTs));
 
-    const timer = setTimeout(async () => {
-      try {
-        setSyncStatus('syncing');
-        const pushTs = Date.now();
-        lastSyncTimeRef.current = pushTs;
-        safeLocalStorageSet('qlts_last_updated', String(pushTs));
+    const payload = {
+      assets,
+      departments,
+      locations,
+      transfers,
+      recalls,
+      liquidations,
+      inventorySessions,
+      auditLogs,
+      c53Events,
+      c53Config,
+      trash,
+      assetTypeOptions,
+      conditionOptions,
+      statusOptions,
+      lastUpdated: changeTs
+    };
+    latestPayloadRef.current = payload;
 
-        const payload = {
-          assets,
-          departments,
-          locations,
-          transfers,
-          recalls,
-          liquidations,
-          inventorySessions,
-          auditLogs,
-          c53Events,
-          c53Config,
-          trash,
-          assetTypeOptions,
-          conditionOptions,
-          statusOptions,
-          lastUpdated: pushTs
-        };
+    // Lưu trọn vẹn snapshot vào IndexedDB ngay lập tức (không giới hạn 5MB như localStorage)
+    saveCachedDatabaseToIdb({
+      assets,
+      departments,
+      locations,
+      transfers,
+      recalls,
+      liquidations,
+      inventorySessions,
+      auditLogs,
+      c53Events,
+      trash,
+      lastUpdated: changeTs,
+      hasPendingPush: true
+    }).then((ok) => {
+      if (ok) safeLocalStorageSet('qlts_idb_ready', '1');
+    });
 
-        if (syncEngine === 'supabase') {
-          const res = await pushDataToSupabase(payload);
-          if (res && res.status === 'ok') {
-            const finalTs = res.lastUpdated || pushTs;
-            lastSyncTimeRef.current = finalTs;
-            hasPendingLocalChangesRef.current = false;
-            safeLocalStorageSet('qlts_pending_push', '0');
-            safeLocalStorageSet('qlts_last_updated', String(finalTs));
-            setLastSyncTime(finalTs);
-            setSyncStatus('synced');
-            setSyncError(null);
-          }
-        } else {
-          const res = await pushServerData(payload);
-          if (res && res.status === 'ok') {
-            const finalTs = res.lastUpdated || pushTs;
-            lastSyncTimeRef.current = finalTs;
-            hasPendingLocalChangesRef.current = false;
-            safeLocalStorageSet('qlts_pending_push', '0');
-            safeLocalStorageSet('qlts_last_updated', String(finalTs));
-            setLastSyncTime(finalTs);
-            setSyncStatus('synced');
-            setSyncError(null);
-          }
-        }
-      } catch (err) {
-        setSyncStatus('offline');
-        setSyncError(err.message);
-      }
+    const timer = setTimeout(() => {
+      executePush(latestPayloadRef.current);
     }, 300);
 
     return () => clearTimeout(timer);
@@ -681,7 +783,33 @@ export function AssetProvider({ children }) {
     assetTypeOptions,
     conditionOptions,
     statusOptions,
-    syncEngine
+    syncEngine,
+    incomingSyncTick,
+    executePush
+  ]);
+
+  // Giải phóng cờ isIncomingSyncRef sau khi Effect #2 đã chạy xong trong cùng commit
+  useEffect(() => {
+    if (isIncomingSyncRef.current) {
+      isIncomingSyncRef.current = false;
+    }
+  }, [
+    assets,
+    departments,
+    locations,
+    transfers,
+    recalls,
+    liquidations,
+    inventorySessions,
+    auditLogs,
+    c53Events,
+    c53Config,
+    trash,
+    assetTypeOptions,
+    conditionOptions,
+    statusOptions,
+    syncEngine,
+    incomingSyncTick
   ]);
 
   // 3. Cơ chế đồng bộ nhận dữ liệu từ các thiết bị khác:
@@ -701,10 +829,14 @@ export function AssetProvider({ children }) {
         (channelStatus) => {
           if (!active) return;
           if (channelStatus === 'SUBSCRIBED') {
-            setSyncStatus('synced');
-            setSyncError(null);
+            if (!hasPendingLocalChangesRef.current) {
+              setSyncStatus('synced');
+              setSyncError(null);
+            }
           } else if (channelStatus === 'CHANNEL_ERROR' || channelStatus === 'TIMED_OUT') {
-            setSyncStatus('offline');
+            if (hasPendingLocalChangesRef.current) {
+              setSyncStatus('offline');
+            }
           }
         }
       );
@@ -786,6 +918,78 @@ export function AssetProvider({ children }) {
     };
   }, [syncEngine, applyServerData, syncStatus]);
 
+  // Tự động thử đồng bộ lại mỗi 8 giây nếu có thay đổi chưa lên Cloud (mất mạng / timeout)
+  const retryPendingSync = useCallback(async () => {
+    if (!hasPendingLocalChangesRef.current || isPushingRef.current) return { skipped: true };
+    const payload = latestPayloadRef.current || {
+      assets,
+      departments,
+      locations,
+      transfers,
+      recalls,
+      liquidations,
+      inventorySessions,
+      auditLogs,
+      c53Events,
+      c53Config,
+      trash,
+      assetTypeOptions,
+      conditionOptions,
+      statusOptions,
+      lastUpdated: Date.now()
+    };
+    return executePush(payload);
+  }, [
+    assets,
+    departments,
+    locations,
+    transfers,
+    recalls,
+    liquidations,
+    inventorySessions,
+    auditLogs,
+    c53Events,
+    c53Config,
+    trash,
+    assetTypeOptions,
+    conditionOptions,
+    statusOptions,
+    executePush
+  ]);
+
+  useEffect(() => {
+    if (!hasPendingUnsynced || syncStatus === 'conflict' || syncStatus === 'syncing') return;
+
+    const intervalId = setInterval(() => {
+      if (hasPendingLocalChangesRef.current && !isPushingRef.current) {
+        retryPendingSync();
+      }
+    }, 8000);
+
+    const handleOnline = () => {
+      if (hasPendingLocalChangesRef.current && !isPushingRef.current) {
+        retryPendingSync();
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [hasPendingUnsynced, syncStatus, retryPendingSync]);
+
+  // Cảnh báo nếu người dùng đóng/tải lại trang khi còn thay đổi chưa đồng bộ lên Cloud
+  useEffect(() => {
+    if (!hasPendingUnsynced && syncStatus !== 'syncing' && syncStatus !== 'conflict') return;
+    const handleBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasPendingUnsynced, syncStatus]);
+
   // Cưỡng bức làm mới dữ liệu từ máy chủ / Supabase
   const syncNow = async () => {
     setSyncStatus('syncing');
@@ -809,51 +1013,34 @@ export function AssetProvider({ children }) {
 
   // Cưỡng chế đẩy toàn bộ dữ liệu máy này lên máy chủ / Supabase
   const forcePushToServer = async () => {
-    setSyncStatus('syncing');
-    try {
-      const pushTs = Date.now();
-      lastSyncTimeRef.current = pushTs;
-      const payload = {
-        assets,
-        departments,
-        locations,
-        transfers,
-        recalls,
-        liquidations,
-        inventorySessions,
-        auditLogs,
-        c53Events,
-        c53Config,
-        trash,
-        assetTypeOptions,
-        conditionOptions,
-        statusOptions,
-        lastUpdated: pushTs
-      };
+    const pushTs = Date.now();
+    lastSyncTimeRef.current = pushTs;
+    const payload = {
+      assets,
+      departments,
+      locations,
+      transfers,
+      recalls,
+      liquidations,
+      inventorySessions,
+      auditLogs,
+      c53Events,
+      c53Config,
+      trash,
+      assetTypeOptions,
+      conditionOptions,
+      statusOptions,
+      lastUpdated: pushTs
+    };
+    return executePush(payload, { force: true });
+  };
 
-      if (syncEngine === 'supabase') {
-        const res = await pushDataToSupabase(payload);
-        const finalTs = res.lastUpdated || pushTs;
-        lastSyncTimeRef.current = finalTs;
-        setLastSyncTime(finalTs);
-      } else {
-        const res = await pushServerData(payload);
-        const finalTs = res.lastUpdated || pushTs;
-        lastSyncTimeRef.current = finalTs;
-        setLastSyncTime(finalTs);
-      }
+  const resolveConflictUseServer = async () => {
+    return syncNow();
+  };
 
-      hasPendingLocalChangesRef.current = false;
-      safeLocalStorageSet('qlts_pending_push', '0');
-      safeLocalStorageSet('qlts_last_updated', String(lastSyncTimeRef.current));
-      setSyncStatus('synced');
-      setSyncError(null);
-      return { success: true };
-    } catch (err) {
-      setSyncStatus('offline');
-      setSyncError(err.message);
-      return { success: false, error: err.message };
-    }
+  const resolveConflictForcePush = async () => {
+    return forcePushToServer();
   };
 
   // Xuất file backup JSON
@@ -3683,6 +3870,8 @@ export function AssetProvider({ children }) {
     localStorage.removeItem('qlts_c53_events');
     localStorage.removeItem('qlts_c53_config');
     localStorage.removeItem('qlts_trash');
+    localStorage.removeItem('qlts_idb_ready');
+    clearCachedDatabaseInIdb();
 
     try {
       if (syncEngine === 'supabase') {
@@ -4487,8 +4676,13 @@ export function AssetProvider({ children }) {
       syncStatus,
       lastSyncTime,
       syncError,
+      hasPendingUnsynced,
+      syncConflictInfo,
       syncNow,
+      retryPendingSync,
       forcePushToServer,
+      resolveConflictUseServer,
+      resolveConflictForcePush,
       exportBackup,
       importBackup
     }}>

@@ -7,6 +7,7 @@ import { fetchDataFromSupabase, isSupabaseEnabled } from '../services/supabaseSy
 import { fetchServerData } from '../services/syncService';
 import { cleanText, sanitizeAsset } from '../utils/normalize';
 import { generateAssetCardImageDataUrl } from '../utils/assetCardImage';
+import { loadCachedDatabaseFromIdb } from '../utils/storageHelper';
 
 function findAssetInList(list, query) {
   if (!Array.isArray(list) || !query) return null;
@@ -59,6 +60,14 @@ export default function AssetPublicProfile({ assetQuery }) {
           const localMatched = findAssetInList(JSON.parse(rawLocal), assetQuery);
           if (localMatched) {
             renderedFromCache = await renderAsset(localMatched, localActiveYear);
+          }
+        } else {
+          const idbSnap = await loadCachedDatabaseFromIdb();
+          if (idbSnap && Array.isArray(idbSnap.assets)) {
+            const idbMatched = findAssetInList(idbSnap.assets, assetQuery);
+            if (idbMatched) {
+              renderedFromCache = await renderAsset(idbMatched, localActiveYear);
+            }
           }
         }
       } catch {

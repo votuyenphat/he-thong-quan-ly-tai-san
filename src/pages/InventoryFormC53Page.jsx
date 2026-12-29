@@ -158,10 +158,37 @@ export default function InventoryFormC53Page({ setActiveTab }) {
   const selectedYear = Number(sharedFilters?.c53Year) || activeReportYear;
   const setSelectedYear = (yr) => updateSharedFilter({ c53Year: Number(yr) });
   const groupMode = sharedFilters?.c53GroupMode || 'auto'; // 'auto' | 'single' | 'by_room'
-  const [reportTabMode, setReportTabMode] = useState('c53'); // 'c53' | 'personal'
+  const [reportTabMode, setReportTabMode] = useState(() =>
+    sharedFilters?.category === 'Tài sản cá nhân' ? 'personal' : 'c53'
+  ); // 'c53' | 'personal'
   const [viewingSnapshot, setViewingSnapshot] = useState(null);
   const [highlightChanges, setHighlightChanges] = useState(false);
   const [showCostValues, setShowCostValues] = useState(false); // Mẫu C53-HD mặc định gọn như hình 1, có thể bật hiện Nguyên giá 1 chạm
+
+  // Tự động đồng bộ chế độ xem khi người dùng lọc Phân loại = "Tài sản cá nhân" hoặc chọn phân loại khác
+  const prevSharedCategoryRef = useRef(sharedFilters?.category || 'ALL');
+  useEffect(() => {
+    const curCat = sharedFilters?.category || 'ALL';
+    if (curCat === 'Tài sản cá nhân') {
+      setReportTabMode('personal');
+    } else if (
+      (curCat !== 'ALL' && curCat !== '') ||
+      prevSharedCategoryRef.current === 'Tài sản cá nhân'
+    ) {
+      setReportTabMode('c53');
+    }
+    prevSharedCategoryRef.current = curCat;
+  }, [sharedFilters?.category]);
+
+  const handleReportTabModeChange = (nextMode) => {
+    const curCat = sharedFilters?.category || 'ALL';
+    if (nextMode === 'c53' && curCat === 'Tài sản cá nhân') {
+      updateSharedFilter({ category: 'ALL' });
+    } else if (nextMode === 'personal' && curCat !== 'ALL' && curCat !== 'Tài sản cá nhân') {
+      updateSharedFilter({ category: 'ALL' });
+    }
+    setReportTabMode(nextMode);
+  };
 
   // Nhận chuyển hướng mở nhanh đúng Phòng/Khoa từ Danh mục tài sản hoặc Cây Phòng/Ban
   useEffect(() => {
@@ -913,7 +940,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             <select
               className="form-select"
               value={reportTabMode}
-              onChange={(e) => setReportTabMode(e.target.value)}
+              onChange={(e) => handleReportTabModeChange(e.target.value)}
               style={{
                 fontWeight: 700,
                 ...(isPersonalMode
@@ -1163,7 +1190,7 @@ export default function InventoryFormC53Page({ setActiveTab }) {
             {!isPersonalMode && personalRows.length > 0 && (
               <button
                 type="button"
-                onClick={() => setReportTabMode('personal')}
+                onClick={() => handleReportTabModeChange('personal')}
                 style={{
                   padding: '3px 10px',
                   borderRadius: 14,
