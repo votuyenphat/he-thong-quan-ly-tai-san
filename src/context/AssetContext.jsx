@@ -44,7 +44,12 @@ import {
 import {
   isSupabaseEnabled,
   fetchDataFromSupabase,
+  fetchChangedV4Slices,
+  mergeChangedV4RowsIntoPayload,
+  buildV4SlicesIncremental,
+  assemblePayloadFromV4Rows,
   pushDataToSupabase,
+  pushDirtySlicesToSupabase,
   subscribeToSupabaseRealtime,
   ensureDailySupabaseBackup,
   SyncConflictError
@@ -82,6 +87,8 @@ import {
   safeLocalStorageSetJSON,
   loadCachedDatabaseFromIdb,
   saveCachedDatabaseToIdb,
+  saveDirtySlicesToIdb,
+  markIdbSyncClean,
   clearCachedDatabaseInIdb
 } from '../utils/storageHelper';
 
@@ -295,22 +302,28 @@ export function AssetProvider({ children }) {
   useEffect(() => {
     if (!isInitializedRef.current) return;
     let hasDirtyData = false;
-    const eventLocByAssetId = new Map();
-    if (Array.isArray(c53Events)) {
-      for (let i = c53Events.length - 1; i >= 0; i--) {
-        const ev = c53Events[i];
-        if (!ev?.assetId || eventLocByAssetId.has(ev.assetId)) continue;
-        if (!isUnassignedLocationPath(ev.locationPath)) {
-          eventLocByAssetId.set(ev.assetId, cleanText(ev.locationPath));
+    let eventLocByAssetId = null;
+
+    const getEventLocMap = () => {
+      if (eventLocByAssetId) return eventLocByAssetId;
+      eventLocByAssetId = new Map();
+      if (Array.isArray(c53Events)) {
+        for (let i = c53Events.length - 1; i >= 0; i--) {
+          const ev = c53Events[i];
+          if (!ev?.assetId || eventLocByAssetId.has(ev.assetId)) continue;
+          if (!isUnassignedLocationPath(ev.locationPath)) {
+            eventLocByAssetId.set(ev.assetId, cleanText(ev.locationPath));
+          }
         }
       }
-    }
+      return eventLocByAssetId;
+    };
 
     const healed = assets.map(a => {
       let clean = sanitizeAsset(a);
       if (isFrequentlyTransferredCategory(clean) && isUnassignedLocationPath(clean.locationPath)) {
         const recovered =
-          eventLocByAssetId.get(clean.id) ||
+          getEventLocMap().get(clean.id) ||
           inferDepartmentLocationPath(clean.departmentName, assets, locations);
         if (recovered) {
           clean = { ...clean, locationPath: recovered };
@@ -360,8 +373,16 @@ export function AssetProvider({ children }) {
   const isInitializedRef = useRef(false);
   const lastSyncTimeRef = useRef(Number(localStorage.getItem('qlts_last_updated') || 0));
   const serverKnownLastUpdatedRef = useRef(0);
+  const v4SliceMetaRef = useRef({});
+  const sliceBuilderCacheRef = useRef(null);
+  const idbSliceFingerprintsRef = useRef({});
+  const latestPrecomputedSlicesRef = useRef(null);
   const hasPendingLocalChangesRef = useRef(false);
   const latestPayloadRef = useRef(null);
+  const configOptionsRef = useRef({ c53Config, assetTypeOptions, conditionOptions, statusOptions });
+  useEffect(() => {
+    configOptionsRef.current = { c53Config, assetTypeOptions, conditionOptions, statusOptions };
+  }, [c53Config, assetTypeOptions, conditionOptions, statusOptions]);
   const isPushingRef = useRef(false);
 
   // Kích hoạt nạp lại engine đồng bộ khi người dùng đổi cấu hình
@@ -423,25 +444,62 @@ export function AssetProvider({ children }) {
 
     const t = serverData.lastUpdated || Date.now();
     lastSyncTimeRef.current = t;
-    if (!fromCache) {
+    if (serverData._v4SliceMeta && typeof serverData._v4SliceMeta === 'object') {
+      v4SliceMetaRef.current = serverData._v4SliceMeta;
+    }
+
+    const prevLatest = latestPayloadRef.current || {};
+    const cfgOpts = configOptionsRef.current;
+    const assembledLatest = {
+      assets: nextAssets || prevLatest.assets || [],
+      departments: nextDepartments || prevLatest.departments || [],
+      locations: nextLocations || prevLatest.locations || [],
+      transfers: nextTransfers || prevLatest.transfers || [],
+      recalls: nextRecalls || prevLatest.recalls || [],
+      liquidations: nextLiquidations || prevLatest.liquidations || [],
+      inventorySessions: nextInventorySessions || prevLatest.inventorySessions || [],
+      auditLogs: nextAuditLogs || prevLatest.auditLogs || [],
+      c53Events: nextC53Events || prevLatest.c53Events || [],
+      c53Config: serverData.c53Config && typeof serverData.c53Config === 'object' ? normalizeC53Config(serverData.c53Config) : cfgOpts.c53Config,
+      trash: nextTrash || prevLatest.trash || [],
+      assetTypeOptions: Array.isArray(serverData.assetTypeOptions) && serverData.assetTypeOptions.length > 0 ? serverData.assetTypeOptions : cfgOpts.assetTypeOptions,
+      conditionOptions: Array.isArray(serverData.conditionOptions) && serverData.conditionOptions.length > 0 ? serverData.conditionOptions : cfgOpts.conditionOptions,
+      statusOptions: Array.isArray(serverData.statusOptions) && serverData.statusOptions.length > 0 ? serverData.statusOptions : cfgOpts.statusOptions,
+      lastUpdated: t
+    };
+    latestPayloadRef.current = assembledLatest;
+
+    const { slices: slicesForIdb, cache: nextBuilderCache } = buildV4SlicesIncremental(
+      assembledLatest,
+      v4SliceMetaRef.current,
+      sliceBuilderCacheRef.current
+    );
+    sliceBuilderCacheRef.current = nextBuilderCache;
+    latestPrecomputedSlicesRef.current = slicesForIdb;
+
+    if (fromCache) {
+      for (const [id, s] of Object.entries(slicesForIdb)) {
+        idbSliceFingerprintsRef.current[id] = s.fingerprint;
+      }
+    } else {
       serverKnownLastUpdatedRef.current = Number(serverData.lastUpdated) || t;
       safeLocalStorageSet('qlts_last_updated', String(t));
       setLastSyncTime(t);
       setSyncStatus('synced');
       setSyncError(null);
-      saveCachedDatabaseToIdb({
-        assets: nextAssets || [],
-        departments: nextDepartments || [],
-        locations: nextLocations || [],
-        transfers: nextTransfers || [],
-        recalls: nextRecalls || [],
-        liquidations: nextLiquidations || [],
-        inventorySessions: nextInventorySessions || [],
-        auditLogs: nextAuditLogs || [],
-        c53Events: nextC53Events || [],
-        trash: nextTrash || [],
+
+      const dirtyForIdb = {};
+      for (const [id, s] of Object.entries(slicesForIdb)) {
+        if (idbSliceFingerprintsRef.current[id] !== s.fingerprint) {
+          dirtyForIdb[id] = s.data;
+          idbSliceFingerprintsRef.current[id] = s.fingerprint;
+        }
+      }
+
+      saveDirtySlicesToIdb(dirtyForIdb, Object.keys(slicesForIdb), {
         lastUpdated: t,
-        hasPendingPush: false
+        hasPendingPush: false,
+        _v4SliceMeta: v4SliceMetaRef.current
       }).then((ok) => {
         if (ok) safeLocalStorageSet('qlts_idb_ready', '1');
       });
@@ -459,8 +517,20 @@ export function AssetProvider({ children }) {
       setSyncStatus('syncing');
       let cachedSnap = null;
       try {
-        cachedSnap = await loadCachedDatabaseFromIdb();
+        const rawCached = await loadCachedDatabaseFromIdb();
         if (!mounted) return;
+
+        if (rawCached && rawCached.format === 'v4_slices' && Array.isArray(rawCached.sliceRows)) {
+          const assembled = assemblePayloadFromV4Rows(rawCached.sliceRows);
+          cachedSnap = {
+            ...assembled,
+            lastUpdated: rawCached.lastUpdated || assembled.lastUpdated,
+            hasPendingPush: Boolean(rawCached.hasPendingPush),
+            _v4SliceMeta: rawCached._v4SliceMeta || assembled._v4SliceMeta
+          };
+        } else {
+          cachedSnap = rawCached;
+        }
 
         // Hiển thị nhanh dữ liệu từ IndexedDB (nếu có) trước khi nhận phản hồi từ Server
         if (
@@ -473,13 +543,51 @@ export function AssetProvider({ children }) {
         }
 
         let serverData = null;
+        let usedIncrementalZeroFetch = false;
+
         if (syncEngine === 'supabase') {
-          serverData = await fetchDataFromSupabase();
+          const cachedMeta = cachedSnap?._v4SliceMeta;
+          const canCheckIncremental =
+            cachedMeta &&
+            typeof cachedMeta === 'object' &&
+            Object.keys(cachedMeta).length > 0 &&
+            !cachedSnap?.hasPendingPush &&
+            Array.isArray(cachedSnap?.assets);
+
+          if (canCheckIncremental) {
+            try {
+              const inc = await fetchChangedV4Slices(cachedMeta);
+              if (!mounted) return;
+              if (inc && Array.isArray(inc.versionRows) && inc.versionRows.length > 0) {
+                if (!inc.changed) {
+                  usedIncrementalZeroFetch = true;
+                  v4SliceMetaRef.current = cachedMeta;
+                  serverKnownLastUpdatedRef.current = Number(cachedSnap.lastUpdated) || 0;
+                  setLastSyncTime(Number(cachedSnap.lastUpdated) || Date.now());
+                  setSyncStatus('synced');
+                  setSyncError(null);
+                  ensureDailySupabaseBackup(cachedSnap);
+                } else {
+                  serverData = mergeChangedV4RowsIntoPayload(cachedSnap, cachedMeta, inc.changedRows);
+                }
+              }
+            } catch {
+              // Fallback tải đầy đủ nếu kiểm tra tăng dần gặp lỗi
+            }
+          }
+
+          if (!usedIncrementalZeroFetch && !serverData) {
+            serverData = await fetchDataFromSupabase();
+          }
         } else {
           serverData = await fetchServerData();
         }
 
         if (!mounted) return;
+
+        if (usedIncrementalZeroFetch) {
+          return;
+        }
 
         const serverHasData = serverData && (
           (serverData.assets && serverData.assets.length > 0) ||
@@ -523,15 +631,16 @@ export function AssetProvider({ children }) {
           };
 
           if (syncEngine === 'supabase') {
-            const res = await pushDataToSupabase(payload, {
-              expectedLastUpdated: serverLastTs > 0 ? serverLastTs : null
+            const res = await pushDirtySlicesToSupabase(payload, v4SliceMetaRef.current, {
+              force: Object.keys(v4SliceMetaRef.current).length === 0
             });
+            if (res?.updatedSliceMeta) v4SliceMetaRef.current = res.updatedSliceMeta;
             serverKnownLastUpdatedRef.current = Number(res?.lastUpdated) || pushTs;
           } else {
             await pushServerData(payload);
           }
           if (!mounted) return;
-          applyServerData(payload);
+          applyServerData({ ...payload, _v4SliceMeta: v4SliceMetaRef.current });
         } else if (serverHasData) {
           // Máy chủ/Cloud đã có dữ liệu -> nạp dữ liệu mới nhất vào thiết bị này
           serverKnownLastUpdatedRef.current = Number(serverData?.lastUpdated) || 0;
@@ -563,9 +672,8 @@ export function AssetProvider({ children }) {
               lastUpdated: pushTs
             };
             if (syncEngine === 'supabase') {
-              const res = await pushDataToSupabase(healedPayload, {
-                expectedLastUpdated: serverLastTs > 0 ? serverLastTs : null
-              });
+              const res = await pushDirtySlicesToSupabase(healedPayload, v4SliceMetaRef.current);
+              if (res?.updatedSliceMeta) v4SliceMetaRef.current = res.updatedSliceMeta;
               serverKnownLastUpdatedRef.current = Number(res?.lastUpdated) || pushTs;
             } else {
               await pushServerData(healedPayload);
@@ -638,7 +746,7 @@ export function AssetProvider({ children }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [applyServerData, syncEngine, engineReloadKey]);
 
-  // Hàm đẩy dữ liệu an toàn kèm Optimistic Locking (dùng chung cho auto-push và retry)
+  // Hàm đẩy dữ liệu an toàn theo từng mảnh thay đổi kèm Optimistic Locking
   const executePush = useCallback(async (basePayload, { force = false } = {}) => {
     if (!basePayload || isPushingRef.current) return { skipped: true };
     isPushingRef.current = true;
@@ -649,15 +757,19 @@ export function AssetProvider({ children }) {
       lastSyncTimeRef.current = pushTs;
       safeLocalStorageSet('qlts_last_updated', String(pushTs));
       const pushPayload = { ...basePayload, lastUpdated: pushTs };
+      const precomputedSlices = !force ? latestPrecomputedSlicesRef.current : null;
 
       const res = syncEngine === 'supabase'
-        ? await pushDataToSupabase(pushPayload, {
-            expectedLastUpdated: !force && serverKnownLastUpdatedRef.current > 0 ? serverKnownLastUpdatedRef.current : null,
-            force
+        ? await pushDirtySlicesToSupabase(pushPayload, v4SliceMetaRef.current, {
+            force,
+            precomputedSlices
           })
         : await pushServerData(pushPayload);
 
       if (res && res.status === 'ok') {
+        if (res.updatedSliceMeta) {
+          v4SliceMetaRef.current = res.updatedSliceMeta;
+        }
         const finalTs = Number(res.lastUpdated) || pushTs;
         serverKnownLastUpdatedRef.current = finalTs;
 
@@ -669,20 +781,7 @@ export function AssetProvider({ children }) {
           setSyncConflictInfo(null);
           safeLocalStorageSet('qlts_pending_push', '0');
           safeLocalStorageSet('qlts_last_updated', String(finalTs));
-          saveCachedDatabaseToIdb({
-            assets: pushPayload.assets,
-            departments: pushPayload.departments,
-            locations: pushPayload.locations,
-            transfers: pushPayload.transfers,
-            recalls: pushPayload.recalls,
-            liquidations: pushPayload.liquidations,
-            inventorySessions: pushPayload.inventorySessions,
-            auditLogs: pushPayload.auditLogs,
-            c53Events: pushPayload.c53Events,
-            trash: pushPayload.trash,
-            lastUpdated: finalTs,
-            hasPendingPush: false
-          });
+          markIdbSyncClean(finalTs, v4SliceMetaRef.current, Object.keys(v4SliceMetaRef.current));
         } else {
           shouldFollowUp = true;
         }
@@ -693,6 +792,9 @@ export function AssetProvider({ children }) {
       }
       return { success: false };
     } catch (err) {
+      if (err?.partialSliceMeta) {
+        v4SliceMetaRef.current = err.partialSliceMeta;
+      }
       if (err instanceof SyncConflictError || err?.code === 'SYNC_CONFLICT') {
         setSyncConflictInfo({ serverLastUpdated: err.serverLastUpdated || 0 });
         setSyncStatus('conflict');
@@ -709,12 +811,12 @@ export function AssetProvider({ children }) {
           if (hasPendingLocalChangesRef.current && !isPushingRef.current) {
             executePush(latestPayloadRef.current);
           }
-        }, 150);
+        }, 80);
       }
     }
   }, [syncEngine]);
 
-  // 2. Tự động lưu IndexedDB & đẩy thay đổi lên máy chủ / Supabase khi người dùng thao tác (Debounce 300ms)
+  // 2. Lưu CHỈ mảnh thay đổi vào IndexedDB (~100 KB) & đẩy lên Cloud nhanh (Debounce 100ms)
   useEffect(() => {
     if (!isInitializedRef.current) return;
     if (isIncomingSyncRef.current) return;
@@ -745,27 +847,52 @@ export function AssetProvider({ children }) {
     };
     latestPayloadRef.current = payload;
 
-    // Lưu trọn vẹn snapshot vào IndexedDB ngay lập tức (không giới hạn 5MB như localStorage)
-    saveCachedDatabaseToIdb({
-      assets,
-      departments,
-      locations,
-      transfers,
-      recalls,
-      liquidations,
-      inventorySessions,
-      auditLogs,
-      c53Events,
-      trash,
-      lastUpdated: changeTs,
-      hasPendingPush: true
-    }).then((ok) => {
-      if (ok) safeLocalStorageSet('qlts_idb_ready', '1');
-    });
+    const { slices, cache: nextBuilderCache } = buildV4SlicesIncremental(
+      payload,
+      v4SliceMetaRef.current,
+      sliceBuilderCacheRef.current
+    );
+    sliceBuilderCacheRef.current = nextBuilderCache;
+    latestPrecomputedSlicesRef.current = slices;
+
+    const dirtyForIdb = {};
+    for (const [id, s] of Object.entries(slices)) {
+      if (idbSliceFingerprintsRef.current[id] !== s.fingerprint) {
+        dirtyForIdb[id] = s.data;
+        idbSliceFingerprintsRef.current[id] = s.fingerprint;
+      }
+    }
+
+    if (syncEngine === 'supabase') {
+      saveDirtySlicesToIdb(dirtyForIdb, Object.keys(slices), {
+        lastUpdated: changeTs,
+        hasPendingPush: true,
+        _v4SliceMeta: v4SliceMetaRef.current
+      }).then((ok) => {
+        if (ok) safeLocalStorageSet('qlts_idb_ready', '1');
+      });
+    } else {
+      saveCachedDatabaseToIdb({
+        assets,
+        departments,
+        locations,
+        transfers,
+        recalls,
+        liquidations,
+        inventorySessions,
+        auditLogs,
+        c53Events,
+        trash,
+        lastUpdated: changeTs,
+        hasPendingPush: true
+      }).then((ok) => {
+        if (ok) safeLocalStorageSet('qlts_idb_ready', '1');
+      });
+    }
 
     const timer = setTimeout(() => {
       executePush(latestPayloadRef.current);
-    }, 300);
+    }, 40);
 
     return () => clearTimeout(timer);
   }, [
@@ -820,10 +947,45 @@ export function AssetProvider({ children }) {
 
     if (syncEngine === 'supabase') {
       const unsubscribe = subscribeToSupabaseRealtime(
-        (remoteData) => {
-          if (!active || !isInitializedRef.current || hasPendingLocalChangesRef.current) return;
-          if (remoteData && remoteData.lastUpdated && remoteData.lastUpdated > (lastSyncTimeRef.current || 0)) {
-            applyServerData(remoteData);
+        async (eventInfo) => {
+          if (!active || !isInitializedRef.current || hasPendingLocalChangesRef.current || !eventInfo) return;
+
+          if (eventInfo.kind === 'v4_slice') {
+            const knownTs = Number(v4SliceMetaRef.current?.[eventInfo.id]?.lastUpdated || 0);
+            if (eventInfo.lastUpdated <= knownTs) return;
+
+            const basePayload = latestPayloadRef.current;
+            if (basePayload && eventInfo.row?.data !== undefined) {
+              const merged = mergeChangedV4RowsIntoPayload(
+                basePayload,
+                v4SliceMetaRef.current,
+                [eventInfo.row]
+              );
+              applyServerData(merged);
+              return;
+            }
+
+            try {
+              const inc = await fetchChangedV4Slices(v4SliceMetaRef.current);
+              if (!active || hasPendingLocalChangesRef.current) return;
+              if (inc.changed && inc.changedRows.length > 0 && latestPayloadRef.current) {
+                const merged = mergeChangedV4RowsIntoPayload(
+                  latestPayloadRef.current,
+                  v4SliceMetaRef.current,
+                  inc.changedRows
+                );
+                applyServerData(merged);
+              }
+            } catch {
+              // ignore transient realtime fetch failure
+            }
+            return;
+          }
+
+          if (eventInfo.kind === 'legacy_main' && eventInfo.data?.lastUpdated > (lastSyncTimeRef.current || 0)) {
+            if (Object.keys(v4SliceMetaRef.current || {}).length === 0) {
+              applyServerData(eventInfo.data);
+            }
           }
         },
         (channelStatus) => {
@@ -841,19 +1003,31 @@ export function AssetProvider({ children }) {
         }
       );
 
-      // Đồng bộ lại khi quay lại tab / mở khóa màn hình điện thoại
+      // Đồng bộ lại khi quay lại tab / mở khóa màn hình điện thoại (chỉ tải mảnh thay đổi)
       const handleVisibilityChange = async () => {
         if (document.visibilityState === 'visible' && isInitializedRef.current && !hasPendingLocalChangesRef.current) {
           try {
-            const fresh = await fetchDataFromSupabase();
-            if (
-              active &&
-              !hasPendingLocalChangesRef.current &&
-              fresh &&
-              fresh.lastUpdated &&
-              fresh.lastUpdated > (lastSyncTimeRef.current || 0)
-            ) {
-              applyServerData(fresh);
+            if (Object.keys(v4SliceMetaRef.current || {}).length > 0 && latestPayloadRef.current) {
+              const inc = await fetchChangedV4Slices(v4SliceMetaRef.current);
+              if (active && !hasPendingLocalChangesRef.current && inc.changed && inc.changedRows.length > 0) {
+                const merged = mergeChangedV4RowsIntoPayload(
+                  latestPayloadRef.current,
+                  v4SliceMetaRef.current,
+                  inc.changedRows
+                );
+                applyServerData(merged);
+              }
+            } else {
+              const fresh = await fetchDataFromSupabase();
+              if (
+                active &&
+                !hasPendingLocalChangesRef.current &&
+                fresh &&
+                fresh.lastUpdated &&
+                fresh.lastUpdated > (lastSyncTimeRef.current || 0)
+              ) {
+                applyServerData(fresh);
+              }
             }
           } catch (e) {
             // silent catch on focus
@@ -3875,7 +4049,13 @@ export function AssetProvider({ children }) {
 
     try {
       if (syncEngine === 'supabase') {
-        await pushDataToSupabase(emptyPayload);
+        const res = await pushDataToSupabase(emptyPayload, {
+          knownSliceMeta: v4SliceMetaRef.current,
+          force: true
+        });
+        if (res?.updatedSliceMeta) v4SliceMetaRef.current = res.updatedSliceMeta;
+        sliceBuilderCacheRef.current = null;
+        idbSliceFingerprintsRef.current = {};
       } else {
         await pushServerData(emptyPayload);
       }

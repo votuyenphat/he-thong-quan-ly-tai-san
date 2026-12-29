@@ -351,6 +351,16 @@ export function AuthProvider({ children }) {
   }, [syncUserAccountsWithCloud, initialSession.logoutReason, markUserActive]);
 
 
+  const withTimeout = (promise, ms = 3000) => {
+    let timer;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('TIMEOUT')), ms);
+      })
+    ]).finally(() => clearTimeout(timer));
+  };
+
   // ================= ĐĂNG NHẬP BẰNG EMAIL & MẬT KHẨU =================
   const loginWithPassword = async (email, password) => {
     const cleanEmail = cleanText(email).toLowerCase();
@@ -365,19 +375,22 @@ export function AuthProvider({ children }) {
       const supabase = getSupabaseClient();
       let supabaseLoggedIn = false;
 
-      // 1. Thử đăng nhập qua Supabase Auth nếu có client
+      // 1. Thử đăng nhập qua Supabase Auth nếu có client (giới hạn chờ tối đa 3 giây để không bị treo)
       if (supabase) {
         try {
-          const { data, error } = await supabase.auth.signInWithPassword({
-            email: cleanEmail,
-            password: cleanPass
-          });
+          const { data, error } = await withTimeout(
+            supabase.auth.signInWithPassword({
+              email: cleanEmail,
+              password: cleanPass
+            }),
+            3000
+          );
 
           if (!error && data?.user) {
             supabaseLoggedIn = true;
           }
         } catch (e) {
-          console.warn('[Supabase Auth] Đăng nhập online không thành công, thử cơ chế nội bộ:', e);
+          console.warn('[Supabase Auth] Đăng nhập online chậm/không thành công, chuyển sang kiểm tra cục bộ:', e?.message || e);
         }
       }
 
@@ -386,10 +399,10 @@ export function AuthProvider({ children }) {
       let currentAccounts = userAccounts;
       let matchedAccount = currentAccounts.find(u => u.email?.toLowerCase() === cleanEmail);
 
-      // Nếu không tìm thấy cục bộ và không phải Super Admin, thử kéo dữ liệu mới nhất từ Supabase Cloud
+      // Nếu không tìm thấy cục bộ và không phải Super Admin, thử kéo dữ liệu mới nhất từ Supabase Cloud (tối đa 3 giây)
       if (!matchedAccount && !isSA) {
         try {
-          const remote = await fetchUserAccountsFromSupabase();
+          const remote = await withTimeout(fetchUserAccountsFromSupabase(), 3000);
           if (remote?.accounts && Array.isArray(remote.accounts) && remote.accounts.length > 0) {
             currentAccounts = remote.accounts;
             setUserAccounts(currentAccounts);
@@ -397,7 +410,7 @@ export function AuthProvider({ children }) {
             matchedAccount = currentAccounts.find(u => u.email?.toLowerCase() === cleanEmail);
           }
         } catch (err) {
-          console.warn('[Auth] Lỗi fetch tài khoản từ cloud khi login:', err);
+          console.warn('[Auth] Lỗi/timeout fetch tài khoản từ cloud khi login:', err?.message || err);
         }
       }
 
@@ -408,7 +421,7 @@ export function AuthProvider({ children }) {
 
         if (!supabaseLoggedIn && cleanPass !== 'Admin@123456' && cleanPass !== storedPass && cleanPass !== cloudAdminPass) {
           try {
-            const remote = await fetchUserAccountsFromSupabase();
+            const remote = await withTimeout(fetchUserAccountsFromSupabase(), 3000);
             if (remote?.accounts && Array.isArray(remote.accounts) && remote.accounts.length > 0) {
               setUserAccounts(remote.accounts);
               localStorage.setItem('qlts_user_accounts', JSON.stringify(remote.accounts));
@@ -417,7 +430,7 @@ export function AuthProvider({ children }) {
               if (remoteSA) matchedAccount = remoteSA;
             }
           } catch (err) {
-            console.warn('[Auth] Lỗi tải mật khẩu Super Admin từ cloud:', err);
+            console.warn('[Auth] Lỗi/timeout tải mật khẩu Super Admin từ cloud:', err?.message || err);
           }
         }
 

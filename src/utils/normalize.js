@@ -298,6 +298,144 @@ export function sanitizeAssetList(assets) {
   return assets.map(sanitizeAsset);
 }
 
+const COMPACT_OMIT_EMPTY_KEYS = [
+  'brand',
+  'notes',
+  'importDate',
+  'purchaseDate',
+  'assetCategory',
+  'obsoleteReason',
+  'technicalSpecs',
+  'c53UseYear',
+  'remainingPercent',
+  'fundingSource'
+];
+
+const COMPACT_OMIT_NULL_KEYS = [
+  'purchaseYear',
+  'lifespanYears',
+  'exportYear',
+  'importYear'
+];
+
+/**
+ * Thu gọn bản ghi tài sản trước khi đẩy lên Cloud (bỏ các trường rỗng/mặc định) để giảm ~25-35% dung lượng JSON.
+ */
+export function compactAssetForStorage(asset) {
+  if (!asset || typeof asset !== 'object') return asset;
+  const out = { ...asset };
+
+  for (const k of COMPACT_OMIT_EMPTY_KEYS) {
+    if (out[k] === '' || out[k] === null || out[k] === undefined) {
+      delete out[k];
+    }
+  }
+  for (const k of COMPACT_OMIT_NULL_KEYS) {
+    if (out[k] === null || out[k] === undefined || out[k] === '') {
+      delete out[k];
+    }
+  }
+  if (Array.isArray(out.documents) && out.documents.length === 0) {
+    delete out.documents;
+  }
+  if (out.maintenanceStatus === 'Bình thường') {
+    delete out.maintenanceStatus;
+  }
+  if (out.trainingSuitability === 'Phù hợp đào tạo') {
+    delete out.trainingSuitability;
+  }
+  return out;
+}
+
+/**
+ * Khôi phục đầy đủ các trường mặc định sau khi đọc bản ghi tài sản thu gọn từ Cloud.
+ */
+export function hydrateCompactAsset(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  return sanitizeAsset({
+    brand: '',
+    notes: '',
+    importDate: '',
+    purchaseDate: '',
+    purchaseYear: null,
+    lifespanYears: null,
+    importYear: null,
+    exportYear: null,
+    c53UseYear: '',
+    remainingPercent: '',
+    documents: [],
+    ...raw
+  });
+}
+
+function compactSnapshotForStorage(snap) {
+  if (!snap || typeof snap !== 'object') return snap;
+  const out = {};
+  for (const [k, v] of Object.entries(snap)) {
+    if (v === '' || v === null || v === undefined) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function hydrateSnapshotFromStorage(snap) {
+  if (!snap || typeof snap !== 'object') return snap;
+  return {
+    notes: '',
+    c53UseYear: '',
+    importYear: null,
+    assetCategory: '',
+    remainingPercent: '',
+    ...snap
+  };
+}
+
+/**
+ * Thu gọn bản ghi c53Event trước khi lưu (bỏ trường rỗng & loại trùng lặp prevAssetSnapshot).
+ */
+export function compactC53EventForStorage(ev) {
+  if (!ev || typeof ev !== 'object') return ev;
+  const out = { ...ev };
+  if (out.subReason === '') delete out.subReason;
+  if (out.noteText === '') delete out.noteText;
+
+  const compactSnap = out.assetSnapshot ? compactSnapshotForStorage(out.assetSnapshot) : null;
+  if (compactSnap) out.assetSnapshot = compactSnap;
+
+  if (out.prevAssetSnapshot && typeof out.prevAssetSnapshot === 'object') {
+    const compactPrev = compactSnapshotForStorage(out.prevAssetSnapshot);
+    if (compactSnap && JSON.stringify(compactPrev) === JSON.stringify(compactSnap)) {
+      delete out.prevAssetSnapshot;
+      out._samePrev = 1;
+    } else {
+      out.prevAssetSnapshot = compactPrev;
+    }
+  }
+  return out;
+}
+
+/**
+ * Khôi phục bản ghi c53Event đầy đủ sau khi đọc từ lưu trữ thu gọn.
+ */
+export function hydrateC53Event(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  const out = { ...raw };
+  if (!('noteText' in out)) out.noteText = '';
+
+  const hydratedSnap = out.assetSnapshot ? hydrateSnapshotFromStorage(out.assetSnapshot) : null;
+  if (hydratedSnap) out.assetSnapshot = hydratedSnap;
+
+  if (out._samePrev) {
+    delete out._samePrev;
+    if (hydratedSnap) {
+      out.prevAssetSnapshot = { ...hydratedSnap };
+    }
+  } else if (out.prevAssetSnapshot) {
+    out.prevAssetSnapshot = hydrateSnapshotFromStorage(out.prevAssetSnapshot);
+  }
+  return out;
+}
+
 /**
  * Sắp xếp danh sách tài sản theo Tên tài sản dạng A-Z (hoặc Z-A) chuẩn tiếng Việt tự nhiên.
  * Cùng tên tài sản thì sắp xếp tiếp theo Mã tài sản.

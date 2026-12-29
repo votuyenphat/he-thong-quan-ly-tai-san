@@ -3,9 +3,9 @@
 
 import React, { useEffect, useState } from 'react';
 import { INITIAL_ASSETS } from '../data/mockData';
-import { fetchDataFromSupabase, isSupabaseEnabled } from '../services/supabaseSync';
+import { fetchAssetFastFromSupabase, isSupabaseEnabled, V4_ASSET_PREFIX } from '../services/supabaseSync';
 import { fetchServerData } from '../services/syncService';
-import { cleanText, sanitizeAsset } from '../utils/normalize';
+import { cleanText, sanitizeAsset, hydrateCompactAsset } from '../utils/normalize';
 import { generateAssetCardImageDataUrl } from '../utils/assetCardImage';
 import { loadCachedDatabaseFromIdb } from '../utils/storageHelper';
 
@@ -63,7 +63,19 @@ export default function AssetPublicProfile({ assetQuery }) {
           }
         } else {
           const idbSnap = await loadCachedDatabaseFromIdb();
-          if (idbSnap && Array.isArray(idbSnap.assets)) {
+          if (idbSnap && idbSnap.format === 'v4_slices' && Array.isArray(idbSnap.sliceRows)) {
+            const q = cleanText(assetQuery).toLowerCase();
+            for (const r of idbSnap.sliceRows) {
+              if (!String(r?.id || '').startsWith(V4_ASSET_PREFIX) || !Array.isArray(r?.data?.items)) continue;
+              const rawMatch =
+                r.data.items.find(a => cleanText(a?.code).toLowerCase() === q) ||
+                r.data.items.find(a => cleanText(a?.id).toLowerCase() === q);
+              if (rawMatch) {
+                renderedFromCache = await renderAsset(hydrateCompactAsset(rawMatch), localActiveYear);
+                break;
+              }
+            }
+          } else if (idbSnap && Array.isArray(idbSnap.assets)) {
             const idbMatched = findAssetInList(idbSnap.assets, assetQuery);
             if (idbMatched) {
               renderedFromCache = await renderAsset(idbMatched, localActiveYear);
@@ -74,22 +86,25 @@ export default function AssetPublicProfile({ assetQuery }) {
         // ignore localStorage parse error
       }
 
-      // 2. Đồng bộ dữ liệu mới nhất từ Supabase Cloud (hoặc Server LAN) — cần thiết khi mở lần đầu trên điện thoại mới
+      // 2. Đồng bộ dữ liệu mới nhất từ Supabase Cloud (hoặc Server LAN) — chỉ đọc nhanh mảnh tài sản
       try {
-        let remoteData = null;
         if (isSupabaseEnabled()) {
-          remoteData = await fetchDataFromSupabase();
-        } else {
-          remoteData = await fetchServerData();
-        }
-        if (!active) return;
-
-        if (remoteData && Array.isArray(remoteData.assets)) {
-          const remoteMatched = findAssetInList(remoteData.assets, assetQuery);
-          if (remoteMatched) {
-            const remoteActiveYear = remoteData?.c53Config?.activeLedgerYear || localActiveYear;
-            await renderAsset(remoteMatched, remoteActiveYear);
+          const fastRes = await fetchAssetFastFromSupabase(assetQuery);
+          if (!active) return;
+          if (fastRes && fastRes.asset) {
+            await renderAsset(fastRes.asset, fastRes.activeLedgerYear || localActiveYear);
             return;
+          }
+        } else {
+          const remoteData = await fetchServerData();
+          if (!active) return;
+          if (remoteData && Array.isArray(remoteData.assets)) {
+            const remoteMatched = findAssetInList(remoteData.assets, assetQuery);
+            if (remoteMatched) {
+              const remoteActiveYear = remoteData?.c53Config?.activeLedgerYear || localActiveYear;
+              await renderAsset(remoteMatched, remoteActiveYear);
+              return;
+            }
           }
         }
       } catch {
