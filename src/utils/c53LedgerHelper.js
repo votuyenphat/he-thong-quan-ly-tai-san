@@ -422,14 +422,25 @@ export function computeDepartmentC53Form({
     });
 
     // Số lượng nhận điều chuyển đến (TRANSFER_IN) hoặc điều chỉnh cân bằng sổ sách (syncBookQty, VD: Trùng/lặp lại)
-    // trong năm `targetYear` được cộng/trừ vào Theo sổ kế toán để Sổ kế toán = Kiểm kê (Chênh lệch = 0).
-    // Riêng tài sản nhập mới (ADD) giữ Theo sổ kế toán = 0 trong năm nhập để Chênh lệch = +SL nhập;
-    // sang năm Y + 1 sẽ tự động chuyển sang Theo sổ kế toán (Chênh lệch = 0).
-    const additionsToBookInYear = eventsInYear
-      .filter(ev => ev.type === 'TRANSFER_IN' || ev.syncBookQty === true)
-      .reduce((sum, ev) => sum + (Number(ev.deltaQty) || 0), 0);
+    // trong năm `targetYear`:
+    // - Riêng tài sản nhập mới (ADD) giữ Theo sổ kế toán = 0 trong năm nhập để Chênh lệch = +SL nhập;
+    //   sang năm Y + 1 sẽ tự động chuyển sang Theo sổ kế toán (Chênh lệch = 0).
+    // - Khi phát sinh điều chỉnh cân bằng sổ sách (syncBookQty / Trùng/lặp lại), đồng bộ Theo sổ kế toán = Theo kiểm kê
+    //   tại đúng thời điểm điều chỉnh (tránh lệch khi tài sản vừa ADD trong năm hoặc đã có tăng/giảm trước đó).
+    let bookQty = endPrevYearQty;
+    let runningActualQty = endPrevYearQty;
+    for (let i = 0; i < eventsInYear.length; i++) {
+      const ev = eventsInYear[i];
+      const delta = Number(ev.deltaQty) || 0;
+      runningActualQty = Math.max(0, runningActualQty + delta);
+      if (ev.type === 'TRANSFER_IN') {
+        bookQty = Math.max(0, bookQty + delta);
+      } else if (ev.syncBookQty === true || cleanText(ev.subReason) === 'Trùng/lặp lại') {
+        bookQty = runningActualQty;
+      }
+    }
 
-    const bookQty = Math.max(0, endPrevYearQty + additionsToBookInYear);
+    bookQty = Math.max(0, bookQty);
     const diffQty = actualQty - bookQty; // Công thức chuẩn: Theo kiểm kê - Theo sổ kế toán
 
     // Nếu cả Theo sổ kế toán = 0 và Theo kiểm kê = 0 (ví dụ sang năm sau tài sản đã chuyển/thanh lý hết từ năm trước) -> Biến mất khỏi Form!
