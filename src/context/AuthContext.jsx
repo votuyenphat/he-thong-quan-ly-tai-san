@@ -76,7 +76,30 @@ export const DEFAULT_PERMISSIONS = {
   transfer_propose: true,
   recall_propose: true,
   liquidation_propose: false,
-  inventory_scan: true
+  inventory_scan: true,
+  warehouse_view: false,
+  warehouse_manage_items: false,
+  warehouse_inbound: false,
+  warehouse_outbound: false,
+  warehouse_report: false
+};
+
+export const WAREHOUSE_KEEPER_PERMISSIONS = {
+  asset_create: false,
+  asset_edit: false,
+  asset_delete: false,
+  asset_print_qr: false,
+  inventory_slip_create: false,
+  asset_export: false,
+  transfer_propose: false,
+  recall_propose: false,
+  liquidation_propose: false,
+  inventory_scan: false,
+  warehouse_view: true,
+  warehouse_manage_items: true,
+  warehouse_inbound: true,
+  warehouse_outbound: true,
+  warehouse_report: true
 };
 
 export const SUPER_ADMIN_PERMISSIONS = {
@@ -95,7 +118,12 @@ export const SUPER_ADMIN_PERMISSIONS = {
   inventory_scan: true,
   manage_users: true,
   manage_departments: true,
-  manage_locations: true
+  manage_locations: true,
+  warehouse_view: true,
+  warehouse_manage_items: true,
+  warehouse_inbound: true,
+  warehouse_outbound: true,
+  warehouse_report: true
 };
 
 export const DEFAULT_SUPER_ADMIN = {
@@ -1040,11 +1068,22 @@ export function AuthProvider({ children }) {
         canAudit: false,
         canManageUsers: false,
         canManageDepartments: false,
-        canManageLocations: false
+        canManageLocations: false,
+        canAccessWarehouse: false,
+        canViewWarehouse: false,
+        canManageWarehouseItems: false,
+        canInboundWarehouse: false,
+        canOutboundWarehouse: false,
+        canReportWarehouse: false
       };
     }
 
     const userPerms = currentUser?.permissions || {};
+    const canViewWarehouse = isSuperAdmin || Boolean(userPerms.warehouse_view);
+    const canManageWarehouseItems = isSuperAdmin || Boolean(userPerms.warehouse_manage_items);
+    const canInboundWarehouse = isSuperAdmin || Boolean(userPerms.warehouse_inbound);
+    const canOutboundWarehouse = isSuperAdmin || Boolean(userPerms.warehouse_outbound);
+    const canReportWarehouse = isSuperAdmin || Boolean(userPerms.warehouse_report);
 
     return {
       isAdmin: isSuperAdmin,
@@ -1078,7 +1117,15 @@ export function AuthProvider({ children }) {
       // CÂY PHÒNG BAN & VỊ TRÍ (4 CẤP): TÀI KHOẢN PHÒNG BAN CHỈ ĐƯỢC XEM, KHÔNG ĐƯỢC CHỈNH SỬA
       canManageUsers: isSuperAdmin,
       canManageDepartments: isSuperAdmin,
-      canManageLocations: isSuperAdmin
+      canManageLocations: isSuperAdmin,
+
+      // PHÂN HỆ KHO VẬT TƯ (ĐỘC LẬP)
+      canAccessWarehouse: isSuperAdmin || canViewWarehouse || canManageWarehouseItems || canInboundWarehouse || canOutboundWarehouse || canReportWarehouse,
+      canViewWarehouse,
+      canManageWarehouseItems,
+      canInboundWarehouse,
+      canOutboundWarehouse,
+      canReportWarehouse
     };
   }, [isLoggedIn, isSuperAdmin, currentUser]);
 

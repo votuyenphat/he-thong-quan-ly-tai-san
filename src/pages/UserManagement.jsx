@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useAuth, SUPER_ADMIN_EMAIL, DEFAULT_PERMISSIONS, SUPER_ADMIN_PERMISSIONS } from '../context/AuthContext';
+import { useAuth, SUPER_ADMIN_EMAIL, DEFAULT_PERMISSIONS, WAREHOUSE_KEEPER_PERMISSIONS, SUPER_ADMIN_PERMISSIONS } from '../context/AuthContext';
 import { useAssets } from '../context/AssetContext';
 import { 
   Users, UserPlus, Shield, ShieldCheck, Key, Lock, Unlock, 
@@ -397,6 +397,11 @@ export default function UserManagement() {
                               Đề xuất thanh lý
                             </span>
                           )}
+                          {(user.permissions?.warehouse_view || user.permissions?.warehouse_inbound || user.permissions?.warehouse_outbound) && (
+                            <span style={{ fontSize: '0.68rem', background: '#fceceb', color: '#7f0019', padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>
+                              Quản lý Kho
+                            </span>
+                          )}
                         </div>
                       )}
                     </td>
@@ -494,16 +499,28 @@ export default function UserManagement() {
                   className="form-select"
                   value={formData.departmentId}
                   onChange={e => {
-                    const dept = departments.find(d => d.id === e.target.value);
+                    const val = e.target.value;
+                    if (val === 'KHO') {
+                      setFormData({
+                        ...formData,
+                        departmentId: 'KHO',
+                        departmentName: 'Kho Vật Tư',
+                        permissions: { ...WAREHOUSE_KEEPER_PERMISSIONS }
+                      });
+                      return;
+                    }
+                    const dept = departments.find(d => d.id === val);
                     setFormData({
                       ...formData,
-                      departmentId: e.target.value,
-                      departmentName: dept ? dept.name : ''
+                      departmentId: val,
+                      departmentName: dept ? dept.name : '',
+                      permissions: { ...DEFAULT_PERMISSIONS }
                     });
                   }}
                   required
                 >
                   <option value="">-- Chọn phòng ban --</option>
+                  <option value="KHO">Kho Vật Tư (Phân hệ Kho độc lập)</option>
                   {departments.map(d => (
                     <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
                   ))}
@@ -594,6 +611,34 @@ export default function UserManagement() {
                       <input type="checkbox" checked={Boolean(formData.permissions.liquidation_propose)} onChange={() => togglePermission('liquidation_propose')} />
                       <span>Đề xuất Thanh lý tài sản</span>
                     </label>
+                  </div>
+
+                  <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed #cbd5e1' }}>
+                    <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#7f0019', marginBottom: 6 }}>
+                      PHÂN HỆ KHO VẬT TƯ (ĐỘC LẬP)
+                    </div>
+                    <div className="form-grid-2" style={{ gap: 8 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={Boolean(formData.permissions.warehouse_view)} onChange={() => togglePermission('warehouse_view')} />
+                        <span>Xem tồn kho &amp; cảnh báo</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={Boolean(formData.permissions.warehouse_manage_items)} onChange={() => togglePermission('warehouse_manage_items')} />
+                        <span>Thêm/sửa danh mục vật tư</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={Boolean(formData.permissions.warehouse_inbound)} onChange={() => togglePermission('warehouse_inbound')} />
+                        <span>Lập / hủy Phiếu Nhập kho</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={Boolean(formData.permissions.warehouse_outbound)} onChange={() => togglePermission('warehouse_outbound')} />
+                        <span>Lập / hủy Phiếu Xuất kho</span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={Boolean(formData.permissions.warehouse_report)} onChange={() => togglePermission('warehouse_report')} />
+                        <span>Xem &amp; xuất báo cáo NXT</span>
+                      </label>
+                    </div>
                   </div>
 
                   {/* Quy tắc giới hạn quyền cố định đối với tài khoản phòng ban */}
@@ -696,6 +741,32 @@ export default function UserManagement() {
                 <input type="checkbox" checked={Boolean(formData.permissions.liquidation_propose)} onChange={() => togglePermission('liquidation_propose')} />
                 <span>Gửi đề xuất Thanh lý tài sản</span>
               </label>
+
+              <div style={{ marginTop: 6, paddingTop: 10, borderTop: '1px dashed #cbd5e1', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: '0.77rem', fontWeight: 700, color: '#7f0019' }}>
+                  PHÂN HỆ KHO VẬT TƯ (ĐỘC LẬP)
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(formData.permissions.warehouse_view)} onChange={() => togglePermission('warehouse_view')} />
+                  <span>Xem tồn kho &amp; cảnh báo hết hàng</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(formData.permissions.warehouse_manage_items)} onChange={() => togglePermission('warehouse_manage_items')} />
+                  <span>Thêm / sửa danh mục &amp; kiểm kê điều chỉnh vật tư</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(formData.permissions.warehouse_inbound)} onChange={() => togglePermission('warehouse_inbound')} />
+                  <span>Lập &amp; hủy Phiếu Nhập kho</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(formData.permissions.warehouse_outbound)} onChange={() => togglePermission('warehouse_outbound')} />
+                  <span>Lập &amp; hủy Phiếu Xuất kho</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.825rem', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(formData.permissions.warehouse_report)} onChange={() => togglePermission('warehouse_report')} />
+                  <span>Xem &amp; xuất báo cáo Nhập–Xuất–Tồn / Thẻ kho</span>
+                </label>
+              </div>
 
               <div style={{
                 marginTop: 6,

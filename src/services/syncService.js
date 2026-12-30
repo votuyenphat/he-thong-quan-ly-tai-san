@@ -141,3 +141,55 @@ export function readBackupFromFile(file) {
     reader.readAsText(file);
   });
 }
+
+/**
+ * Tải dữ liệu phân hệ Kho Vật Tư từ máy chủ cục bộ (/api/warehouse)
+ */
+export async function fetchWarehouseServerData() {
+  const base = getSyncApiUrl();
+  const url = `${base}/api/warehouse?_t=${Date.now()}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' },
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    clearTimeout(timeoutId);
+    throw err;
+  }
+}
+
+/**
+ * Lưu dữ liệu phân hệ Kho Vật Tư lên máy chủ cục bộ (/api/warehouse)
+ */
+export async function pushWarehouseServerData(payload) {
+  const base = getSyncApiUrl();
+  const url = `${base}/api/warehouse`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    clearTimeout(timeoutId);
+    throw err;
+  }
+}

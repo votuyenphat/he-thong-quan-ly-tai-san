@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AssetProvider } from './context/AssetContext';
+import { WarehouseProvider } from './context/WarehouseContext';
 import { LayoutDashboard, Boxes, Tags, MapPin, Menu } from 'lucide-react';
 
 class AppErrorBoundary extends React.Component {
@@ -83,6 +84,11 @@ import UserManagement from './pages/UserManagement';
 import InventorySlipGenerator from './pages/InventorySlipGenerator';
 import InventoryFormC53Page from './pages/InventoryFormC53Page';
 import AssetPublicProfile from './pages/AssetPublicProfile';
+import WarehouseOverview from './pages/warehouse/WarehouseOverview';
+import WarehouseItemsPage from './pages/warehouse/WarehouseItemsPage';
+import WarehouseInboundPage from './pages/warehouse/WarehouseInboundPage';
+import WarehouseOutboundPage from './pages/warehouse/WarehouseOutboundPage';
+import WarehouseReportsPage from './pages/warehouse/WarehouseReportsPage';
 import ForcePasswordChangeModal from './components/common/ForcePasswordChangeModal';
 import ToastContainer from './components/common/ToastContainer';
 import SyncStatusBanner from './components/common/SyncStatusBanner';
@@ -90,11 +96,13 @@ import SyncStatusBanner from './components/common/SyncStatusBanner';
 const VALID_TABS = new Set([
   'dashboard', 'assets', 'inbound', 'inventory-slips', 'c53-form',
   'categories', 'transfer', 'recall', 'liquidation', 'departments', 'locations',
-  'reports', 'audit', 'trash', 'users'
+  'reports', 'audit', 'trash', 'users',
+  'wh-overview', 'wh-items', 'wh-inbound', 'wh-outbound', 'wh-reports'
 ]);
 
 function MainApplication() {
   const { isLoggedIn, currentUser, permissions } = useAuth();
+  const [prefillInboundIds, setPrefillInboundIds] = useState([]);
   const [activeTab, setActiveTabState] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab');
@@ -123,6 +131,14 @@ function MainApplication() {
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [activeTab]);
+
+  useEffect(() => {
+    if (isLoggedIn && !permissions?.isSuperAdmin && currentUser?.departmentId === 'KHO') {
+      if (!String(activeTab || '').startsWith('wh-')) {
+        setActiveTabState('wh-overview');
+      }
+    }
+  }, [isLoggedIn, permissions, currentUser, activeTab]);
 
   if (!isLoggedIn || !currentUser) {
     return <LoginScreen />;
@@ -160,6 +176,30 @@ function MainApplication() {
         return <TrashPage setActiveTab={setActiveTab} />;
       case 'users':
         return <UserManagement />;
+      case 'wh-overview':
+        return permissions?.canAccessWarehouse ? (
+          <WarehouseOverview
+            setActiveTab={setActiveTab}
+            onPrefillInboundItems={setPrefillInboundIds}
+          />
+        ) : <Dashboard setActiveTab={setActiveTab} />;
+      case 'wh-items':
+        return permissions?.canAccessWarehouse ? <WarehouseItemsPage /> : <Dashboard setActiveTab={setActiveTab} />;
+      case 'wh-inbound':
+        return (permissions?.isSuperAdmin || permissions?.canInboundWarehouse) ? (
+          <WarehouseInboundPage
+            prefillItemIds={prefillInboundIds}
+            onClearPrefill={() => setPrefillInboundIds([])}
+          />
+        ) : <Dashboard setActiveTab={setActiveTab} />;
+      case 'wh-outbound':
+        return (permissions?.isSuperAdmin || permissions?.canOutboundWarehouse) ? (
+          <WarehouseOutboundPage />
+        ) : <Dashboard setActiveTab={setActiveTab} />;
+      case 'wh-reports':
+        return (permissions?.isSuperAdmin || permissions?.canReportWarehouse) ? (
+          <WarehouseReportsPage />
+        ) : <Dashboard setActiveTab={setActiveTab} />;
       default:
         return <Dashboard setActiveTab={setActiveTab} />;
     }
@@ -266,8 +306,10 @@ export default function App() {
     <AppErrorBoundary>
       <AuthProvider>
         <AssetProvider>
-          <MainApplication />
-          <ToastContainer />
+          <WarehouseProvider>
+            <MainApplication />
+            <ToastContainer />
+          </WarehouseProvider>
         </AssetProvider>
       </AuthProvider>
     </AppErrorBoundary>

@@ -4,6 +4,15 @@ import path from 'path';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.resolve(DATA_DIR, 'database.json');
+const WAREHOUSE_FILE = path.resolve(DATA_DIR, 'warehouse.json');
+
+const DEFAULT_WAREHOUSE_DB = {
+  lastUpdated: 0,
+  items: [],
+  slips: [],
+  logs: [],
+  categories: ['Vật tư điện', 'Vật tư nước', 'Dụng cụ vệ sinh', 'Vật tư khác']
+};
 
 const DEFAULT_DB = {
   lastUpdated: 0,
@@ -61,9 +70,93 @@ function writeDb(data) {
   }
 }
 
-// Middleware xử lý request API /api/sync
+function readWarehouseDb() {
+  ensureDataDir();
+  if (!fs.existsSync(WAREHOUSE_FILE)) {
+    fs.writeFileSync(WAREHOUSE_FILE, JSON.stringify(DEFAULT_WAREHOUSE_DB, null, 2), 'utf-8');
+    return { ...DEFAULT_WAREHOUSE_DB };
+  }
+  try {
+    const raw = fs.readFileSync(WAREHOUSE_FILE, 'utf-8');
+    return JSON.parse(raw);
+  } catch (err) {
+    console.error('[Sync Server] Lỗi đọc warehouse.json:', err);
+    return { ...DEFAULT_WAREHOUSE_DB };
+  }
+}
+
+function writeWarehouseDb(data) {
+  ensureDataDir();
+  const tmpFile = `${WAREHOUSE_FILE}.tmp`;
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, WAREHOUSE_FILE);
+    return true;
+  } catch (err) {
+    console.error('[Sync Server] Lỗi ghi warehouse.json:', err);
+    return false;
+  }
+}
+
+// Middleware xử lý request API /api/sync và /api/warehouse
 export function handleSyncRequest(req, res, next) {
   const url = req.url || '';
+
+  if (url === '/api/warehouse' || url.startsWith('/api/warehouse?')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET') {
+      const wh = readWarehouseDb();
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.statusCode = 200;
+      res.end(JSON.stringify(wh));
+      return;
+    }
+
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        try {
+          const payload = JSON.parse(body);
+          const current = readWarehouseDb();
+          const updated = {
+            ...current,
+            items: Array.isArray(payload.items) ? payload.items : current.items,
+            slips: Array.isArray(payload.slips) ? payload.slips : current.slips,
+            logs: Array.isArray(payload.logs) ? payload.logs : current.logs,
+            categories: Array.isArray(payload.categories) ? payload.categories : current.categories,
+            lastUpdated: payload.lastUpdated || Date.now()
+          };
+          const success = writeWarehouseDb(updated);
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          if (success) {
+            res.statusCode = 200;
+            res.end(JSON.stringify({ status: 'ok', lastUpdated: updated.lastUpdated }));
+          } else {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ status: 'error', message: 'Failed to write warehouse file' }));
+          }
+        } catch (err) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.statusCode = 400;
+          res.end(JSON.stringify({ status: 'error', message: 'Invalid JSON payload' }));
+        }
+      });
+      return;
+    }
+  }
+
   if (!url.startsWith('/api/sync')) {
     return next();
   }

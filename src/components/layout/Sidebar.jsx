@@ -2,6 +2,7 @@
 import React, { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useAssets } from '../../context/AssetContext';
+import { useWarehouse } from '../../context/WarehouseContext';
 import {
   LayoutDashboard,
   Boxes,
@@ -17,6 +18,13 @@ import {
   Users,
   Tags,
   ClipboardCheck,
+  Warehouse,
+  Package,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  FileBarChart2,
+  ChevronDown,
+  ChevronRight,
   X
 } from 'lucide-react';
 import { isTrashEntryVisibleToUser } from '../../utils/trashHelper';
@@ -24,12 +32,25 @@ import { isTrashEntryVisibleToUser } from '../../utils/trashHelper';
 export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }) {
   const { permissions, currentUser } = useAuth();
   const { transfers = [], recalls = [], liquidations = [], trash = [] } = useAssets();
+  const { alertCount = 0 } = useWarehouse();
   const [renderBackdrop, setRenderBackdrop] = useState(false);
   const [backdropClosing, setBackdropClosing] = useState(false);
 
   const navShellRef = useRef(null);
   const itemRefs = useRef({});
   const [glider, setGlider] = useState({ top: 0, height: 0, visible: false });
+  const [openSections, setOpenSections] = useState({
+    warehouse: false,
+    assets: false,
+    reports: false
+  });
+
+  const toggleSection = (key) => {
+    setOpenSections(prev => ({
+      ...prev,
+      [key]: !prev[key]
+    }));
+  };
 
   const isSuperAdmin = Boolean(permissions?.isSuperAdmin);
 
@@ -99,41 +120,52 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
       window.removeEventListener('resize', measureGlider);
       if (ro) ro.disconnect();
     };
-  }, [measureGlider, pendingCounts, permissions]);
+  }, [measureGlider, pendingCounts, permissions, openSections]);
+
+  const isWarehouseOnlyUser = !isSuperAdmin && currentUser?.departmentId === 'KHO';
 
   const menuSections = [
     {
-      title: 'TỔNG QUAN',
+      key: 'warehouse',
+      title: 'QUẢN LÝ KHO',
+      icon: Warehouse,
+      summaryBadge: alertCount || null,
       items: [
-        { id: 'dashboard', label: 'Dashboard Tổng quan', icon: LayoutDashboard, visible: true }
+        { id: 'wh-overview', label: 'Tổng quan & Cảnh báo kho', icon: Warehouse, visible: permissions.canAccessWarehouse, badge: alertCount || null },
+        { id: 'wh-items', label: 'Danh mục & Tồn kho', icon: Package, visible: permissions.canAccessWarehouse },
+        { id: 'wh-inbound', label: 'Phiếu Nhập kho', icon: ArrowDownCircle, visible: permissions.isSuperAdmin || permissions.canInboundWarehouse },
+        { id: 'wh-outbound', label: 'Phiếu Xuất kho', icon: ArrowUpCircle, visible: permissions.isSuperAdmin || permissions.canOutboundWarehouse }
       ]
     },
     {
+      key: 'assets',
       title: 'QUẢN LÝ TÀI SẢN',
+      icon: Boxes,
+      summaryBadge: (pendingCounts.transfer + pendingCounts.recall + pendingCounts.liquidation) || null,
       items: [
-        { id: 'assets', label: 'Danh mục Tài sản', icon: Boxes, visible: true },
-        { id: 'inbound', label: 'Nhập tài sản mới', icon: PlusCircle, visible: permissions.canCreateAsset },
-        { id: 'c53-form', label: 'Biên bản kiểm kê (C53-HD)', icon: ClipboardCheck, visible: true },
-        { id: 'inventory-slips', label: 'Tạo phiếu kiểm kê', icon: Tags, visible: permissions.isSuperAdmin || permissions.canCreateInventorySlip },
-        { id: 'transfer', label: 'Điều chuyển tài sản', icon: ArrowLeftRight, visible: true, badge: pendingCounts.transfer || null },
-        { id: 'recall', label: 'Thu hồi tài sản', icon: RotateCcw, visible: permissions.isSuperAdmin || permissions.canProposeRecall, badge: pendingCounts.recall || null },
-        { id: 'liquidation', label: 'Thanh lý tài sản', icon: Trash2, visible: permissions.isSuperAdmin || permissions.canProposeLiquidation, badge: pendingCounts.liquidation || null }
+        { id: 'dashboard', label: 'Bảng điều khiển tổng quan', icon: LayoutDashboard, visible: !isWarehouseOnlyUser },
+        { id: 'assets', label: 'Danh mục Tài sản', icon: Boxes, visible: !isWarehouseOnlyUser },
+        { id: 'inbound', label: 'Nhập tài sản mới', icon: PlusCircle, visible: !isWarehouseOnlyUser && permissions.canCreateAsset },
+        { id: 'c53-form', label: 'Biên bản kiểm kê (C53-HD)', icon: ClipboardCheck, visible: !isWarehouseOnlyUser },
+        { id: 'inventory-slips', label: 'Tạo phiếu kiểm kê', icon: Tags, visible: !isWarehouseOnlyUser && (permissions.isSuperAdmin || permissions.canCreateInventorySlip) },
+        { id: 'transfer', label: 'Điều chuyển tài sản', icon: ArrowLeftRight, visible: !isWarehouseOnlyUser, badge: pendingCounts.transfer || null },
+        { id: 'recall', label: 'Thu hồi tài sản', icon: RotateCcw, visible: !isWarehouseOnlyUser && (permissions.isSuperAdmin || permissions.canProposeRecall), badge: pendingCounts.recall || null },
+        { id: 'liquidation', label: 'Thanh lý tài sản', icon: Trash2, visible: !isWarehouseOnlyUser && (permissions.isSuperAdmin || permissions.canProposeLiquidation), badge: pendingCounts.liquidation || null },
+        { id: 'departments', label: 'Cây Phòng/Ban', icon: FolderTree, visible: !isWarehouseOnlyUser },
+        { id: 'locations', label: 'Vị trí (4 Cấp)', icon: MapPin, visible: !isWarehouseOnlyUser }
       ]
     },
     {
-      title: 'CƠ CẤU & ĐỊA ĐIỂM',
-      items: [
-        { id: 'departments', label: 'Cây Phòng/Ban', icon: FolderTree, visible: true },
-        { id: 'locations', label: 'Vị trí (4 Cấp)', icon: MapPin, visible: true }
-      ]
-    },
-    {
+      key: 'reports',
       title: 'BÁO CÁO & HỆ THỐNG',
+      icon: FileSpreadsheet,
+      summaryBadge: pendingCounts.trash || null,
       items: [
-        { id: 'reports', label: 'Báo cáo (Excel / PDF)', icon: FileSpreadsheet, visible: true },
+        { id: 'reports', label: 'Báo cáo Tài sản (Excel / PDF)', icon: FileSpreadsheet, visible: !isWarehouseOnlyUser },
+        { id: 'wh-reports', label: 'Báo cáo Nhập – Xuất – Tồn', icon: FileBarChart2, visible: permissions.isSuperAdmin || permissions.canReportWarehouse },
         { id: 'users', label: 'Tài khoản & Phân quyền', icon: Users, visible: permissions.isSuperAdmin },
         { id: 'audit', label: 'Nhật ký Hệ thống', icon: History, visible: permissions.isSuperAdmin },
-        { id: 'trash', label: 'Thùng rác', icon: ArchiveRestore, visible: permissions.isSuperAdmin || permissions.canDeleteAsset, badge: pendingCounts.trash || null }
+        { id: 'trash', label: 'Thùng rác', icon: ArchiveRestore, visible: !isWarehouseOnlyUser && (permissions.isSuperAdmin || permissions.canDeleteAsset), badge: pendingCounts.trash || null }
       ]
     }
   ];
@@ -217,67 +249,129 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
             aria-hidden="true"
           />
 
-          {menuSections.map((section, sIdx) => {
+          {menuSections.map((section) => {
             const visibleItems = section.items.filter(item => item.visible);
             if (visibleItems.length === 0) return null;
 
+            const isExpanded = Boolean(openSections[section.key]);
+            const hasActiveChild = visibleItems.some(item => item.id === activeTab);
+            const SectionIcon = section.icon;
+
             return (
-              <div key={sIdx} style={{ marginBottom: '18px' }}>
-                <div style={{
-                  position: 'relative',
-                  zIndex: 1,
-                  fontSize: '0.65rem',
-                  fontWeight: 700,
-                  color: '#8c8579',
-                  padding: '0 12px 6px',
-                  letterSpacing: '0.09em'
-                }}>
-                  {section.title}
-                </div>
+              <div key={section.key} style={{ marginBottom: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => toggleSection(section.key)}
+                  aria-expanded={isExpanded}
+                  style={{
+                    position: 'relative',
+                    zIndex: 1,
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '10px 12px',
+                    borderRadius: '11px',
+                    border: '1px solid',
+                    borderColor: isExpanded || hasActiveChild ? 'rgba(127, 0, 25, 0.16)' : 'rgba(29, 27, 24, 0.08)',
+                    background: isExpanded
+                      ? 'rgba(255, 255, 255, 0.72)'
+                      : hasActiveChild
+                        ? 'rgba(127, 0, 25, 0.05)'
+                        : 'rgba(255, 255, 255, 0.42)',
+                    color: isExpanded || hasActiveChild ? 'var(--muji-crimson)' : 'var(--text-main)',
+                    fontSize: '0.73rem',
+                    fontWeight: 800,
+                    letterSpacing: '0.07em',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    transition: 'all 180ms ease'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <SectionIcon
+                      size={15}
+                      color={isExpanded || hasActiveChild ? '#7f0019' : '#6c665d'}
+                    />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {section.title}
+                    </span>
+                  </div>
 
-                {visibleItems.map(item => {
-                  const Icon = item.icon;
-                  const isActive = activeTab === item.id;
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    {!isExpanded && section.summaryBadge && (
+                      <span style={{
+                        background: '#d9534f',
+                        color: '#ffffff',
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        padding: '1px 7px',
+                        borderRadius: '999px',
+                        lineHeight: 1.4
+                      }}>
+                        {section.summaryBadge}
+                      </span>
+                    )}
+                    {isExpanded ? (
+                      <ChevronDown size={15} color="#7f0019" />
+                    ) : (
+                      <ChevronRight size={15} color="#8c8579" />
+                    )}
+                  </div>
+                </button>
 
-                  return (
-                    <button
-                      key={item.id}
-                      ref={(el) => {
-                        if (el) itemRefs.current[item.id] = el;
-                      }}
-                      type="button"
-                      className={`sidebar-nav-btn ${isActive ? 'active' : ''}`}
-                      onClick={() => {
-                        setActiveTab(item.id);
-                        if (onClose) onClose();
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <Icon
-                          size={16.5}
-                          strokeWidth={isActive ? 2.2 : 1.8}
-                          className="sidebar-nav-icon"
-                          color={isActive ? '#7f0019' : '#6c665d'}
-                        />
-                        <span>{item.label}</span>
-                      </div>
+                {isExpanded && (
+                  <div style={{ marginTop: 6, paddingLeft: 4 }}>
+                    {visibleItems.map(item => {
+                      const Icon = item.icon;
+                      const isActive = activeTab === item.id;
 
-                      {item.badge && (
-                        <span style={{
-                          background: isActive ? 'var(--muji-crimson)' : '#d9534f',
-                          color: '#ffffff',
-                          fontSize: '10.5px',
-                          fontWeight: 700,
-                          padding: '1px 7px',
-                          borderRadius: '999px',
-                          lineHeight: 1.4
-                        }}>
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+                      return (
+                        <button
+                          key={item.id}
+                          ref={(el) => {
+                            if (el) {
+                              itemRefs.current[item.id] = el;
+                            } else {
+                              delete itemRefs.current[item.id];
+                            }
+                          }}
+                          type="button"
+                          className={`sidebar-nav-btn ${isActive ? 'active' : ''}`}
+                          onClick={() => {
+                            setActiveTab(item.id);
+                            if (onClose) onClose();
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <Icon
+                              size={16.5}
+                              strokeWidth={isActive ? 2.2 : 1.8}
+                              className="sidebar-nav-icon"
+                              color={isActive ? '#7f0019' : '#6c665d'}
+                            />
+                            <span>{item.label}</span>
+                          </div>
+
+                          {item.badge && (
+                            <span style={{
+                              background: isActive ? 'var(--muji-crimson)' : '#d9534f',
+                              color: '#ffffff',
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              padding: '1px 7px',
+                              borderRadius: '999px',
+                              lineHeight: 1.4
+                            }}>
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           })}

@@ -1069,7 +1069,7 @@ export function subscribeToSupabaseRealtime(onRemoteChange, onStatusChange) {
       (payload) => {
         const rowId = payload?.new?.id || payload?.old?.id || '';
         if (!rowId) return;
-        if (rowId === 'user_accounts' || rowId.startsWith('backup_')) return;
+        if (rowId === 'user_accounts' || rowId === 'warehouse_main' || rowId.startsWith('backup_')) return;
 
         if (rowId.startsWith('v4_')) {
           onRemoteChange({
@@ -1199,6 +1199,119 @@ export function subscribeToUserAccountsRealtime(onAccountsReceived, onStatusChan
       client.removeChannel(channel);
     } catch (err) {
       console.warn('[Supabase Realtime] Lỗi hủy channel user_accounts:', err);
+    }
+  };
+}
+
+export const WAREHOUSE_DOC_ID = 'warehouse_main';
+
+export async function fetchWarehouseFromSupabase() {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('app_database')
+      .select('data, last_updated')
+      .eq('id', WAREHOUSE_DOC_ID)
+      .maybeSingle();
+
+    if (error) {
+      console.warn('[Supabase] Lỗi tải dữ liệu kho:', error);
+      return null;
+    }
+
+    if (!data || !data.data || typeof data.data !== 'object') {
+      return null;
+    }
+
+    return {
+      items: Array.isArray(data.data.items) ? data.data.items : [],
+      slips: Array.isArray(data.data.slips) ? data.data.slips : [],
+      logs: Array.isArray(data.data.logs) ? data.data.logs : [],
+      categories: Array.isArray(data.data.categories) ? data.data.categories : [],
+      lastUpdated: Number(data.last_updated || data.data.lastUpdated) || 0
+    };
+  } catch (err) {
+    console.warn('[Supabase] fetchWarehouseFromSupabase ngoại lệ:', err);
+    return null;
+  }
+}
+
+export async function pushWarehouseToSupabase(payload) {
+  const client = getSupabaseClient();
+  if (!client) return { status: 'skipped', reason: 'Supabase client not ready' };
+
+  try {
+    const now = Number(payload?.lastUpdated) || Date.now();
+    const dbRecord = {
+      id: WAREHOUSE_DOC_ID,
+      data: {
+        items: Array.isArray(payload?.items) ? payload.items : [],
+        slips: Array.isArray(payload?.slips) ? payload.slips : [],
+        logs: Array.isArray(payload?.logs) ? payload.logs : [],
+        categories: Array.isArray(payload?.categories) ? payload.categories : [],
+        lastUpdated: now
+      },
+      last_updated: now,
+      updated_at: new Date(now).toISOString()
+    };
+
+    const { error } = await client
+      .from('app_database')
+      .upsert(dbRecord, { onConflict: 'id' });
+
+    if (error) {
+      console.error('[Supabase] Lỗi lưu dữ liệu kho:', error);
+      throw new Error(`Lỗi lưu dữ liệu kho Supabase: ${error.message}`);
+    }
+
+    return { status: 'ok', lastUpdated: now };
+  } catch (err) {
+    console.error('[Supabase] pushWarehouseToSupabase ngoại lệ:', err);
+    throw err;
+  }
+}
+
+export function subscribeToWarehouseRealtime(onWarehouseReceived, onStatusChange) {
+  const client = getSupabaseClient();
+  if (!client) return () => {};
+
+  const channelName = `realtime_warehouse_${Date.now()}`;
+  const channel = client.channel(channelName);
+
+  channel
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'app_database',
+        filter: `id=eq.${WAREHOUSE_DOC_ID}`
+      },
+      (payload) => {
+        if (payload?.new?.data && typeof payload.new.data === 'object') {
+          onWarehouseReceived({
+            items: Array.isArray(payload.new.data.items) ? payload.new.data.items : [],
+            slips: Array.isArray(payload.new.data.slips) ? payload.new.data.slips : [],
+            logs: Array.isArray(payload.new.data.logs) ? payload.new.data.logs : [],
+            categories: Array.isArray(payload.new.data.categories) ? payload.new.data.categories : [],
+            lastUpdated: Number(payload.new.last_updated || payload.new.data.lastUpdated) || Date.now()
+          });
+        }
+      }
+    )
+    .subscribe((status) => {
+      if (onStatusChange) {
+        onStatusChange(status);
+      }
+    });
+
+  return () => {
+    try {
+      client.removeChannel(channel);
+    } catch (err) {
+      console.warn('[Supabase Realtime] Lỗi hủy channel warehouse:', err);
     }
   };
 }
