@@ -83,17 +83,19 @@ export function generateWarehouseSlipCode(type = 'IN', existingSlips = [], dateS
   return `${fullPrefix}${String(maxNum + 1).padStart(3, '0')}`;
 }
 
+export const DEFAULT_LOW_STOCK_THRESHOLD = 3;
+
 /**
  * Trạng thái cảnh báo tồn kho:
  * - OUT_OF_STOCK: <= 0
- * - LOW_STOCK: > 0 và minStock > 0 và currentStock <= minStock
+ * - LOW_STOCK: > 0 và (currentStock < 3 hoặc (minStock > 0 và currentStock <= minStock))
  * - OK: đủ hàng
  */
 export function getStockAlertStatus(item) {
   const stock = Number(item?.currentStock) || 0;
   const min = Number(item?.minStock) || 0;
   if (stock <= 0) return 'OUT_OF_STOCK';
-  if (min > 0 && stock <= min) return 'LOW_STOCK';
+  if (stock < DEFAULT_LOW_STOCK_THRESHOLD || (min > 0 && stock <= min)) return 'LOW_STOCK';
   return 'OK';
 }
 

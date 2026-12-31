@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AssetProvider } from './context/AssetContext';
 import { WarehouseProvider } from './context/WarehouseContext';
+import { WarehouseFireProvider } from './context/WarehouseFireContext';
 import { LayoutDashboard, Boxes, Tags, MapPin, Menu } from 'lucide-react';
 
 class AppErrorBoundary extends React.Component {
@@ -89,6 +90,7 @@ import WarehouseItemsPage from './pages/warehouse/WarehouseItemsPage';
 import WarehouseInboundPage from './pages/warehouse/WarehouseInboundPage';
 import WarehouseOutboundPage from './pages/warehouse/WarehouseOutboundPage';
 import WarehouseReportsPage from './pages/warehouse/WarehouseReportsPage';
+import WarehouseFirePage from './pages/warehouse/WarehouseFirePage';
 import ForcePasswordChangeModal from './components/common/ForcePasswordChangeModal';
 import ToastContainer from './components/common/ToastContainer';
 import SyncStatusBanner from './components/common/SyncStatusBanner';
@@ -97,7 +99,7 @@ const VALID_TABS = new Set([
   'dashboard', 'assets', 'inbound', 'inventory-slips', 'c53-form',
   'categories', 'transfer', 'recall', 'liquidation', 'departments', 'locations',
   'reports', 'audit', 'trash', 'users',
-  'wh-overview', 'wh-items', 'wh-inbound', 'wh-outbound', 'wh-reports'
+  'wh-overview', 'wh-items', 'wh-inbound', 'wh-outbound', 'wh-reports', 'wh-fire'
 ]);
 
 function MainApplication() {
@@ -200,6 +202,10 @@ function MainApplication() {
         return (permissions?.isSuperAdmin || permissions?.canReportWarehouse) ? (
           <WarehouseReportsPage />
         ) : <Dashboard setActiveTab={setActiveTab} />;
+      case 'wh-fire':
+        return permissions?.canAccessWarehouse ? (
+          <WarehouseFirePage />
+        ) : <Dashboard setActiveTab={setActiveTab} />;
       default:
         return <Dashboard setActiveTab={setActiveTab} />;
     }
@@ -218,6 +224,7 @@ function MainApplication() {
           activeTab={activeTab} 
           setActiveTab={setActiveTab}
           onOpenMobileMenu={() => setMobileOpen(true)}
+          onPrefillInboundItems={setPrefillInboundIds}
         />
         <SyncStatusBanner />
         <div key={activeTab} className="page-transition-stage">
@@ -307,8 +314,10 @@ export default function App() {
       <AuthProvider>
         <AssetProvider>
           <WarehouseProvider>
-            <MainApplication />
-            <ToastContainer />
+            <WarehouseFireProvider>
+              <MainApplication />
+              <ToastContainer />
+            </WarehouseFireProvider>
           </WarehouseProvider>
         </AssetProvider>
       </AuthProvider>

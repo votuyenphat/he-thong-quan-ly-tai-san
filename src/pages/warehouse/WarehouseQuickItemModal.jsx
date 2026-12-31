@@ -201,7 +201,7 @@ export default function WarehouseQuickItemModal({
             </div>
 
             <div className="form-group" style={{ marginBottom: 12 }}>
-              <label className="form-label">Định mức cảnh báo hết hàng</label>
+              <label className="form-label">Định mức cảnh báo (Mặc định &lt; 3)</label>
               <input
                 type="number"
                 min="0"
@@ -209,7 +209,7 @@ export default function WarehouseQuickItemModal({
                 className="form-input"
                 value={minStock}
                 onChange={e => setMinStock(e.target.value)}
-                placeholder="VD: 5"
+                placeholder="VD: 5 (để 0 = cảnh báo khi < 3)"
               />
             </div>
           </div>

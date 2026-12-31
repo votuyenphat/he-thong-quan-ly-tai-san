@@ -193,3 +193,55 @@ export async function pushWarehouseServerData(payload) {
     throw err;
   }
 }
+
+/**
+ * Tải dữ liệu phân hệ PCCC từ máy chủ cục bộ (/api/warehouse-fire)
+ */
+export async function fetchWarehouseFireServerData() {
+  const base = getSyncApiUrl();
+  const url = `${base}/api/warehouse-fire?_t=${Date.now()}`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { 'Accept': 'application/json' },
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    clearTimeout(timeoutId);
+    throw err;
+  }
+}
+
+/**
+ * Lưu dữ liệu phân hệ PCCC lên máy chủ cục bộ (/api/warehouse-fire)
+ */
+export async function pushWarehouseFireServerData(payload) {
+  const base = getSyncApiUrl();
+  const url = `${base}/api/warehouse-fire`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    clearTimeout(timeoutId);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    clearTimeout(timeoutId);
+    throw err;
+  }
+}

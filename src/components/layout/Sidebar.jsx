@@ -3,6 +3,7 @@ import React, { useEffect, useLayoutEffect, useState, useMemo, useRef, useCallba
 import { useAuth } from '../../context/AuthContext';
 import { useAssets } from '../../context/AssetContext';
 import { useWarehouse } from '../../context/WarehouseContext';
+import { useWarehouseFire } from '../../context/WarehouseFireContext';
 import {
   LayoutDashboard,
   Boxes,
@@ -23,6 +24,7 @@ import {
   ArrowDownCircle,
   ArrowUpCircle,
   FileBarChart2,
+  Flame,
   ChevronDown,
   ChevronRight,
   X
@@ -33,6 +35,7 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
   const { permissions, currentUser } = useAuth();
   const { transfers = [], recalls = [], liquidations = [], trash = [] } = useAssets();
   const { alertCount = 0 } = useWarehouse();
+  const { fireAlertCount = 0 } = useWarehouseFire();
   const [renderBackdrop, setRenderBackdrop] = useState(false);
   const [backdropClosing, setBackdropClosing] = useState(false);
 
@@ -120,7 +123,7 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
       window.removeEventListener('resize', measureGlider);
       if (ro) ro.disconnect();
     };
-  }, [measureGlider, pendingCounts, permissions, openSections]);
+  }, [measureGlider, pendingCounts, permissions, openSections, alertCount, fireAlertCount]);
 
   const isWarehouseOnlyUser = !isSuperAdmin && currentUser?.departmentId === 'KHO';
 
@@ -129,12 +132,13 @@ export default function Sidebar({ activeTab, setActiveTab, mobileOpen, onClose }
       key: 'warehouse',
       title: 'QUẢN LÝ KHO',
       icon: Warehouse,
-      summaryBadge: alertCount || null,
+      summaryBadge: (alertCount + fireAlertCount) || null,
       items: [
         { id: 'wh-overview', label: 'Tổng quan & Cảnh báo kho', icon: Warehouse, visible: permissions.canAccessWarehouse, badge: alertCount || null },
         { id: 'wh-items', label: 'Danh mục & Tồn kho', icon: Package, visible: permissions.canAccessWarehouse },
         { id: 'wh-inbound', label: 'Phiếu Nhập kho', icon: ArrowDownCircle, visible: permissions.isSuperAdmin || permissions.canInboundWarehouse },
-        { id: 'wh-outbound', label: 'Phiếu Xuất kho', icon: ArrowUpCircle, visible: permissions.isSuperAdmin || permissions.canOutboundWarehouse }
+        { id: 'wh-outbound', label: 'Phiếu Xuất kho', icon: ArrowUpCircle, visible: permissions.isSuperAdmin || permissions.canOutboundWarehouse },
+        { id: 'wh-fire', label: 'Phòng cháy chữa cháy (PCCC)', icon: Flame, visible: permissions.canAccessWarehouse, badge: fireAlertCount || null }
       ]
     },
     {

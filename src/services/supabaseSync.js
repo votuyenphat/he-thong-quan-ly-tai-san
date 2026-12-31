@@ -1069,7 +1069,7 @@ export function subscribeToSupabaseRealtime(onRemoteChange, onStatusChange) {
       (payload) => {
         const rowId = payload?.new?.id || payload?.old?.id || '';
         if (!rowId) return;
-        if (rowId === 'user_accounts' || rowId === 'warehouse_main' || rowId.startsWith('backup_')) return;
+        if (rowId === 'user_accounts' || rowId === 'warehouse_main' || rowId === 'warehouse_fire' || rowId.startsWith('backup_')) return;
 
         if (rowId.startsWith('v4_')) {
           onRemoteChange({
@@ -1312,6 +1312,117 @@ export function subscribeToWarehouseRealtime(onWarehouseReceived, onStatusChange
       client.removeChannel(channel);
     } catch (err) {
       console.warn('[Supabase Realtime] Lỗi hủy channel warehouse:', err);
+    }
+  };
+}
+
+export const WAREHOUSE_FIRE_DOC_ID = 'warehouse_fire';
+
+function normalizeFirePayload(raw, fallbackUpdated = 0) {
+  return {
+    zones: Array.isArray(raw?.zones) ? raw.zones : [],
+    locations: Array.isArray(raw?.locations) ? raw.locations : [],
+    extinguishers: Array.isArray(raw?.extinguishers) ? raw.extinguishers : [],
+    histories: Array.isArray(raw?.histories) ? raw.histories : [],
+    lastUpdated: Number(fallbackUpdated || raw?.lastUpdated) || 0
+  };
+}
+
+export async function fetchWarehouseFireFromSupabase() {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  try {
+    const { data, error } = await client
+      .from('app_database')
+      .select('data, last_updated')
+      .eq('id', WAREHOUSE_FIRE_DOC_ID)
+      .maybeSingle();
+
+    if (error) {
+      console.warn('[Supabase] Lỗi tải dữ liệu PCCC:', error);
+      return null;
+    }
+
+    if (!data || !data.data || typeof data.data !== 'object') {
+      return null;
+    }
+
+    return normalizeFirePayload(data.data, data.last_updated || data.data.lastUpdated);
+  } catch (err) {
+    console.warn('[Supabase] fetchWarehouseFireFromSupabase ngoại lệ:', err);
+    return null;
+  }
+}
+
+export async function pushWarehouseFireToSupabase(payload) {
+  const client = getSupabaseClient();
+  if (!client) return { status: 'skipped', reason: 'Supabase client not ready' };
+
+  try {
+    const now = Number(payload?.lastUpdated) || Date.now();
+    const normalized = normalizeFirePayload(payload, now);
+    const dbRecord = {
+      id: WAREHOUSE_FIRE_DOC_ID,
+      data: normalized,
+      last_updated: now,
+      updated_at: new Date(now).toISOString()
+    };
+
+    const { error } = await client
+      .from('app_database')
+      .upsert(dbRecord, { onConflict: 'id' });
+
+    if (error) {
+      console.error('[Supabase] Lỗi lưu dữ liệu PCCC:', error);
+      throw new Error(`Lỗi lưu dữ liệu PCCC Supabase: ${error.message}`);
+    }
+
+    return { status: 'ok', lastUpdated: now };
+  } catch (err) {
+    console.error('[Supabase] pushWarehouseFireToSupabase ngoại lệ:', err);
+    throw err;
+  }
+}
+
+export function subscribeToWarehouseFireRealtime(onFireReceived, onStatusChange) {
+  const client = getSupabaseClient();
+  if (!client) return () => {};
+
+  const channelName = `realtime_warehouse_fire_${Date.now()}`;
+  const channel = client.channel(channelName);
+
+  channel
+    .on(
+      'postgres_changes',
+      {
+        event: '*',
+        schema: 'public',
+        table: 'app_database',
+        filter: `id=eq.${WAREHOUSE_FIRE_DOC_ID}`
+      },
+      (payload) => {
+        if (payload?.new?.data && typeof payload.new.data === 'object') {
+          onFireReceived(
+            normalizeFirePayload(
+              payload.new.data,
+              payload.new.last_updated || payload.new.data.lastUpdated || Date.now()
+            )
+          );
+        }
+      }
+    )
+    .subscribe((status) => {
+      if (onStatusChange) {
+        onStatusChange(status);
+      }
+    });
+
+  return () => {
+    try {
+      client.removeChannel(channel);
+    } catch (err) {
+      console.warn('[Supabase Realtime] Lỗi hủy channel warehouse_fire:', err);
     }
   };
 }

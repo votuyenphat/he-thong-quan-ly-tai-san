@@ -13,6 +13,7 @@ import {
 import { useWarehouse } from '../../context/WarehouseContext';
 import { useAuth } from '../../context/AuthContext';
 import { formatDate } from '../../utils/formatters';
+import { DEFAULT_LOW_STOCK_THRESHOLD } from '../../utils/warehouseHelper';
 
 export default function WarehouseOverview({ setActiveTab, onPrefillInboundItems }) {
   const { items, slips, logs, alertItems, isSyncing } = useWarehouse();
@@ -161,7 +162,7 @@ export default function WarehouseOverview({ setActiveTab, onPrefillInboundItems 
             {alertItems.length}
           </div>
           <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 4 }}>
-            Hết hàng: <strong>{stats.outOfStockCount}</strong> • Sắp hết: <strong>{stats.lowStockCount}</strong>
+            Hết hàng: <strong>{stats.outOfStockCount}</strong> • Sắp hết (&lt; {DEFAULT_LOW_STOCK_THRESHOLD}): <strong>{stats.lowStockCount}</strong>
           </div>
         </div>
 
@@ -227,7 +228,7 @@ export default function WarehouseOverview({ setActiveTab, onPrefillInboundItems 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 20 }}>
           {/* Panel Cảnh báo sắp hết hàng */}
           <div className="card" style={{ padding: 20 }}>
-            <div className="card-title" style={{ marginBottom: 12 }}>
+            <div className="card-title" style={{ marginBottom: 4 }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <AlertTriangle size={18} color={alertItems.length > 0 ? 'var(--danger)' : 'var(--success)'} />
                 Cảnh báo Vật tư sắp hết / Hết hàng ({alertItems.length})
@@ -239,24 +240,27 @@ export default function WarehouseOverview({ setActiveTab, onPrefillInboundItems 
                 </button>
               )}
             </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: 12 }}>
+              Tự động cảnh báo vật tư có số lượng tồn dưới {DEFAULT_LOW_STOCK_THRESHOLD} hoặc ≤ định mức tối thiểu
+            </div>
 
             {alertItems.length === 0 ? (
               <div style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                Tất cả vật tư hiện đang ở mức tồn kho an toàn.
+                Tất cả vật tư hiện đang ở mức tồn kho an toàn (≥ {DEFAULT_LOW_STOCK_THRESHOLD}).
               </div>
             ) : (
-              <div className="table-responsive">
+              <div className="table-responsive" style={{ maxHeight: 380, overflowY: 'auto' }}>
                 <table className="table">
                   <thead>
                     <tr>
                       <th>Vật tư</th>
                       <th>Nhóm</th>
-                      <th style={{ textAlign: 'right' }}>Tồn / Tối thiểu</th>
+                      <th style={{ textAlign: 'right' }}>Tồn / Ngưỡng</th>
                       <th>Trạng thái</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {alertItems.slice(0, 10).map(item => (
+                    {alertItems.map(item => (
                       <tr key={item.id}>
                         <td>
                           <div style={{ fontWeight: 600 }}>{item.name}</div>
@@ -264,7 +268,11 @@ export default function WarehouseOverview({ setActiveTab, onPrefillInboundItems 
                         </td>
                         <td>{item.category}</td>
                         <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                          <strong>{item.currentStock}</strong> / {item.minStock} {item.unit}
+                          <strong style={{ color: item.alertStatus === 'OUT_OF_STOCK' ? 'var(--danger)' : 'var(--warning)' }}>
+                            {item.currentStock}
+                          </strong>
+                          {' / '}
+                          {Number(item.minStock) > 0 ? item.minStock : `< ${DEFAULT_LOW_STOCK_THRESHOLD}`} {item.unit}
                         </td>
                         <td>
                           {item.alertStatus === 'OUT_OF_STOCK' ? (

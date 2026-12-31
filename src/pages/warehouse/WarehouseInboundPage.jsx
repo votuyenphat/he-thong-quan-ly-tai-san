@@ -1,5 +1,5 @@
 // src/pages/warehouse/WarehouseInboundPage.jsx
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ArrowDownCircle,
   Plus,
@@ -8,7 +8,9 @@ import {
   Search,
   Eye,
   Printer,
-  Download
+  Download,
+  Edit3,
+  X
 } from 'lucide-react';
 import { useWarehouse } from '../../context/WarehouseContext';
 import { useAuth } from '../../context/AuthContext';
@@ -30,7 +32,7 @@ function makeEmptyLine(itemId = '') {
 }
 
 export default function WarehouseInboundPage({ prefillItemIds = [], onClearPrefill }) {
-  const { items, slips, createInboundSlip, cancelSlip } = useWarehouse();
+  const { items, slips, createInboundSlip, updateInboundSlip, cancelSlip } = useWarehouse();
   const { permissions } = useAuth();
 
   const canCreate = permissions.isSuperAdmin || permissions.canInboundWarehouse;
@@ -40,6 +42,8 @@ export default function WarehouseInboundPage({ prefillItemIds = [], onClearPrefi
   const [note, setNote] = useState('');
   const [lines, setLines] = useState([makeEmptyLine()]);
   const [submitting, setSubmitting] = useState(false);
+  const [editingSlip, setEditingSlip] = useState(null);
+  const formRef = useRef(null);
 
   const [quickItemModalOpen, setQuickItemModalOpen] = useState(false);
   const [quickTargetLineKey, setQuickTargetLineKey] = useState(null);
@@ -52,15 +56,21 @@ export default function WarehouseInboundPage({ prefillItemIds = [], onClearPrefi
     if (Array.isArray(prefillItemIds) && prefillItemIds.length > 0) {
       const validIds = prefillItemIds.filter(id => items.some(it => it.id === id && it.isActive !== false));
       if (validIds.length > 0) {
+        setEditingSlip(null);
         setLines(validIds.map(id => makeEmptyLine(id)));
       }
       if (onClearPrefill) onClearPrefill();
     }
   }, [prefillItemIds, items, onClearPrefill]);
 
+  const editingItemIds = useMemo(
+    () => new Set((editingSlip?.items || []).map(l => l.itemId)),
+    [editingSlip]
+  );
+
   const activeItems = useMemo(
-    () => items.filter(it => it.isActive !== false),
-    [items]
+    () => items.filter(it => it.isActive !== false || editingItemIds.has(it.id)),
+    [items, editingItemIds]
   );
 
   const itemMap = useMemo(
@@ -118,23 +128,57 @@ export default function WarehouseInboundPage({ prefillItemIds = [], onClearPrefi
     setQuickTargetLineKey(null);
   };
 
+  const resetForm = () => {
+    setEditingSlip(null);
+    setLines([makeEmptyLine()]);
+    setSupplier('');
+    setNote('');
+    setDate(getTodayDateISO());
+  };
+
+  const handleStartEdit = (slip) => {
+    if (!slip || slip.status !== 'Hoàn thành') return;
+    setSelectedSlip(null);
+    setEditingSlip(slip);
+    setDate(slip.date || getTodayDateISO());
+    setSupplier(slip.supplier || '');
+    setNote(slip.note || '');
+    const mappedLines = (slip.items || []).map((l, idx) => ({
+      key: `${slip.id}-${idx}-${Date.now()}`,
+      itemId: l.itemId || '',
+      quantity: l.quantity !== undefined && l.quantity !== null ? String(l.quantity) : '',
+      unitPrice: Number(l.unitPrice) > 0 ? String(l.unitPrice) : ''
+    }));
+    setLines(mappedLines.length > 0 ? mappedLines : [makeEmptyLine()]);
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const created = await createInboundSlip({
-        date,
-        lines,
-        supplier,
-        note
-      });
-      showToast(`Đã lập Phiếu Nhập kho ${created.slipCode} thành công!`, 'success');
-      setLines([makeEmptyLine()]);
-      setSupplier('');
-      setNote('');
-      setDate(getTodayDateISO());
+      if (editingSlip) {
+        const updated = await updateInboundSlip(editingSlip.id, {
+          date,
+          lines,
+          supplier,
+          note
+        });
+        showToast(`Đã cập nhật Phiếu Nhập kho ${updated.slipCode} thành công!`, 'success');
+      } else {
+        const created = await createInboundSlip({
+          date,
+          lines,
+          supplier,
+          note
+        });
+        showToast(`Đã lập Phiếu Nhập kho ${created.slipCode} thành công!`, 'success');
+      }
+      resetForm();
     } catch (err) {
-      showToast(err?.message || 'Không thể lập phiếu nhập kho.', 'error');
+      showToast(err?.message || 'Không thể lưu phiếu nhập kho.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -185,31 +229,56 @@ export default function WarehouseInboundPage({ prefillItemIds = [], onClearPrefi
         </button>
       </div>
 
-      {/* Form Lập Phiếu Nhập kho */}
+      {/* Form Lập / Sửa Phiếu Nhập kho */}
       {canCreate && (
-        <form onSubmit={handleSubmit} className="card" style={{ padding: 24, marginBottom: 24 }}>
+        <form
+          ref={formRef}
+          onSubmit={handleSubmit}
+          className="card"
+          style={{
+            padding: 24,
+            marginBottom: 24,
+            borderColor: editingSlip ? 'var(--muji-crimson)' : undefined,
+            boxShadow: editingSlip ? '0 0 0 2px rgba(127, 0, 25, 0.08)' : undefined
+          }}
+        >
           <div className="card-title" style={{ marginBottom: 16 }}>
-            <span>Lập Phiếu Nhập Kho Mới</span>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setQuickTargetLineKey(null);
-                setQuickItemModalOpen(true);
-              }}
-            >
-              <PackagePlus size={14} />
-              Tạo nhanh vật tư mới
-            </button>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {editingSlip ? `Chỉnh sửa Phiếu Nhập Kho: ${editingSlip.slipCode}` : 'Lập Phiếu Nhập Kho Mới'}
+              {editingSlip && <span className="badge badge-warning">Đang chỉnh sửa</span>}
+            </span>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {editingSlip && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={resetForm}
+                >
+                  <X size={14} />
+                  Hủy sửa
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setQuickTargetLineKey(null);
+                  setQuickItemModalOpen(true);
+                }}
+              >
+                <PackagePlus size={14} />
+                Tạo nhanh vật tư mới
+              </button>
+            </div>
           </div>
 
           <div className="form-grid-3" style={{ gap: 14, marginBottom: 16 }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">Mã nhập (Tự động)</label>
+              <label className="form-label">{editingSlip ? 'Mã nhập (Đang sửa)' : 'Mã nhập (Tự động)'}</label>
               <input
                 type="text"
                 className="form-input"
-                value={previewSlipCode}
+                value={editingSlip ? editingSlip.slipCode : previewSlipCode}
                 readOnly
                 style={{ background: 'var(--bg-elevated)', fontWeight: 700, color: 'var(--muji-crimson)' }}
               />
@@ -357,9 +426,18 @@ export default function WarehouseInboundPage({ prefillItemIds = [], onClearPrefi
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-            <button type="submit" className="btn btn-success" disabled={submitting}>
+            {editingSlip && (
+              <button type="button" className="btn btn-secondary" onClick={resetForm}>
+                Hủy chỉnh sửa
+              </button>
+            )}
+            <button type="submit" className={editingSlip ? 'btn btn-primary' : 'btn btn-success'} disabled={submitting}>
               <ArrowDownCircle size={16} />
-              {submitting ? 'Đang lưu phiếu...' : 'Hoàn thành Phiếu Nhập kho'}
+              {submitting
+                ? 'Đang lưu phiếu...'
+                : editingSlip
+                  ? 'Lưu thay đổi Phiếu Nhập kho'
+                  : 'Hoàn thành Phiếu Nhập kho'}
             </button>
           </div>
         </form>
@@ -404,8 +482,19 @@ export default function WarehouseInboundPage({ prefillItemIds = [], onClearPrefi
               </thead>
               <tbody>
                 {inboundSlips.map(slip => (
-                  <tr key={slip.id} style={{ opacity: slip.status === 'Đã hủy' ? 0.65 : 1 }}>
-                    <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{slip.slipCode}</td>
+                  <tr
+                    key={slip.id}
+                    style={{
+                      opacity: slip.status === 'Đã hủy' ? 0.65 : 1,
+                      background: editingSlip?.id === slip.id ? 'var(--warning-bg)' : undefined
+                    }}
+                  >
+                    <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                      <div>{slip.slipCode}</div>
+                      {slip.updatedAt && (
+                        <div style={{ fontSize: '0.7rem', color: 'var(--info)', fontWeight: 600 }}>Đã chỉnh sửa</div>
+                      )}
+                    </td>
                     <td style={{ whiteSpace: 'nowrap' }}>{formatDate(slip.date)}</td>
                     <td>
                       {(slip.items || []).map((l, idx) => (
@@ -433,6 +522,16 @@ export default function WarehouseInboundPage({ prefillItemIds = [], onClearPrefi
                         >
                           <Eye size={14} />
                         </button>
+                        {canCreate && slip.status === 'Hoàn thành' && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            title="Chỉnh sửa phiếu nhập"
+                            onClick={() => handleStartEdit(slip)}
+                          >
+                            <Edit3 size={14} color="var(--muji-crimson)" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-icon"
@@ -463,8 +562,13 @@ export default function WarehouseInboundPage({ prefillItemIds = [], onClearPrefi
       <WarehouseSlipDetailModal
         slip={selectedSlip}
         onClose={() => setSelectedSlip(null)}
-        onCancelSlip={cancelSlip}
+        onCancelSlip={async (id, reason) => {
+          await cancelSlip(id, reason);
+          if (editingSlip?.id === id) resetForm();
+        }}
+        onEditSlip={handleStartEdit}
         canCancel={canCreate}
+        canEdit={canCreate}
       />
     </div>
   );

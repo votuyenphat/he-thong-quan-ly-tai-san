@@ -1,5 +1,5 @@
 // src/pages/warehouse/WarehouseOutboundPage.jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   ArrowUpCircle,
   Plus,
@@ -8,14 +8,18 @@ import {
   Eye,
   Printer,
   Download,
-  AlertTriangle
+  AlertTriangle,
+  Edit3,
+  X
 } from 'lucide-react';
 import { useWarehouse } from '../../context/WarehouseContext';
 import { useAssets } from '../../context/AssetContext';
 import { useAuth } from '../../context/AuthContext';
 import {
+  DEFAULT_LOW_STOCK_THRESHOLD,
   WAREHOUSE_PURPOSE_PRESETS,
   generateWarehouseSlipCode,
+  getStockAlertStatus,
   getTodayDateISO,
   printWarehouseSlip
 } from '../../utils/warehouseHelper';
@@ -33,7 +37,7 @@ function makeEmptyLine() {
 }
 
 export default function WarehouseOutboundPage() {
-  const { items, slips, outboundSuggestions, createOutboundSlip, cancelSlip } = useWarehouse();
+  const { items, slips, outboundSuggestions, createOutboundSlip, updateOutboundSlip, cancelSlip } = useWarehouse();
   const { departments = [] } = useAssets();
   const { permissions } = useAuth();
 
@@ -46,14 +50,36 @@ export default function WarehouseOutboundPage() {
   const [note, setNote] = useState('');
   const [lines, setLines] = useState([makeEmptyLine()]);
   const [submitting, setSubmitting] = useState(false);
+  const [editingSlip, setEditingSlip] = useState(null);
+  const formRef = useRef(null);
 
   const [searchHistory, setSearchHistory] = useState('');
   const [selectedSlip, setSelectedSlip] = useState(null);
 
-  const availableItems = useMemo(
-    () => items.filter(it => it.isActive !== false && (Number(it.currentStock) || 0) > 0),
-    [items]
-  );
+  const oldQtyByItemId = useMemo(() => {
+    const map = new Map();
+    for (const l of editingSlip?.items || []) {
+      map.set(l.itemId, (map.get(l.itemId) || 0) + (Number(l.quantity) || 0));
+    }
+    return map;
+  }, [editingSlip]);
+
+  const availableItems = useMemo(() => {
+    return items.filter(it => {
+      const extra = oldQtyByItemId.get(it.id) || 0;
+      const effectiveStock = (Number(it.currentStock) || 0) + extra;
+      return (it.isActive !== false && effectiveStock > 0) || extra > 0;
+    });
+  }, [items, oldQtyByItemId]);
+
+  const requestedByItemId = useMemo(() => {
+    const map = new Map();
+    for (const l of lines) {
+      if (!l.itemId) continue;
+      map.set(l.itemId, (map.get(l.itemId) || 0) + (Number(l.quantity) || 0));
+    }
+    return map;
+  }, [lines]);
 
   const itemMap = useMemo(
     () => new Map(items.map(it => [it.id, it])),
@@ -111,27 +137,64 @@ export default function WarehouseOutboundPage() {
     setLines(prev => (prev.length <= 1 ? prev : prev.filter(l => l.key !== key)));
   };
 
+  const resetForm = () => {
+    setEditingSlip(null);
+    setLines([makeEmptyLine()]);
+    setReceiverName('');
+    setReceiverUnit('');
+    setPurpose('');
+    setNote('');
+    setDate(getTodayDateISO());
+  };
+
+  const handleStartEdit = (slip) => {
+    if (!slip || slip.status !== 'Hoàn thành') return;
+    setSelectedSlip(null);
+    setEditingSlip(slip);
+    setDate(slip.date || getTodayDateISO());
+    setReceiverName(slip.receiverName || '');
+    setReceiverUnit(slip.receiverUnit || '');
+    setPurpose(slip.purpose || '');
+    setNote(slip.note || '');
+    const mappedLines = (slip.items || []).map((l, idx) => ({
+      key: `${slip.id}-${idx}-${Date.now()}`,
+      itemId: l.itemId || '',
+      quantity: l.quantity !== undefined && l.quantity !== null ? String(l.quantity) : ''
+    }));
+    setLines(mappedLines.length > 0 ? mappedLines : [makeEmptyLine()]);
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const created = await createOutboundSlip({
-        date,
-        lines,
-        receiverName,
-        receiverUnit,
-        purpose,
-        note
-      });
-      showToast(`Đã lập Phiếu Xuất kho ${created.slipCode} thành công!`, 'success');
-      setLines([makeEmptyLine()]);
-      setReceiverName('');
-      setReceiverUnit('');
-      setPurpose('');
-      setNote('');
-      setDate(getTodayDateISO());
+      if (editingSlip) {
+        const updated = await updateOutboundSlip(editingSlip.id, {
+          date,
+          lines,
+          receiverName,
+          receiverUnit,
+          purpose,
+          note
+        });
+        showToast(`Đã cập nhật Phiếu Xuất kho ${updated.slipCode} thành công!`, 'success');
+      } else {
+        const created = await createOutboundSlip({
+          date,
+          lines,
+          receiverName,
+          receiverUnit,
+          purpose,
+          note
+        });
+        showToast(`Đã lập Phiếu Xuất kho ${created.slipCode} thành công!`, 'success');
+      }
+      resetForm();
     } catch (err) {
-      showToast(err?.message || 'Không thể lập phiếu xuất kho.', 'error');
+      showToast(err?.message || 'Không thể lưu phiếu xuất kho.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -183,20 +246,39 @@ export default function WarehouseOutboundPage() {
         </button>
       </div>
 
-      {/* Form Lập Phiếu Xuất kho */}
+      {/* Form Lập / Sửa Phiếu Xuất kho */}
       {canCreate && (
-        <form onSubmit={handleSubmit} className="card" style={{ padding: 24, marginBottom: 24 }}>
+        <form
+          ref={formRef}
+          onSubmit={handleSubmit}
+          className="card"
+          style={{
+            padding: 24,
+            marginBottom: 24,
+            borderColor: editingSlip ? 'var(--muji-crimson)' : undefined,
+            boxShadow: editingSlip ? '0 0 0 2px rgba(127, 0, 25, 0.08)' : undefined
+          }}
+        >
           <div className="card-title" style={{ marginBottom: 16 }}>
-            <span>Lập Phiếu Xuất Kho Mới</span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {editingSlip ? `Chỉnh sửa Phiếu Xuất Kho: ${editingSlip.slipCode}` : 'Lập Phiếu Xuất Kho Mới'}
+              {editingSlip && <span className="badge badge-warning">Đang chỉnh sửa</span>}
+            </span>
+            {editingSlip && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={resetForm}>
+                <X size={14} />
+                Hủy sửa
+              </button>
+            )}
           </div>
 
           <div className="form-grid-4" style={{ gap: 14, marginBottom: 14 }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">Mã xuất (Tự động)</label>
+              <label className="form-label">{editingSlip ? 'Mã xuất (Đang sửa)' : 'Mã xuất (Tự động)'}</label>
               <input
                 type="text"
                 className="form-input"
-                value={previewSlipCode}
+                value={editingSlip ? editingSlip.slipCode : previewSlipCode}
                 readOnly
                 style={{ background: 'var(--bg-elevated)', fontWeight: 700, color: 'var(--muji-crimson)' }}
               />
@@ -324,12 +406,16 @@ export default function WarehouseOutboundPage() {
                       const selectedItem = itemMap.get(line.itemId);
                       const qty = Number(line.quantity) || 0;
                       const stock = Number(selectedItem?.currentStock) || 0;
+                      const oldQtyInSlip = editingSlip ? (oldQtyByItemId.get(line.itemId) || 0) : 0;
+                      const effectiveStock = stock + oldQtyInSlip;
+                      const totalRequested = requestedByItemId.get(line.itemId) || qty;
                       const minStock = Number(selectedItem?.minStock) || 0;
-                      const overStock = selectedItem && qty > stock;
-                      const remaining = stock - qty;
-                      const willBeLow = selectedItem && !overStock && qty > 0 && (
-                        remaining <= 0 || (minStock > 0 && remaining <= minStock)
-                      );
+                      const overStock = selectedItem && totalRequested > effectiveStock;
+                      const remaining = effectiveStock - totalRequested;
+                      const projectedStatus = selectedItem
+                        ? getStockAlertStatus({ currentStock: remaining, minStock })
+                        : 'OK';
+                      const willBeLow = selectedItem && !overStock && qty > 0 && projectedStatus !== 'OK';
 
                       return (
                         <tr key={line.key}>
@@ -342,16 +428,27 @@ export default function WarehouseOutboundPage() {
                               required
                             >
                               <option value="">-- Chọn vật tư cần xuất --</option>
-                              {availableItems.map(it => (
-                                <option key={it.id} value={it.id}>
-                                  {it.name} ({it.code} • Tồn: {it.currentStock} {it.unit})
-                                </option>
-                              ))}
+                              {availableItems.map(it => {
+                                const extra = oldQtyByItemId.get(it.id) || 0;
+                                const avail = (Number(it.currentStock) || 0) + extra;
+                                return (
+                                  <option key={it.id} value={it.id}>
+                                    {it.name} ({it.code} • {extra > 0 ? `Khả dụng: ${avail}` : `Tồn: ${it.currentStock}`} {it.unit}{getStockAlertStatus(it) === 'LOW_STOCK' ? ' - Sắp hết' : ''})
+                                  </option>
+                                );
+                              })}
                             </select>
                           </td>
                           <td style={{ whiteSpace: 'nowrap', fontSize: '0.85rem' }}>
                             {selectedItem ? (
-                              <strong>{stock} {selectedItem.unit}</strong>
+                              <div>
+                                <strong>{effectiveStock} {selectedItem.unit}</strong>
+                                {oldQtyInSlip > 0 && (
+                                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                    (Tồn: {stock} + Phiếu: {oldQtyInSlip})
+                                  </div>
+                                )}
+                              </div>
                             ) : '---'}
                           </td>
                           <td>
@@ -370,11 +467,11 @@ export default function WarehouseOutboundPage() {
                           <td style={{ fontSize: '0.78rem' }}>
                             {overStock ? (
                               <span style={{ color: 'var(--danger)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                <AlertTriangle size={13} /> Vượt quá tồn kho ({stock})
+                                <AlertTriangle size={13} /> Vượt quá khả dụng ({effectiveStock})
                               </span>
                             ) : willBeLow ? (
-                              <span style={{ color: 'var(--warning)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                <AlertTriangle size={13} /> Sau xuất còn {remaining} {selectedItem.unit}
+                              <span style={{ color: projectedStatus === 'OUT_OF_STOCK' ? 'var(--danger)' : 'var(--warning)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                <AlertTriangle size={13} /> Sau xuất còn {remaining} {selectedItem.unit} ({projectedStatus === 'OUT_OF_STOCK' ? 'Hết hàng' : `Sắp hết < ${DEFAULT_LOW_STOCK_THRESHOLD}`})
                               </span>
                             ) : selectedItem ? (
                               <span style={{ color: 'var(--text-muted)' }}>Hợp lệ</span>
@@ -411,14 +508,23 @@ export default function WarehouseOutboundPage() {
             />
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            {editingSlip && (
+              <button type="button" className="btn btn-secondary" onClick={resetForm}>
+                Hủy chỉnh sửa
+              </button>
+            )}
             <button
               type="submit"
               className="btn btn-primary"
               disabled={submitting || availableItems.length === 0}
             >
               <ArrowUpCircle size={16} />
-              {submitting ? 'Đang xuất kho...' : 'Hoàn thành Phiếu Xuất kho'}
+              {submitting
+                ? 'Đang lưu phiếu...'
+                : editingSlip
+                  ? 'Lưu thay đổi Phiếu Xuất kho'
+                  : 'Hoàn thành Phiếu Xuất kho'}
             </button>
           </div>
         </form>
@@ -464,8 +570,19 @@ export default function WarehouseOutboundPage() {
               </thead>
               <tbody>
                 {outboundSlips.map(slip => (
-                  <tr key={slip.id} style={{ opacity: slip.status === 'Đã hủy' ? 0.65 : 1 }}>
-                    <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{slip.slipCode}</td>
+                  <tr
+                    key={slip.id}
+                    style={{
+                      opacity: slip.status === 'Đã hủy' ? 0.65 : 1,
+                      background: editingSlip?.id === slip.id ? 'var(--warning-bg)' : undefined
+                    }}
+                  >
+                    <td style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                      <div>{slip.slipCode}</div>
+                      {slip.updatedAt && (
+                        <div style={{ fontSize: '0.7rem', color: 'var(--info)', fontWeight: 600 }}>Đã chỉnh sửa</div>
+                      )}
+                    </td>
                     <td style={{ whiteSpace: 'nowrap' }}>{formatDate(slip.date)}</td>
                     <td>
                       {(slip.items || []).map((l, idx) => (
@@ -492,6 +609,16 @@ export default function WarehouseOutboundPage() {
                         >
                           <Eye size={14} />
                         </button>
+                        {canCreate && slip.status === 'Hoàn thành' && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            title="Chỉnh sửa phiếu xuất"
+                            onClick={() => handleStartEdit(slip)}
+                          >
+                            <Edit3 size={14} color="var(--muji-crimson)" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-icon"
@@ -513,8 +640,13 @@ export default function WarehouseOutboundPage() {
       <WarehouseSlipDetailModal
         slip={selectedSlip}
         onClose={() => setSelectedSlip(null)}
-        onCancelSlip={cancelSlip}
+        onCancelSlip={async (id, reason) => {
+          await cancelSlip(id, reason);
+          if (editingSlip?.id === id) resetForm();
+        }}
+        onEditSlip={handleStartEdit}
         canCancel={canCreate}
+        canEdit={canCreate}
       />
     </div>
   );

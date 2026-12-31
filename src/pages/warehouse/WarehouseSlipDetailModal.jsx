@@ -1,6 +1,6 @@
 // src/pages/warehouse/WarehouseSlipDetailModal.jsx
 import React, { useState } from 'react';
-import { X, Printer, Ban } from 'lucide-react';
+import { X, Printer, Ban, Edit3 } from 'lucide-react';
 import { formatDate } from '../../utils/formatters';
 import { printWarehouseSlip } from '../../utils/warehouseHelper';
 import { showToast } from '../../utils/toastBus';
@@ -9,7 +9,9 @@ export default function WarehouseSlipDetailModal({
   slip,
   onClose,
   onCancelSlip,
-  canCancel = false
+  onEditSlip,
+  canCancel = false,
+  canEdit = false
 }) {
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
@@ -93,6 +95,11 @@ export default function WarehouseSlipDetailModal({
           {slip.note && (
             <div style={{ gridColumn: '1 / -1' }}><strong>Ghi chú:</strong> {slip.note}</div>
           )}
+          {slip.updatedAt && (
+            <div style={{ gridColumn: '1 / -1', color: 'var(--info)' }}>
+              <strong>Chỉnh sửa lần cuối:</strong> {slip.updatedBy || 'Thủ kho'} • {new Date(slip.updatedAt).toLocaleString('vi-VN')}
+            </div>
+          )}
           {slip.status === 'Đã hủy' && (
             <div style={{ gridColumn: '1 / -1', color: 'var(--danger)' }}>
               <strong>Lý do hủy:</strong> {slip.cancelReason || '---'} ({slip.cancelledBy || ''})
@@ -169,7 +176,17 @@ export default function WarehouseSlipDetailModal({
         )}
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {canEdit && slip.status === 'Hoàn thành' && (slip.type === 'IN' || slip.type === 'OUT') && onEditSlip && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onEditSlip(slip)}
+              >
+                <Edit3 size={14} />
+                Chỉnh sửa phiếu
+              </button>
+            )}
             {canCancel && slip.status === 'Hoàn thành' && !showCancelForm && (
               <button
                 type="button"

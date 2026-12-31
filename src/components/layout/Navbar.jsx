@@ -15,9 +15,10 @@ import {
 import SyncStatusBadge from '../common/SyncStatusBadge';
 import SyncModal from '../common/SyncModal';
 import ChangePasswordModal from '../common/ChangePasswordModal';
+import WarehouseAlertBell from '../common/WarehouseAlertBell';
 
-export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
-  const { currentUser, logout } = useAuth();
+export default function Navbar({ activeTab, setActiveTab, onOpenMobileMenu, onPrefillInboundItems }) {
+  const { currentUser, permissions, logout } = useAuth();
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [menuClosing, setMenuClosing] = useState(false);
   const [showSyncModal, setShowSyncModal] = useState(false);
@@ -108,6 +109,13 @@ export default function Navbar({ setActiveTab, onOpenMobileMenu }) {
 
       {/* Action Center */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+        {permissions?.canAccessWarehouse && String(activeTab || '').startsWith('wh-') && (
+          <WarehouseAlertBell
+            setActiveTab={setActiveTab}
+            onPrefillInboundItems={onPrefillInboundItems}
+          />
+        )}
+
         <SyncStatusBadge onOpenModal={() => setShowSyncModal(true)} />
 
         {/* Role & Department Pill (Muji Restraint) */}

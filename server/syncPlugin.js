@@ -5,6 +5,15 @@ import path from 'path';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.resolve(DATA_DIR, 'database.json');
 const WAREHOUSE_FILE = path.resolve(DATA_DIR, 'warehouse.json');
+const WAREHOUSE_FIRE_FILE = path.resolve(DATA_DIR, 'warehouse_fire.json');
+
+const DEFAULT_WAREHOUSE_FIRE_DB = {
+  lastUpdated: 0,
+  zones: [],
+  locations: [],
+  extinguishers: [],
+  histories: []
+};
 
 const DEFAULT_WAREHOUSE_DB = {
   lastUpdated: 0,
@@ -98,9 +107,92 @@ function writeWarehouseDb(data) {
   }
 }
 
+function readWarehouseFireDb() {
+  ensureDataDir();
+  if (!fs.existsSync(WAREHOUSE_FIRE_FILE)) {
+    fs.writeFileSync(WAREHOUSE_FIRE_FILE, JSON.stringify(DEFAULT_WAREHOUSE_FIRE_DB, null, 2), 'utf-8');
+    return { ...DEFAULT_WAREHOUSE_FIRE_DB };
+  }
+  try {
+    const raw = fs.readFileSync(WAREHOUSE_FIRE_FILE, 'utf-8');
+    return JSON.parse(raw);
+  } catch (err) {
+    console.error('[Sync Server] Lỗi đọc warehouse_fire.json:', err);
+    return { ...DEFAULT_WAREHOUSE_FIRE_DB };
+  }
+}
+
+function writeWarehouseFireDb(data) {
+  ensureDataDir();
+  const tmpFile = `${WAREHOUSE_FIRE_FILE}.tmp`;
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, WAREHOUSE_FIRE_FILE);
+    return true;
+  } catch (err) {
+    console.error('[Sync Server] Lỗi ghi warehouse_fire.json:', err);
+    return false;
+  }
+}
+
 // Middleware xử lý request API /api/sync và /api/warehouse
 export function handleSyncRequest(req, res, next) {
   const url = req.url || '';
+
+  if (url === '/api/warehouse-fire' || url.startsWith('/api/warehouse-fire?')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET') {
+      const wf = readWarehouseFireDb();
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.statusCode = 200;
+      res.end(JSON.stringify(wf));
+      return;
+    }
+
+    if (req.method === 'POST') {
+      let body = '';
+      req.on('data', chunk => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        try {
+          const payload = JSON.parse(body);
+          const current = readWarehouseFireDb();
+          const updated = {
+            ...current,
+            zones: Array.isArray(payload.zones) ? payload.zones : current.zones,
+            locations: Array.isArray(payload.locations) ? payload.locations : current.locations,
+            extinguishers: Array.isArray(payload.extinguishers) ? payload.extinguishers : current.extinguishers,
+            histories: Array.isArray(payload.histories) ? payload.histories : current.histories,
+            lastUpdated: payload.lastUpdated || Date.now()
+          };
+          const success = writeWarehouseFireDb(updated);
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          if (success) {
+            res.statusCode = 200;
+            res.end(JSON.stringify({ status: 'ok', lastUpdated: updated.lastUpdated }));
+          } else {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ status: 'error', message: 'Failed to write warehouse_fire file' }));
+          }
+        } catch (err) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.statusCode = 400;
+          res.end(JSON.stringify({ status: 'error', message: 'Invalid JSON payload' }));
+        }
+      });
+      return;
+    }
+  }
 
   if (url === '/api/warehouse' || url.startsWith('/api/warehouse?')) {
     res.setHeader('Access-Control-Allow-Origin', '*');

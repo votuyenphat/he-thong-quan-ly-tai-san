@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useWarehouse } from '../../context/WarehouseContext';
 import { useAuth } from '../../context/AuthContext';
-import { getStockAlertStatus, getTodayDateISO } from '../../utils/warehouseHelper';
+import { DEFAULT_LOW_STOCK_THRESHOLD, getStockAlertStatus, getTodayDateISO } from '../../utils/warehouseHelper';
 import { exportToExcel, exportMultiSheetExcel, parseExcelFile } from '../../utils/exportExcel';
 import { showToast } from '../../utils/toastBus';
 import WarehouseQuickItemModal from './WarehouseQuickItemModal';
@@ -245,7 +245,7 @@ export default function WarehouseItemsPage() {
             <option value="ALL">Mọi trạng thái tồn</option>
             <option value="ALERT">Cảnh báo (Sắp hết &amp; Hết)</option>
             <option value="OUT_OF_STOCK">Đã hết hàng (= 0)</option>
-            <option value="LOW_STOCK">Sắp hết hàng</option>
+            <option value="LOW_STOCK">Sắp hết hàng (&lt; {DEFAULT_LOW_STOCK_THRESHOLD} hoặc ≤ định mức)</option>
             <option value="OK">Đủ hàng</option>
           </select>
 
@@ -298,11 +298,20 @@ export default function WarehouseItemsPage() {
                       </td>
                       <td>{item.category}</td>
                       <td>{item.unit}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 700, fontSize: '0.95rem' }}>
+                      <td
+                        style={{
+                          textAlign: 'right',
+                          fontWeight: 700,
+                          fontSize: '0.95rem',
+                          color: st === 'OUT_OF_STOCK' ? 'var(--danger)' : st === 'LOW_STOCK' ? 'var(--warning)' : 'var(--text-main)'
+                        }}
+                      >
                         {Number(item.currentStock || 0).toLocaleString('vi-VN')}
                       </td>
                       <td style={{ textAlign: 'right', color: 'var(--text-muted)' }}>
-                        {Number(item.minStock || 0).toLocaleString('vi-VN')}
+                        {Number(item.minStock) > 0
+                          ? Number(item.minStock).toLocaleString('vi-VN')
+                          : `< ${DEFAULT_LOW_STOCK_THRESHOLD} (MĐ)`}
                       </td>
                       <td>{item.shelfLocation || '---'}</td>
                       <td>

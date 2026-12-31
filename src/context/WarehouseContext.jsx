@@ -663,6 +663,230 @@ export function WarehouseProvider({ children }) {
     return newSlip;
   }, [currentUser, makeLogEntry, persistState]);
 
+  // 6b. Cập nhật Phiếu Nhập kho (hoàn trả số lượng cũ và áp dụng số lượng mới, chặn âm kho)
+  const updateInboundSlip = useCallback(async (slipId, { date, lines, supplier = '', note = '' }) => {
+    const curr = stateRef.current;
+    const slipIdx = curr.slips.findIndex(s => s.id === slipId && s.type === 'IN');
+    if (slipIdx === -1) throw new Error('Không tìm thấy phiếu nhập kho cần sửa.');
+    const oldSlip = curr.slips[slipIdx];
+    if (oldSlip.status !== 'Hoàn thành') {
+      throw new Error('Chỉ có thể chỉnh sửa phiếu đang ở trạng thái Hoàn thành.');
+    }
+
+    const cleanDate = String(date || '').trim();
+    if (!cleanDate) throw new Error('Vui lòng chọn Ngày nhập (*).');
+    if (!Array.isArray(lines) || lines.length === 0) {
+      throw new Error('Phiếu nhập phải có ít nhất 1 dòng vật tư.');
+    }
+
+    const nextItemsMap = new Map(curr.items.map(it => [it.id, { ...it }]));
+    const oldLineByItemId = new Map();
+    for (const oldLine of oldSlip.items || []) {
+      if (!oldLineByItemId.has(oldLine.itemId)) {
+        oldLineByItemId.set(oldLine.itemId, oldLine);
+      }
+      const item = nextItemsMap.get(oldLine.itemId);
+      if (item) {
+        item.currentStock = (Number(item.currentStock) || 0) - (Number(oldLine.quantity) || 0);
+      }
+    }
+
+    const nowISO = new Date().toISOString();
+    const newSlipLines = [];
+    const touchedItemIds = new Set(oldSlip.items?.map(l => l.itemId) || []);
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const item = nextItemsMap.get(line?.itemId);
+      if (!item) throw new Error(`Dòng ${i + 1}: Vui lòng chọn Tên vật tư (*).`);
+      const qty = Number(line?.quantity);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        throw new Error(`Dòng ${i + 1} (${item.name}): Số lượng nhập phải lớn hơn 0.`);
+      }
+
+      const price = Math.max(0, Number(line?.unitPrice) || 0);
+      const rawBefore = Number(item.currentStock) || 0;
+      const stockBefore = rawBefore >= 0 ? rawBefore : (Number(oldLineByItemId.get(item.id)?.stockBefore) || 0);
+      const stockAfter = stockBefore + qty;
+
+      item.currentStock = rawBefore + qty;
+      if (price > 0) item.unitPrice = price;
+      item.updatedAt = nowISO;
+      touchedItemIds.add(item.id);
+
+      newSlipLines.push({
+        itemId: item.id,
+        itemCode: item.code,
+        itemName: item.name,
+        unit: item.unit,
+        quantity: qty,
+        unitPrice: price,
+        stockBefore,
+        stockAfter
+      });
+    }
+
+    for (const itemId of touchedItemIds) {
+      const item = nextItemsMap.get(itemId);
+      if (item && (Number(item.currentStock) || 0) < 0) {
+        throw new Error(
+          `Không thể cập nhật phiếu ${oldSlip.slipCode} vì vật tư "${item.name}" đã xuất dùng bớt (nếu sửa sẽ âm ${item.currentStock} ${item.unit}).`
+        );
+      }
+      if (item) item.updatedAt = nowISO;
+    }
+
+    const updatedSlip = {
+      ...oldSlip,
+      date: cleanDate,
+      supplier: String(supplier || '').trim(),
+      note: String(note || '').trim(),
+      items: newSlipLines,
+      updatedBy: currentUser?.name || currentUser?.email || 'Thủ kho',
+      updatedAt: nowISO
+    };
+
+    const nextSlips = [...curr.slips];
+    nextSlips[slipIdx] = updatedSlip;
+    const nextItems = curr.items.map(it => nextItemsMap.get(it.id) || it);
+    const summaryText = newSlipLines.map(l => `${l.itemName} (+${l.quantity} ${l.unit})`).join(', ');
+    const log = makeLogEntry('SUA_PHIEU_NHAP', oldSlip.slipCode, `Sửa phiếu nhập ngày ${cleanDate}: ${summaryText}`);
+
+    await persistState({
+      ...curr,
+      items: nextItems,
+      slips: nextSlips,
+      logs: [log, ...curr.logs],
+      lastUpdated: Date.now()
+    });
+
+    return updatedSlip;
+  }, [currentUser, makeLogEntry, persistState]);
+
+  // 6c. Cập nhật Phiếu Xuất kho (hoàn trả số lượng cũ và áp dụng số lượng mới, chặn âm kho)
+  const updateOutboundSlip = useCallback(async (slipId, {
+    date,
+    lines,
+    receiverName,
+    receiverUnit,
+    purpose,
+    note = ''
+  }) => {
+    const curr = stateRef.current;
+    const slipIdx = curr.slips.findIndex(s => s.id === slipId && s.type === 'OUT');
+    if (slipIdx === -1) throw new Error('Không tìm thấy phiếu xuất kho cần sửa.');
+    const oldSlip = curr.slips[slipIdx];
+    if (oldSlip.status !== 'Hoàn thành') {
+      throw new Error('Chỉ có thể chỉnh sửa phiếu đang ở trạng thái Hoàn thành.');
+    }
+
+    const cleanDate = String(date || '').trim();
+    const cleanReceiver = String(receiverName || '').trim();
+    const cleanUnit = String(receiverUnit || '').trim();
+    const cleanPurpose = String(purpose || '').trim();
+
+    if (!cleanDate) throw new Error('Vui lòng chọn Ngày xuất (*).');
+    if (!cleanReceiver) throw new Error('Vui lòng nhập Tên người nhận (*).');
+    if (!cleanUnit) throw new Error('Vui lòng nhập hoặc chọn Đơn vị nhận (*).');
+    if (!cleanPurpose) throw new Error('Vui lòng nhập hoặc chọn Mục đích nhận (*).');
+    if (!Array.isArray(lines) || lines.length === 0) {
+      throw new Error('Phiếu xuất phải có ít nhất 1 dòng vật tư.');
+    }
+
+    const nextItemsMap = new Map(curr.items.map(it => [it.id, { ...it }]));
+    const oldLineByItemId = new Map();
+    for (const oldLine of oldSlip.items || []) {
+      if (!oldLineByItemId.has(oldLine.itemId)) {
+        oldLineByItemId.set(oldLine.itemId, oldLine);
+      }
+      const item = nextItemsMap.get(oldLine.itemId);
+      if (item) {
+        item.currentStock = (Number(item.currentStock) || 0) + (Number(oldLine.quantity) || 0);
+      }
+    }
+
+    const requestedPerItem = new Map();
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const item = nextItemsMap.get(line?.itemId);
+      if (!item) throw new Error(`Dòng ${i + 1}: Vui lòng chọn Tên vật tư (*).`);
+      const qty = Number(line?.quantity);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        throw new Error(`Dòng ${i + 1} (${item.name}): Số lượng xuất phải lớn hơn 0.`);
+      }
+      requestedPerItem.set(item.id, (requestedPerItem.get(item.id) || 0) + qty);
+    }
+
+    for (const [itemId, totalReq] of requestedPerItem.entries()) {
+      const item = nextItemsMap.get(itemId);
+      const stock = Number(item?.currentStock) || 0;
+      if (totalReq > stock) {
+        throw new Error(
+          `Vật tư "${item.name}" chỉ có tối đa ${stock} ${item.unit} khả dụng, không đủ để xuất ${totalReq} ${item.unit}.`
+        );
+      }
+    }
+
+    const nowISO = new Date().toISOString();
+    const newSlipLines = [];
+    for (const line of lines) {
+      const item = nextItemsMap.get(line.itemId);
+      const qty = Number(line.quantity);
+      const stockBefore = Number(item.currentStock) || 0;
+      const stockAfter = stockBefore - qty;
+      item.currentStock = stockAfter;
+      item.updatedAt = nowISO;
+
+      newSlipLines.push({
+        itemId: item.id,
+        itemCode: item.code,
+        itemName: item.name,
+        unit: item.unit,
+        quantity: qty,
+        unitPrice: Number(item.unitPrice) || 0,
+        stockBefore,
+        stockAfter
+      });
+    }
+
+    for (const oldLine of oldSlip.items || []) {
+      const item = nextItemsMap.get(oldLine.itemId);
+      if (item) item.updatedAt = nowISO;
+    }
+
+    const updatedSlip = {
+      ...oldSlip,
+      date: cleanDate,
+      receiverName: cleanReceiver,
+      receiverUnit: cleanUnit,
+      purpose: cleanPurpose,
+      note: String(note || '').trim(),
+      items: newSlipLines,
+      updatedBy: currentUser?.name || currentUser?.email || 'Thủ kho',
+      updatedAt: nowISO
+    };
+
+    const nextSlips = [...curr.slips];
+    nextSlips[slipIdx] = updatedSlip;
+    const nextItems = curr.items.map(it => nextItemsMap.get(it.id) || it);
+    const summaryText = newSlipLines.map(l => `${l.itemName} (-${l.quantity} ${l.unit})`).join(', ');
+    const log = makeLogEntry(
+      'SUA_PHIEU_XUAT',
+      oldSlip.slipCode,
+      `Sửa phiếu xuất cho ${cleanReceiver} (${cleanUnit}) — ${cleanPurpose}: ${summaryText}`
+    );
+
+    await persistState({
+      ...curr,
+      items: nextItems,
+      slips: nextSlips,
+      logs: [log, ...curr.logs],
+      lastUpdated: Date.now()
+    });
+
+    return updatedSlip;
+  }, [currentUser, makeLogEntry, persistState]);
+
   // 7. Điều chỉnh tồn kho sau kiểm kê thực tế
   const createAdjustSlip = useCallback(async ({ date, itemId, actualQty, note = '' }) => {
     const curr = stateRef.current;
@@ -844,6 +1068,8 @@ export function WarehouseProvider({ children }) {
     importItemsFromExcel,
     createInboundSlip,
     createOutboundSlip,
+    updateInboundSlip,
+    updateOutboundSlip,
     createAdjustSlip,
     cancelSlip,
     addCategory
@@ -863,6 +1089,8 @@ export function WarehouseProvider({ children }) {
     importItemsFromExcel,
     createInboundSlip,
     createOutboundSlip,
+    updateInboundSlip,
+    updateOutboundSlip,
     createAdjustSlip,
     cancelSlip,
     addCategory
